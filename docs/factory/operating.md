@@ -22,22 +22,25 @@ was done through `factory.v1` by hand. That run found:
   idle sessions left behind;
 - an accepted proposal adding nothing to the plan (#266).
 
-Checked against the Omnigent server source on 2026-11-28. The behaviour
-marked **(spike)** is read from the source and still has to be confirmed on
-hosted (the first item in [Work](#work)).
+Checked against the Omnigent server source and then on hosted
+(factory-staging) on 2026-11-28, with sessions on managed sandboxes running a
+copy of `factory-implementer`. [Seen on hosted](#seen-on-hosted) has the
+request and response shapes.
 
 ## What Omnigent offers
 
 | Need | Omnigent | Notes |
 |---|---|---|
-| Where an ask lives | `response.elicitation_request` on the asking session's stream, mirrored to every ancestor with `params.target_session_id` set to the asking session. A parent's snapshot lists its descendants' pending prompts the same way. | Resolve on the target, never the parent. |
-| Answering | `POST /v1/sessions/{target}/elicitations/{id}/resolve` with `{action: accept\|decline\|cancel, content?}`. There is no comment field. | Only `accept` approves. |
-| `AskUserQuestion` | The request carries the questions and options (`ask_user_question`, plus `requestedSchema`). An accept's `content` is `{<question text>: <label>}`, or a list of labels for a multi-select question, and the harness hands it to Claude as the tool's `answers`. | So the inbox can answer it. |
-| Free text on a decline | Only `content.feedback` on the Claude-native permission path becomes the denial's message. A declined policy ASK, which is what our push gates are, interrupts the turn and returns the policy's reason. **(spike)** | So a comment goes as a message. |
-| Children | `GET /v1/sessions/{id}/child_sessions?descendants=true`, plus `parent_session_id` and `root_conversation_id` on every session. | |
-| Stopping | `interrupt` (edit) ends the turn. `stop_session` (owner) kills the runner and keeps the transcript, and the next message relaunches it. Archive is `PATCH {archived: true}` (owner), which stops the runner after an undo grace. | A session's owner is its creator, which is the factory's principal. |
-| Idle sandboxes | A managed sandbox suspends after the deployment's `keep_warm_s`. A message to a session whose sandbox is gone provisions a new sandbox generation for the same host and re-clones the workspace. **(spike: hosted's value, and whether `stop_session` frees the sandbox at once)** | What was pushed survives. Uncommitted work doesn't. |
-| Who did what | Every user item and `session.input.consumed` carry `created_by`, the human author. Agent, tool and system items have none. The `omnigent.turn_actor` label is set by each human-forwarded message. `session.interrupted` and `response.elicitation_resolved` carry no actor. | A person's message is visible. A person's interrupt has to be inferred. |
+| Where an ask lives | `response.elicitation_request` on the asking session's stream. A parent's snapshot lists its descendants' pending asks in `pending_elicitations`, with `params.target_session_id` set to the asking session and `params.url` naming it (`/approve/{target}/{id}`). On the asking session's own stream and snapshot, `target_session_id` is unset. The source also mirrors the ask onto each ancestor's stream, but that wasn't captured on hosted, so the snapshot is what the reconciler relies on. | Resolve on the target, never the parent. |
+| Answering | `POST /v1/sessions/{target}/elicitations/{id}/resolve` with `{action: accept\|decline\|cancel, content?}`, answered `202 {queued: false}`. There is no comment field. Resolving on a sub-agent's session reaches the sub-agent. | Only `accept` approves. |
+| `AskUserQuestion` | A `form` ask from the `claude_sdk_permission` policy, phase `pre_tool_use`. The questions and options are in `params.ask_user_question.questions` (`question`, `header`, `multiSelect`, `options[{label, description}]`), and `requestedSchema` is null. An accept's `content` is `{<question text>: <label>}`, or a list of labels for a multi-select question. Claude reads it as the tool's result: `"Which color?"="Blue", "Which fruits?"="Apple, Plum"`. | So the inbox can answer it. |
+| Free text on a decline | A declined policy ASK, which is what our push gates are, cancels the turn (`response.cancelled`). The agent reads only "Tool call denied by user", and `content.feedback` shows up nowhere, not in the stream and not in the snapshot. A user message afterwards is read in the next turn. | So a comment goes as a message. |
+| A cancelled turn | After a turn is cancelled, by a declined ASK or an interrupt, the runner's `omnigent` MCP server is gone. Every later shell or session tool call fails with "SDK MCP server 'omnigent' stopped: its run() returned", until `stop_session` and the next message start a new runner. | So the factory stops a session before it messages it after a decline or an interrupt. |
+| Children | `GET /v1/sessions/{id}/child_sessions?descendants=true`, plus `parent_session_id` and `root_conversation_id` on every session. A child (`kind: sub_agent`) isn't in `GET /v1/sessions`, and an archived child drops out of `child_sessions`. | |
+| Stopping | `interrupt` (edit) ends the turn. `stop_session` (owner) ends the runner and keeps the transcript, and the next message starts a new runner within seconds. A child has no host of its own and runs in its parent's runner: stopping it leaves `runner_online` true. Archive is `PATCH {archived: true}` (owner). | A session's owner is the root's creator, which is the factory's principal. A child's permissions list only that owner (level 4), and its snapshot's `owner` is null. |
+| Idle sandboxes | `stop_session` doesn't free a managed sandbox: the host stays `online` with no runners. The sandbox suspends when idle. Two hours later, a message re-provisioned it in about 12 s (`session.sandbox_status`: provisioning, starting, connecting, ready), on the same host and with the disk intact: the clone, an untracked file and the old runner logs. Hosted's `keep_warm_s` isn't exposed: it isn't in the host's or session's payload or in the sandbox, and managed sandboxes aren't in the user's `GET /api/2.0/sandboxes`. | What was pushed survives. Uncommitted work survived a suspend, but nothing promises it does. |
+| A long tool call | The runner reaches hosted through `/v1/sessions/{id}/mcp`, which answers `504 Gateway Timeout` at 300 s. A `sleep 300` fails, and the tool's own timeout doesn't help. | A cold build takes about 3 minutes (hosts.md), close to the cap. |
+| Who did what | Every user item and `session.input.consumed` carry `created_by`, the principal the message was sent as. A person's message carries the person. The factory's, a parent's message to its child, and a sub-agent's `[System: sub-agent … finished]` notice all carry the tree's owner, the factory's principal, with `user_authored: true`. An interrupt adds a user item `[System: interrupted] …` whose `created_by` is whoever interrupted, with no `user_authored`. The `omnigent.turn_actor` label follows the same author. `session.interrupted` and `response.elicitation_resolved` carry no actor. | A person's message and interrupt both show who did them. |
 | Who may act | `PUT /v1/sessions/{id}/permissions`. The factory shares its sessions with the operators at `manage`, so a person can message, interrupt and answer, but not stop or archive. | |
 
 ## Answering an agent's question
@@ -69,8 +72,11 @@ with their options, the policy name and the content preview.
 | any, with a comment | | a user message to the target: `Operator on <tool>: <comment>` |
 
 The message is what makes the comment reach the agent on every path. On an
-accept it steers the turn that continues. On a declined policy ASK, which ends
-the turn, it starts the next one. When the target is the step's own session, it
+accept it steers the turn that continues. On a declined policy ASK, which
+cancels the turn, it starts the next one, but only after the factory has sent
+`stop_session` to the target, because a cancelled turn leaves the runner
+without its tools ([A cancelled turn](#what-omnigent-offers)). A target that is a
+sub-agent shares its parent's runner, so the factory stops the holder. When the target is the step's own session, it
 counts as a follow-up, so the executor waits for that turn before it reads the
 session as done. When the target is a sub-agent, the parent keeps waiting on its
 inbox as it does today.
@@ -101,11 +107,13 @@ archived when its run ends.**
 | the server starts | archives the unarchived sessions of runs that aren't live (an idempotent sweep that cleans up after a crash) |
 
 Stopping rather than archiving keeps the session's transcript and its place in
-Omnigent's UI, and its PRs stay linked. A relaunched implementer starts on a
-fresh clone. So the fix-round message says which branch to check out, and the
-setup skill fetches it. If `stop_session` doesn't free a managed sandbox at
-once **(spike)**, the factory still stops it, which ends the runner, and the
-sandbox suspends after `keep_warm_s`.
+Omnigent's UI, and its PRs stay linked. `stop_session` ends the runner but
+doesn't free the sandbox, which suspends once idle. A relaunched implementer
+may find its old clone, which a suspend keeps, or a fresh one. So the fix-round
+message says which branch to check out, and the setup skill fetches it and
+resets to it either way. A sub-agent's session runs in its parent's runner, so
+stopping the step's session is what ends its children's work. Archiving
+the children keeps them out of `child_sessions`.
 
 Each step's session payload gains:
 
@@ -128,8 +136,8 @@ For each followed session and its descendants:
 
 | Signal | How it's seen |
 |---|---|
-| a message | an item or `session.input.consumed` whose `created_by` is set and isn't the author of the session's initial input, which is the factory's own identity. That needs no configuration. A parent's message to its child is an agent item and has no `created_by` **(spike)**. |
-| an interrupt | `session.interrupted`, or a turn that ends `incomplete` with reason `user_interrupt`, with no factory interrupt in the 60 s before it (`factory_interrupt_at`). After a dropped stream, the snapshot's last response shows it. |
+| a message | a user item or `session.input.consumed` with `user_authored: true` whose `created_by` isn't the author of the session's initial input, which is the factory's own identity. That needs no configuration. A parent's message to its child and a sub-agent's finished notice carry the factory's identity too, so they don't count. |
+| an interrupt | `session.interrupted`, followed by `response.cancelled` (not `incomplete`) and a user item `[System: interrupted] …` without `user_authored`, whose `created_by` is who interrupted. That item is in the snapshot, so a dropped stream doesn't lose it. One whose `created_by` is the factory's identity is the factory's own. Since the factory's own interrupts weren't observed on hosted, `factory_interrupt_at` (no factory interrupt in the 60 s before it) stays as the guard. |
 | a stop or archive | a session the factory didn't stop or archive that is stopped or archived. Owner-only today, so only the factory can do it, but it's checked in case hosted opens it up. |
 
 ### The `paused` state
@@ -212,26 +220,93 @@ New enum values are appended, so older readers keep unknown values.
 | Run | `GetRun`: the stage, the state and `pause`, its steps with each session's status, cost, UI link and children, the PRs, and `ListPlaces` while it waits. Pause, resume, retry and cancel. |
 | Live | `WatchGraph` for the run's root, which already carries changed runs and attention items. The inbox spans every root, so it refetches on a timer and on focus. |
 
+## Seen on hosted
+
+The shapes behind [What Omnigent offers](#what-omnigent-offers), from
+factory-staging. Paths are under `/api/2.0/omnigent/v1`.
+
+A push gate's ask, on the asking session's stream:
+
+```json
+{"type": "response.elicitation_request", "elicitation_id": "elicit_…",
+ "method": "elicitation/create",
+ "params": {"mode": "url", "phase": "tool_call", "policy_name": "factory_pushes",
+   "message": "factory_pushes: factory-push publishes the branch's commits to GitHub; approve to proceed.",
+   "requestedSchema": {}, "content_preview": "{\"command\": \"factory-push …\"}",
+   "url": "/approve/{session}/elicit_…", "target_session_id": null}}
+```
+
+In the parent's snapshot, a sub-agent's ask is the same entry in
+`pending_elicitations` with `target_session_id` and `url` naming the child.
+
+Declining it with a comment:
+
+```
+POST /sessions/{target}/elicitations/{id}/resolve
+{"action": "decline", "content": {"feedback": "…"}}      → 202 {"queued": false}
+```
+
+The stream then shows two `response.elicitation_resolved` (the first
+`action: decline`, the second `action: null`), `response.cancelled`
+(`incomplete_details: null`), and the tool's output, "Tool call denied by
+user". The comment appears nowhere.
+
+An `AskUserQuestion` ask:
+
+```json
+{"params": {"mode": "form", "phase": "pre_tool_use", "policy_name": "claude_sdk_permission",
+   "message": "Claude wants to use **AskUserQuestion**", "requestedSchema": null,
+   "ask_user_question": {"questions": [
+     {"question": "Which color?", "header": "Color", "multiSelect": false,
+      "options": [{"label": "Red", "description": "Red"}, {"label": "Blue", "description": "Blue"}]},
+     {"question": "Which fruits?", "header": "Fruits", "multiSelect": true, "options": […]}]}}}
+```
+
+Accepted with `{"action": "accept", "content": {"Which color?": "Blue",
+"Which fruits?": ["Apple", "Plum"]}}`, the tool returns `Your questions have been
+answered: "Which color?"="Blue", "Which fruits?"="Apple, Plum". …`
+
+An operator's interrupt from Omnigent's UI:
+
+```
+session.interrupted  {"data": {"requested_at": …, "response_id": null}}
+response.cancelled   {"response": {"status": "cancelled", "incomplete_details": null}}
+item function_call_output  "[Cancelled — tool execution was interrupted.]"
+item message  {"role": "user", "content": [{"text": "[System: interrupted]\nThe user interrupted and abandoned their previous request …"}]}
+              created_by: <the operator>   (no user_authored)
+```
+
+Stopping a session is an event, owner only:
+
+```
+POST /sessions/{id}/events  {"type": "stop_session", "data": {}}   → 202 {"queued": false}
+```
+
+`runner_online` turns false at once, and the host (`GET /hosts/{id}`) stays
+`online` with `runners: []`. The next message starts a new runner on the same
+host. After a suspend it first shows `session.sandbox_status` stages, each
+`{"stage": …, "provider": "databricks-lakebox"}`.
+
+Created by: the factory's messages, a parent's message to its child and the
+`[System: sub-agent … finished (cancelled)]` notice are `message` items with
+`data.user_authored: true` and `created_by` the tree's owner. On the factory's
+sessions that is its App principal.
+
 ## Work
 
-1. **Spike on hosted (factory-staging).** Confirm what the design marks
-   **(spike)**:
-   - `content.feedback` and the follow-up message reaching Claude after a declined push;
-   - `AskUserQuestion` answers;
-   - who owns a sub-agent's session;
-   - whether a parent's message to its child carries `created_by`;
-   - whether `stop_session` frees a managed sandbox, and whether a message relaunches it;
-   - how an operator's interrupt shows in the snapshot.
-2. **Session lifecycle**: stop, archive, children, `RetryRun` through the
+1. **Session lifecycle**: stop, archive, children, `RetryRun` through the
    reconciler, the start-up sweep. It comes first because the sweep archives
    the sessions earlier runs left behind, on the first deploy that has it.
-3. **Asks** (#264): routing, content, the comment message, asks answered
-   elsewhere, asks on finished runs.
-4. **Paused runs**: detection, `PAUSED`, `intervention`, `PauseRun` and
+2. **Asks** (#264): routing, content, the comment message (after a stop),
+   asks answered elsewhere, asks on finished runs.
+3. **Paused runs**: detection, `PAUSED`, `intervention`, `PauseRun` and
    `ResumeRun`.
-5. **Accepted proposals** (#266): the draft, and accepting it as an amendment.
-6. **The control room** in factory-ui: inbox, run view and submitting a one-task
+4. **Accepted proposals** (#266): the draft, and accepting it as an amendment.
+5. **The control room** in factory-ui: inbox, run view and submitting a one-task
    plan, released for olai-sigint's Factory pages.
 
-2–4 build on each other and land as one stack. 5 and 6 are their own PRs, and
-6 follows the rest.
+1–3 build on each other and land as one stack. 4 and 5 are their own PRs, and
+5 follows the rest.
+
+Hosted's own gaps go to Omnigent: a cancelled turn's runner loses its tools,
+and a tool call can't outlast the 300 s proxy timeout.
