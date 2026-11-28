@@ -47,9 +47,11 @@ request and response shapes.
 
 ### Raising it on the right session
 
-The reconciler follows each active step's session. An ask on that stream, or
-in its snapshot, carries `target_session_id`, which is the step's session or one
-of its descendants. The `ask` item records both:
+The reconciler follows each active step's session. A sub-agent's ask shows up
+reliably only in that session's snapshot, so the reconciler reads the snapshot
+on every pass while the session is running or waiting, not only when the
+stream is stale. Each pending ask names its `target_session_id`, which is a
+descendant, or is unset when the ask is the step's session's own. The `ask` item records both:
 
 - `target_session_id`: the session the ask belongs to, where it's resolved;
 - `holder_session_id`: the step's session, which the run follows.
@@ -67,19 +69,29 @@ with their options, the policy name and the content preview.
 | accept an `AskUserQuestion` | `accept`, `content` = the answers by question | |
 | accept a form | `accept`, `content` = the form | |
 | accept a permission (push) | `accept` | |
-| decline | `decline`, `content` = `{feedback: <comment>}` when there is one | |
+| decline | `decline` | stop the holder, then a message to it (below) |
 | dismiss | `cancel` | |
-| any, with a comment | | a user message to the target: `Operator on <tool>: <comment>` |
+| accept, with a comment | | a user message to the target: `Operator on <tool>: <comment>` |
 
-The message is what makes the comment reach the agent on every path. On an
-accept it steers the turn that continues. On a declined policy ASK, which
-cancels the turn, it starts the next one, but only after the factory has sent
-`stop_session` to the target, because a cancelled turn leaves the runner
-without its tools ([A cancelled turn](#what-omnigent-offers)). A target that is a
-sub-agent shares its parent's runner, so the factory stops the holder. When the target is the step's own session, it
-counts as a follow-up, so the executor waits for that turn before it reads the
-session as done. When the target is a sub-agent, the parent keeps waiting on its
-inbox as it does today.
+On an accept, the message steers the turn that continues.
+
+A decline needs more. It cancels the asking turn, and a cancelled turn leaves
+the runner without its tools ([A cancelled turn](#what-omnigent-offers)). A
+sub-agent runs in its parent's runner, so the holder's tools are gone too, even
+when only a sub-agent asked. Left alone, the holder goes idle, the executor
+reads it as done, and the run stalls and retries. So, for every decline, with or
+without a comment, the reconciler does three things in the same pass as the
+resolve:
+
+1. it sends `stop_session` to the holder;
+2. it sends the holder a message: `Operator declined <tool>` (`in <sub-agent>`
+   when a sub-agent asked), the comment if there is one, and "don't retry it;
+   carry on another way, or propose";
+3. it counts that message as one of the holder's follow-ups.
+
+The message starts a new runner, and the executor waits for that turn before it
+reads the session as done. A test covers the race: a decline whose cancel lands
+between two passes must not let the executor see the holder as done.
 
 Two more rules close the loops the first task left open:
 
@@ -99,8 +111,8 @@ archived when its run ends.**
 
 | When | The factory |
 |---|---|
-| a reviewer posts its verdict | stops the reviewer's session and its descendants |
-| the run reaches `awaiting_merge`, and gives its place back | stops the implementing session and its descendants |
+| a reviewer posts its verdict | stops the reviewer's session (its sub-agents run in its runner, so they stop with it) |
+| the run reaches `awaiting_merge`, and gives its place back | stops the implementing session |
 | a fix round or retry messages a stopped session | nothing more: the message relaunches it on a new sandbox |
 | the run is completed, failed or canceled | interrupts whatever still runs, then archives every step's session and every descendant |
 | `RetryRun` on a live run | the reconciler interrupts and archives the old attempt's sessions, then queues the next attempt |
@@ -167,13 +179,18 @@ While a run is paused:
 - `drive`'s state rule leaves `PAUSED` alone.
 
 When the run resumes, the executor reads the sessions as they are now. If the
-person got the implementer to open its PR, review starts. If they stopped it
-with no PR, the usual stall rule applies. Another intervention while the run is
+person got the implementer to open its PR, review starts. If the holder's last
+turn was cancelled, by the person's interrupt or by a declined ask, its runner
+has no tools. So before the executor runs, the reconciler stops the holder and
+sends it `An operator resumed the run; carry on with the task`, counted as a
+follow-up. Only the factory can do that, because stopping a session is
+owner-only. If the holder is idle with no PR after that turn, the usual stall
+rule applies. Another intervention while the run is
 paused updates the same item and doesn't raise a new one.
 
 `PauseRun` lets an operator pause from the control room without touching a
-session (signal `operator`). Neither `PauseRun` nor `ResumeRun` touches the
-sessions themselves.
+session (signal `operator`). `PauseRun` never touches the sessions. `ResumeRun`
+touches them only to restart a holder whose last turn was cancelled.
 
 ## Accepted proposals
 
