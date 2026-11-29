@@ -214,6 +214,12 @@ pub struct Args {
     /// Seconds between reconciler passes when nothing happens.
     #[arg(long, env = "FACTORY_TICK", default_value_t = 5)]
     tick: u64,
+    /// At start-up, archive the Omnigent sessions (and their sub-agents')
+    /// of runs that have ended: `off`, `log` (one line per session it would
+    /// archive) or `archive`. Cleans up after a crash, or after a version
+    /// that left them; ending runs archive their own either way.
+    #[arg(long, env = "FACTORY_SESSION_SWEEP", default_value = "off")]
+    session_sweep: crate::reconciler::SessionSweep,
     /// A development token for the agents' MCP server at `/mcp`, as
     /// `[ROLE:]TOKEN=POLICY` (`dev=*`, `ro=@read`,
     /// `planner:wg_x=@read,add_item`); `TOKEN` may be `sha256:<hex>`. Writes
@@ -617,6 +623,7 @@ fn reconciler(
     let config = crate::reconciler::Config {
         tick,
         lease: tick * 6,
+        session_sweep: args.session_sweep,
         ..Default::default()
     };
     Ok(Arc::new(crate::reconciler::Reconciler::new(

@@ -168,6 +168,13 @@ pub enum Action {
         step: u32,
         state: wg::StepState,
     },
+    /// Stop a step's session: its runner ends and its transcript stays, and
+    /// a later [`Action::SendMessage`] starts it again. For a session
+    /// nothing waits on (a reviewer past its verdict, an implementer whose
+    /// PRs await their merge), so it gives up its sandbox.
+    StopSession {
+        step: u32,
+    },
     /// Record what a gate step waits on (its one `GateWait` step).
     Wait {
         observed: String,

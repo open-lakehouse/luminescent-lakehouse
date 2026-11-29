@@ -272,6 +272,15 @@ command:
   server resolves group membership; prefer `read`, since an edit grant lets
   people steer a session the factory orchestrates
   ([execution.md](../../docs/factory/execution.md#what-omnigent-gives-us)).
+- `--session-sweep off|log|archive` (`FACTORY_SESSION_SWEEP`, default
+  `off`): what the reconciler's first pass does with the Omnigent sessions of
+  runs that have ended but weren't archived, left by a crash or by a version
+  from before runs archived their own. `log` writes one line per session it
+  would archive (run, step, session, status), and `archive` archives them,
+  each step's sub-agents before the step's own session. It's idempotent, so
+  leaving it on costs one scan per start. Try `log` first on a deployment
+  with history
+  ([operating.md](../../docs/factory/operating.md#sessions-while-a-run-waits-and-after-it-ends)).
 - `--github gh|token|app|off` (`FACTORY_GITHUB`): where PR status comes from.
 - `--mcp-token`, `--mcp-app-token` (`FACTORY_MCP_TOKENS`,
   `FACTORY_MCP_APP_TOKENS`): development tokens for `/mcp`

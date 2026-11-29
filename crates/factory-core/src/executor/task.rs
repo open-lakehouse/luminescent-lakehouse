@@ -16,7 +16,7 @@ use factory_proto::workgraph::v1 as wg;
 
 use super::{
     Action, ExecContext, PR_SYNC_GRACE, follow_ups, last_step, profile_or_default, pull_requests,
-    role, stage, stall, step,
+    role, session_of, stage, stall, step,
 };
 use crate::executor::report::quote;
 use crate::extension::NodeExecutor;
@@ -169,8 +169,20 @@ impl TaskExecutor {
             step: review.index,
             state: wg::StepState::STEP_STATE_SUCCEEDED,
         };
+        // Nothing waits on a reviewer past its verdict.
+        let stop_review = Action::StopSession { step: review.index };
         match verdict {
-            Some(v) if v.pass => vec![done_review, Action::SetStage(stage::AWAITING_MERGE.into())],
+            Some(v) if v.pass => {
+                let mut out = vec![done_review, stop_review];
+                // Nor on the implementer while its PRs await their merge.
+                if let Some(implement) = last_step(cx.run, step::IMPLEMENT) {
+                    out.push(Action::StopSession {
+                        step: implement.index,
+                    });
+                }
+                out.push(Action::SetStage(stage::AWAITING_MERGE.into()));
+                out
+            }
             Some(v) => {
                 let rounds = cx
                     .run
@@ -181,6 +193,7 @@ impl TaskExecutor {
                 if rounds >= self.max_review_rounds {
                     return vec![
                         done_review,
+                        stop_review,
                         Action::RaiseAttention {
                             kind: wg::AttentionKind::ATTENTION_KIND_REVIEW_ESCALATION,
                             summary: format!(
@@ -195,11 +208,15 @@ impl TaskExecutor {
                 let Some(implement) = last_step(cx.run, step::IMPLEMENT) else {
                     return self.stall(cx, "the run has no implementing step to fix in");
                 };
+                let branch = session_of(implement)
+                    .and_then(|s| s.spec.as_option().map(|spec| spec.branch.clone()))
+                    .unwrap_or_default();
                 vec![
                     done_review,
+                    stop_review,
                     Action::SendMessage {
                         step: implement.index,
-                        text: fix_message(&v.findings, rounds),
+                        text: fix_message(&v.findings, rounds, &branch),
                     },
                     Action::SetStep {
                         step: implement.index,
@@ -366,9 +383,18 @@ fn review_prompt(cx: &ExecContext<'_>, task: &wg::Task) -> String {
     out
 }
 
-fn fix_message(findings: &str, round: u32) -> String {
+/// The fix round's message. A stopped implementer restarts on it, maybe on a
+/// fresh clone, so it names the branch to check out.
+fn fix_message(findings: &str, round: u32, branch: &str) -> String {
+    let checkout = if branch.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " Check out `{branch}` and reset it to its remote first: your workspace may be a fresh clone."
+        )
+    };
     format!(
-        "Review round {round} asks for changes. Fix them on the same branch(es) and push.\n\n{findings}\n"
+        "Review round {round} asks for changes. Fix them on the same branch(es) and push.{checkout}\n\n{findings}\n"
     )
 }
 
@@ -408,6 +434,7 @@ mod tests {
                 Action::StartSession { step, profile, .. } => format!("start {step} {profile}"),
                 Action::SendMessage { step, .. } => format!("send {step}"),
                 Action::SetStep { step, state } => format!("step {step} {state:?}"),
+                Action::StopSession { step } => format!("stop {step}"),
                 Action::Wait { observed } => format!("wait {observed}"),
                 Action::SetStage(s) => format!("stage {s}"),
                 Action::RaiseAttention { kind, .. } => format!("attention {kind:?}"),
@@ -590,7 +617,12 @@ mod tests {
                 run: run(1, stage::IN_REVIEW, vec![imp(0), rev(1)], &pr),
                 sessions: vec![(1, view(Idle, 1))],
                 verdicts: vec![verdict(1, true)],
-                want: vec!["step 1 STEP_STATE_SUCCEEDED", "stage awaiting_merge"],
+                want: vec![
+                    "step 1 STEP_STATE_SUCCEEDED",
+                    "stop 1",
+                    "stop 0",
+                    "stage awaiting_merge",
+                ],
             },
             Case {
                 name: "a verdict for an old round doesn't count",
@@ -606,6 +638,7 @@ mod tests {
                 verdicts: vec![verdict(1, false)],
                 want: vec![
                     "step 1 STEP_STATE_SUCCEEDED",
+                    "stop 1",
                     "send 0",
                     "step 0 STEP_STATE_ACTIVE",
                     "stage fixing",
@@ -623,6 +656,7 @@ mod tests {
                 verdicts: vec![verdict(3, false)],
                 want: vec![
                     "step 3 STEP_STATE_SUCCEEDED",
+                    "stop 3",
                     "attention ATTENTION_KIND_REVIEW_ESCALATION",
                     "stage escalated",
                 ],

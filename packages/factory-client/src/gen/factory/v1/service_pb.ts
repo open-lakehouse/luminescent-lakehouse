@@ -2024,6 +2024,10 @@ export const FactoryService: GenService<{
     output: typeof CancelRunResponseSchema;
   },
   /**
+   * On a live run, the reconciler ends it first (its sessions interrupted
+   * and archived), then queues the next attempt: the run comes back with
+   * `retry_requested`. On an ended run, the next attempt comes back.
+   *
    * @generated from rpc factory.v1.FactoryService.RetryRun
    */
   retryRun: {

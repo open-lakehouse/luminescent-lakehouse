@@ -64,6 +64,9 @@ service FactoryService {
   // Manual control over a node's run. The reconciler starts runs on its own.
   rpc StartRun(StartRunRequest) returns (StartRunResponse);
   rpc CancelRun(CancelRunRequest) returns (CancelRunResponse);
+  // On a live run, the reconciler ends it first (its sessions interrupted
+  // and archived), then queues the next attempt: the run comes back with
+  // `retry_requested`. On an ended run, the next attempt comes back.
   rpc RetryRun(RetryRunRequest) returns (RetryRunResponse);
   rpc GetRun(GetRunRequest) returns (GetRunResponse);
   // A PR, a PR group or a release, reported by an executor through the

@@ -1,6 +1,7 @@
 # Operating runs: asks, sessions and people stepping in
 
-Status: design, not built. [execution.md](execution.md) covers how a plan
+Status: the session lifecycle ([Work](#work) 1) is built; the rest is
+design. [execution.md](execution.md) covers how a plan
 runs. This doc covers what a person does while it runs, and what the factory
 does around them:
 
@@ -219,7 +220,7 @@ An agent's `propose` today records text, and accepting it changes nothing
 | `Attention`, `ResolveAttentionRequest` | `content` (`google.protobuf.Struct`) |
 | `Resolution` | `RESUME`, `CANCEL` |
 | `RunState` | `PAUSED` |
-| `Run` | `pause` (`PauseInfo`) |
+| `Run` | `pause` (`PauseInfo`); `retry_requested`, the reason `RetryRun` gave for a live run, until the reconciler has ended it and queued the next |
 | `AttentionKind` | `INTERVENTION`, with `PauseInfo` as its detail |
 | `OmnigentSession` | `children` (`SubSession`), `stopped`, `archived`, `factory_interrupt_at` |
 | `proposal` detail | `ProposalDetail{text, draft: TaskDraft}` |

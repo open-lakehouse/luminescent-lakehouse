@@ -29,9 +29,9 @@ use futures::stream::BoxStream;
 use serde_json::{Map, Value};
 
 use super::{
-    AgentRef, Ask, AskAction, Created, DetectedPr, DetectedPrs, DriverEvent, HarnessState,
-    HostInfo, OmnigentDriver, SessionLabels, SessionRequest, SessionSnapshot, SessionStatus,
-    SliceKeys,
+    AgentRef, Ask, AskAction, ChildSession, Created, DetectedPr, DetectedPrs, DriverEvent,
+    HarnessState, HostInfo, OmnigentDriver, SessionLabels, SessionRequest, SessionSnapshot,
+    SessionStatus, SliceKeys,
 };
 use crate::{Error, Result};
 
@@ -57,6 +57,12 @@ pub enum Call {
         elicitation_id: String,
         action: AskAction,
     },
+    Stop {
+        session: String,
+    },
+    Archive {
+        session: String,
+    },
 }
 
 /// A session call, with the slice key it carried ([`super::SLICE_KEY_HEADER`]).
@@ -76,6 +82,10 @@ pub struct FakeSession {
     pub snapshot: SessionSnapshot,
     pub prs: DetectedPrs,
     pub sent: Vec<String>,
+    /// The session it was spawned from, for a sub-agent's session.
+    pub parent: Option<String>,
+    /// The sub-agent's name, for a sub-agent's session.
+    pub name: String,
 }
 
 #[derive(Default)]
@@ -84,6 +94,7 @@ struct State {
     hosts: Vec<HostInfo>,
     sessions: BTreeMap<String, FakeSession>,
     next: u32,
+    next_child: u32,
     calls: Vec<Call>,
     routes: Vec<Routed>,
     watchers: BTreeMap<String, Vec<UnboundedSender<DriverEvent>>>,
@@ -160,6 +171,7 @@ impl FakeDriver {
                         status: SessionStatus::Running,
                         labels: labels.all(),
                         turns: 1,
+                        runner_online: true,
                         ..Default::default()
                     },
                     ..Default::default()
@@ -357,6 +369,33 @@ impl FakeDriver {
         self.with(|s| s.watchers.remove(id));
     }
 
+    /// A sub-agent's session spawned from `parent` (a step's session or
+    /// another child), running: `child-1`, `child-2`, … It runs in its
+    /// root's runner, so stopping the root stops it.
+    pub fn spawn_child(&self, parent: &str, name: &str) -> String {
+        self.with(|s| {
+            assert!(s.sessions.contains_key(parent), "no such fake session");
+            s.next_child += 1;
+            let id = format!("child-{}", s.next_child);
+            s.sessions.insert(
+                id.clone(),
+                FakeSession {
+                    snapshot: SessionSnapshot {
+                        id: id.clone(),
+                        status: SessionStatus::Running,
+                        turns: 1,
+                        runner_online: true,
+                        ..Default::default()
+                    },
+                    parent: Some(parent.into()),
+                    name: name.into(),
+                    ..Default::default()
+                },
+            );
+            id
+        })
+    }
+
     /// Forget a session, as if it was deleted on the server.
     pub fn remove(&self, id: &str) {
         self.disconnect(id);
@@ -389,6 +428,7 @@ impl FakeDriver {
                     labels: request.labels.all(),
                     harness: request.harness.clone(),
                     branch: request.branch.clone(),
+                    runner_online: true,
                     ..Default::default()
                 },
                 sent: vec![request.prompt.clone()],
@@ -433,6 +473,21 @@ fn parse_pr_url(url: &str) -> (String, u32) {
         [n, "pull", name, owner, ..] => (format!("{owner}/{name}"), n.parse().unwrap_or(0)),
         _ => (String::new(), 0),
     }
+}
+
+/// `id`'s descendants, parents before their children.
+fn descendants(sessions: &BTreeMap<String, FakeSession>, id: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut queue = vec![id.to_owned()];
+    while let Some(parent) = queue.pop() {
+        for (child, x) in sessions {
+            if x.parent.as_deref() == Some(parent.as_str()) {
+                found.push(child.clone());
+                queue.insert(0, child.clone());
+            }
+        }
+    }
+    found
 }
 
 fn not_found(id: &str) -> Error {
@@ -499,6 +554,8 @@ impl OmnigentDriver for FakeDriver {
                 .get_mut(session)
                 .ok_or_else(|| not_found(session))?;
             x.sent.push(text.into());
+            // A message to a stopped session starts a new runner.
+            x.snapshot.runner_online = true;
             s.calls.push(Call::Send {
                 session: session.into(),
                 text: text.into(),
@@ -515,6 +572,66 @@ impl OmnigentDriver for FakeDriver {
                 session: session.into(),
             });
             Ok(())
+        })
+    }
+
+    async fn stop(&self, session: &str) -> Result<()> {
+        self.route("stop", session);
+        self.with(|s| {
+            let x = s.sessions.get(session).ok_or_else(|| not_found(session))?;
+            s.calls.push(Call::Stop {
+                session: session.into(),
+            });
+            // A child has no runner of its own.
+            if x.parent.is_some() {
+                return Ok(());
+            }
+            let mut ended = descendants(&s.sessions, session);
+            ended.push(session.into());
+            for id in ended {
+                let x = s.sessions.get_mut(&id).expect("listed");
+                if x.snapshot.status != SessionStatus::Failed {
+                    x.snapshot.status = SessionStatus::Idle;
+                }
+                x.snapshot.asks.clear();
+            }
+            let x = s.sessions.get_mut(session).expect("checked");
+            x.snapshot.runner_online = false;
+            Ok(())
+        })
+    }
+
+    async fn archive(&self, session: &str) -> Result<()> {
+        self.route("archive", session);
+        self.with(|s| {
+            let x = s
+                .sessions
+                .get_mut(session)
+                .ok_or_else(|| not_found(session))?;
+            x.snapshot.archived = true;
+            s.calls.push(Call::Archive {
+                session: session.into(),
+            });
+            Ok(())
+        })
+    }
+
+    async fn children(&self, session: &str) -> Result<Vec<ChildSession>> {
+        self.route("children", session);
+        self.with(|s| {
+            s.sessions.get(session).ok_or_else(|| not_found(session))?;
+            Ok(descendants(&s.sessions, session)
+                .into_iter()
+                .filter_map(|id| {
+                    let x = &s.sessions[&id];
+                    (!x.snapshot.archived).then(|| ChildSession {
+                        id: id.clone(),
+                        parent: x.parent.clone().unwrap_or_default(),
+                        name: x.name.clone(),
+                        status: x.snapshot.status.clone(),
+                    })
+                })
+                .collect())
         })
     }
 
@@ -655,6 +772,44 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[tokio::test]
+    async fn children_run_in_their_roots_runner() {
+        let fake = FakeDriver::new();
+        let root = fake
+            .create_or_find(&request("r", 0))
+            .await
+            .unwrap()
+            .session
+            .id;
+        let a = fake.spawn_child(&root, "explore");
+        let b = fake.spawn_child(&a, "grep");
+        let ids = |cs: Vec<ChildSession>| cs.into_iter().map(|c| c.id).collect::<Vec<_>>();
+        assert_eq!(
+            ids(fake.children(&root).await.unwrap()),
+            [a.clone(), b.clone()]
+        );
+
+        // Stopping a child changes nothing.
+        fake.stop(&a).await.unwrap();
+        assert_eq!(
+            fake.session(&a).unwrap().snapshot.status,
+            SessionStatus::Running
+        );
+        // Stopping the root stops them all, and a message starts it again.
+        fake.stop(&root).await.unwrap();
+        assert!(!fake.snapshot(&root).await.unwrap().runner_online);
+        assert_eq!(
+            fake.session(&b).unwrap().snapshot.status,
+            SessionStatus::Idle
+        );
+        fake.send(&root, "go on").await.unwrap();
+        assert!(fake.snapshot(&root).await.unwrap().runner_online);
+
+        // An archived child drops out of the list.
+        fake.archive(&b).await.unwrap();
+        assert_eq!(ids(fake.children(&root).await.unwrap()), std::slice::from_ref(&a));
     }
 
     #[tokio::test]

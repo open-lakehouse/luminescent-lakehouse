@@ -33,11 +33,19 @@
 //! the two leaves a session the next pass finds by its labels, so no step
 //! ever gets a second session.
 //!
+//! A run's sessions give up their sandboxes when nothing waits on them: a
+//! reviewer's session is stopped at its verdict, and the implementer's when
+//! the run awaits its merge ([`Action::StopSession`]). When a run ends, its
+//! sessions are interrupted if they still run, then archived, each step's
+//! sub-agents before the step's own session. `RetryRun` on a live run goes
+//! through the same: the reconciler ends the attempt, then queues the next.
+//! [`SessionSweep`] does it once at start-up for runs that ended before.
+//!
 //! Session streams are drained at the start of each pass, so a pass sees
 //! exactly what arrived before it: tests drive [`Reconciler::pass`] by hand,
 //! and [`Reconciler::spawn`] runs it on every graph change and every tick.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -45,8 +53,8 @@ use buffa_types::google::protobuf::Timestamp;
 use chrono::{DateTime, Utc};
 use factory_core::codehost::CodeHost;
 use factory_core::driver::{
-    Ask, AskAction, DetectedPrs, DriverEvent, HostInfo, OmnigentDriver, SessionLabels,
-    SessionRequest, SessionStatus, Target,
+    Ask, AskAction, ChildSession, DetectedPrs, DriverEvent, HostInfo, OmnigentDriver,
+    SessionLabels, SessionRequest, SessionStatus, Target,
 };
 use factory_core::executor::{self, Action, ExecContext, Observations, SessionView, role};
 use factory_core::{Error, Factory, Provenance, Result, artifact, payload, schema};
@@ -70,6 +78,48 @@ pub struct Config {
     pub holder: String,
     /// The time; a test sets its own.
     pub clock: Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>,
+    /// What the first pass does with the sessions of runs that have ended.
+    pub session_sweep: SessionSweep,
+}
+
+/// The start-up sweep: what the first pass does with the unarchived
+/// sessions of runs that aren't live (left by a crash, or by a version that
+/// didn't archive them).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SessionSweep {
+    /// Leave them.
+    #[default]
+    Off,
+    /// Log one line per session it would archive: run, step, session,
+    /// status.
+    Log,
+    /// Archive them, each step's sub-agents first.
+    Archive,
+}
+
+/// A session the sweep found: the run and step it belongs to, and its last
+/// status seen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Swept {
+    pub run: String,
+    pub step: u32,
+    pub session: String,
+    pub status: String,
+}
+
+impl std::str::FromStr for SessionSweep {
+    type Err = String;
+
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+        match s {
+            "off" => Ok(Self::Off),
+            "log" => Ok(Self::Log),
+            "archive" => Ok(Self::Archive),
+            other => Err(format!(
+                "a session sweep is off, log or archive, not {other:?}"
+            )),
+        }
+    }
 }
 
 impl Default for Config {
@@ -80,6 +130,7 @@ impl Default for Config {
             poll_every: 6,
             holder: format!("reconciler-{}", factory_core::olai::new_ref()),
             clock: Arc::new(Utc::now),
+            session_sweep: SessionSweep::Off,
         }
     }
 }
@@ -107,6 +158,9 @@ pub struct Reconciler {
     places: Mutex<runs::Places>,
     passes: std::sync::atomic::AtomicU64,
     who: Provenance,
+    /// Ended runs (root, run) whose sessions aren't all archived yet: tried
+    /// again every pass.
+    cleanup: Mutex<HashSet<(String, String)>>,
 }
 
 /// What applying an action did to the rest of the run's actions.
@@ -134,6 +188,7 @@ impl Reconciler {
             places: Mutex::new(runs::Places::default()),
             passes: std::sync::atomic::AtomicU64::new(0),
             who,
+            cleanup: Mutex::new(HashSet::new()),
         }
     }
 
@@ -184,6 +239,14 @@ impl Reconciler {
             }
             *self.places.lock().await = runs::Places::from_runs(&all);
         }
+        if pass == 0 && self.config.session_sweep != SessionSweep::Off {
+            for summary in &graphs {
+                let root = &summary.root.r#ref;
+                if let Err(e) = self.sweep(root, self.config.session_sweep).await {
+                    tracing::warn!(root, "sweeping sessions: {e}");
+                }
+            }
+        }
         for summary in graphs {
             let root = summary.root.r#ref;
             if let Err(e) = self.graph(&root, pass).await {
@@ -208,8 +271,20 @@ impl Reconciler {
                 if let Err(e) = self.drive(root, run.clone(), &choice, pass).await {
                     tracing::warn!(root, run = %run.r#ref, "driving: {e}");
                 }
-            } else if run.state.as_known() == Some(wg::RunState::RUN_STATE_CANCELED) {
-                self.interrupt_canceled(run).await?;
+            } else if run.state.as_known() == Some(wg::RunState::RUN_STATE_CANCELED)
+                && has_active(&run)
+            {
+                self.interrupt_canceled(root, run).await?;
+            } else if self
+                .cleanup
+                .lock()
+                .await
+                .contains(&(root.to_owned(), run.r#ref.clone()))
+            {
+                let mut run = run;
+                if self.end_sessions(root, &mut run).await {
+                    self.factory.put_run(&run, &self.who).await?;
+                }
             }
         }
         self.apply_resolutions(root).await
@@ -352,6 +427,9 @@ impl Reconciler {
         else {
             return Ok(());
         };
+        if !run.retry_requested.is_empty() {
+            return self.retry_requested(root, run).await;
+        }
         let before = run.clone();
         let state = self.factory.graph(root).await?;
         let node = state
@@ -400,6 +478,7 @@ impl Reconciler {
                     // A dispatch the registry or Omnigent refuses won't fix
                     // itself: fail the run and tell a person.
                     tracing::warn!(run = %run.r#ref, "applying: {e}");
+                    self.interrupt_active(&mut run).await;
                     runs::finish(&mut run, wg::RunState::RUN_STATE_FAILED, &e.to_string());
                     self.raise(
                         root,
@@ -433,7 +512,22 @@ impl Reconciler {
             .filter_map(executor::session_of)
             .map(|s| s.cost_usd)
             .sum();
+        if runs::is_live(&before) && !runs::is_live(&run) {
+            self.end_sessions(root, &mut run).await;
+        }
         if changed(&before, &run) {
+            // What an API call wrote since the lease (a cancel, a retry)
+            // stands.
+            let stored = self.factory.run(root, &run.r#ref).await?;
+            if run.retry_requested.is_empty() {
+                run.retry_requested = stored.retry_requested;
+            }
+            if stored.state.as_known() == Some(wg::RunState::RUN_STATE_CANCELED)
+                && runs::is_live(&run)
+            {
+                run.state = stored.state;
+                run.error = stored.error;
+            }
             run.updated_at = Timestamp::now().into();
             self.factory.put_run(&run, &self.who).await?;
         }
@@ -472,9 +566,23 @@ impl Reconciler {
             .collect();
         for (index, session) in active {
             let (view, prs, asks) = self.follow(&session).await;
+            let children = if view.missing {
+                None
+            } else {
+                match self.driver.children(&session).await {
+                    Ok(children) => Some(children),
+                    Err(e) => {
+                        tracing::debug!(session, "children: {e}");
+                        None
+                    }
+                }
+            };
             if let Some(step) = run.steps.iter_mut().find(|s| s.index == index)
                 && let Some(mut payload) = executor::session_of(step)
             {
+                if let Some(children) = &children {
+                    record_children(&mut payload, children);
+                }
                 payload.status = if view.missing {
                     "missing".into()
                 } else {
@@ -823,7 +931,31 @@ impl Reconciler {
                     .ok_or_else(|| Error::internal(format!("step {step} has no session")))?;
                 self.driver.send(&session.session_id, &text).await?;
                 session.follow_ups += 1;
+                // The message starts a new runner.
+                session.stopped = false;
                 s.payload = payload::pack(&session).into();
+            }
+            Action::StopSession { step } => {
+                if let Some(s) = run.steps.iter_mut().find(|s| s.index == step)
+                    && let Some(mut session) = executor::session_of(s)
+                    && !session.stopped
+                    && !session.archived
+                {
+                    // Stopping only frees the sandbox: a failure costs
+                    // nothing but the sandbox's idle time.
+                    match self.driver.stop(&session.session_id).await {
+                        Ok(()) | Err(Error::NotFound(_)) => {
+                            session.stopped = true;
+                            for child in &mut session.children {
+                                child.stopped = true;
+                            }
+                            s.payload = payload::pack(&session).into();
+                        }
+                        Err(e) => {
+                            tracing::warn!(session = %session.session_id, "stopping: {e}");
+                        }
+                    }
+                }
             }
             Action::SetStep { step, state } => {
                 if let Some(s) = run.steps.iter_mut().find(|s| s.index == step) {
@@ -1109,15 +1241,7 @@ impl Reconciler {
             runs::Admission::Waiting { ahead } => {
                 let since = match run.waiting.as_option() {
                     Some(w) if w.environment == env.name => w.since.clone(),
-                    _ => {
-                        let now = self.now();
-                        Timestamp {
-                            seconds: now.timestamp(),
-                            nanos: i32::try_from(now.timestamp_subsec_nanos()).unwrap_or(0),
-                            ..Default::default()
-                        }
-                        .into()
-                    }
+                    _ => timestamp(self.now()).into(),
                 };
                 places.wait(&run.r#ref, &env.name, &since);
                 if run
@@ -1138,34 +1262,187 @@ impl Reconciler {
         }
     }
 
-    async fn interrupt_active(&self, run: &wg::Run) {
-        for step in &run.steps {
+    /// Interrupt the sessions of the run's active steps, and note when.
+    async fn interrupt_active(&self, run: &mut wg::Run) {
+        let now = self.now();
+        for step in &mut run.steps {
             if step.state.as_known() != Some(wg::StepState::STEP_STATE_ACTIVE) {
                 continue;
             }
-            if let Some(s) = executor::session_of(step)
-                && s.status != "failed"
-                && s.status != "missing"
-                && let Err(e) = self.driver.interrupt(&s.session_id).await
-            {
+            let Some(mut s) = executor::session_of(step) else {
+                continue;
+            };
+            if s.status == "failed" || s.status == "missing" || s.archived {
+                continue;
+            }
+            if let Err(e) = self.driver.interrupt(&s.session_id).await {
                 tracing::debug!(session = %s.session_id, "interrupt: {e}");
+                continue;
+            }
+            s.factory_interrupt_at = timestamp(now).into();
+            step.payload = payload::pack(&s).into();
+        }
+    }
+
+    /// A canceled run still has active steps: interrupt their sessions,
+    /// close them, and archive the sessions.
+    async fn interrupt_canceled(&self, root: &str, mut run: wg::Run) -> Result<()> {
+        self.interrupt_active(&mut run).await;
+        runs::finish(&mut run, wg::RunState::RUN_STATE_CANCELED, "");
+        self.end_sessions(root, &mut run).await;
+        self.factory.put_run(&run, &self.who).await
+    }
+
+    /// `RetryRun` asked for the next attempt of a live run: end this one
+    /// (interrupt, archive), then queue the next.
+    async fn retry_requested(&self, root: &str, mut run: wg::Run) -> Result<()> {
+        let reason = std::mem::take(&mut run.retry_requested);
+        self.interrupt_active(&mut run).await;
+        runs::finish(&mut run, wg::RunState::RUN_STATE_FAILED, &reason);
+        self.end_sessions(root, &mut run).await;
+        run.updated_at = Timestamp::now().into();
+        self.factory.put_run(&run, &self.who).await?;
+        runs::queue_run(
+            &self.factory,
+            root,
+            &run.node,
+            &run.executor,
+            &run.profile,
+            &run.environment,
+            &self.who,
+        )
+        .await?;
+        tracing::info!(run = %run.r#ref, "retrying: {reason}");
+        Ok(())
+    }
+
+    /// The run has ended: archive its sessions, each step's sub-agents
+    /// (recorded first, since an archived child leaves the list) before the
+    /// step's own. Updates the payloads; the caller records the run.
+    /// Returns whether anything changed. What fails is tried again next
+    /// pass.
+    async fn end_sessions(&self, root: &str, run: &mut wg::Run) -> bool {
+        let mut changed = false;
+        let mut done = true;
+        for step in &mut run.steps {
+            let Some(mut s) = executor::session_of(step) else {
+                continue;
+            };
+            if s.archived || s.session_id.is_empty() {
+                continue;
+            }
+            let before = s.clone();
+            done &= self.archive_session(&mut s).await;
+            if s != before {
+                step.payload = payload::pack(&s).into();
+                changed = true;
+            }
+        }
+        let key = (root.to_owned(), run.r#ref.clone());
+        let mut cleanup = self.cleanup.lock().await;
+        if done {
+            cleanup.remove(&key);
+        } else {
+            cleanup.insert(key);
+        }
+        changed
+    }
+
+    /// Record `s`'s children, then archive them, deepest first, and `s`
+    /// itself. Returns whether everything is archived.
+    async fn archive_session(&self, s: &mut wg::OmnigentSession) -> bool {
+        if !self.refresh_children(s).await {
+            return false;
+        }
+        let mut done = true;
+        for (id, _) in unarchived(s) {
+            match self.driver.archive(&id).await {
+                Ok(()) | Err(Error::NotFound(_)) => {
+                    if id == s.session_id {
+                        s.archived = true;
+                    } else if let Some(c) = s.children.iter_mut().find(|c| c.session_id == id) {
+                        c.archived = true;
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(session = %id, "archiving: {e}");
+                    done = false;
+                }
+            }
+        }
+        done
+    }
+
+    /// Re-read `s`'s children into its payload. False if they can't be
+    /// read (a gone session has none).
+    async fn refresh_children(&self, s: &mut wg::OmnigentSession) -> bool {
+        match self.driver.children(&s.session_id).await {
+            Ok(children) => {
+                record_children(s, &children);
+                true
+            }
+            Err(Error::NotFound(_)) => true,
+            Err(e) => {
+                tracing::warn!(session = %s.session_id, "children: {e}");
+                false
             }
         }
     }
 
-    /// A canceled run still has active steps: interrupt their sessions and
-    /// close them.
-    async fn interrupt_canceled(&self, mut run: wg::Run) -> Result<()> {
-        let active = run
-            .steps
-            .iter()
-            .any(|s| s.state.as_known() == Some(wg::StepState::STEP_STATE_ACTIVE));
-        if !active {
-            return Ok(());
+    /// The start-up sweep over one graph: the unarchived sessions of runs
+    /// that aren't live, each logged, and archived with
+    /// [`SessionSweep::Archive`]. Their children are recorded first. A
+    /// canceled run with active steps is left to the pass, which interrupts
+    /// it before it archives. Returns what it found, in the order it's
+    /// archived.
+    pub async fn sweep(&self, root: &str, mode: SessionSweep) -> Result<Vec<Swept>> {
+        let archive = mode == SessionSweep::Archive;
+        let mut found = Vec::new();
+        if mode == SessionSweep::Off {
+            return Ok(found);
         }
-        self.interrupt_active(&run).await;
-        runs::finish(&mut run, wg::RunState::RUN_STATE_CANCELED, "");
-        self.factory.put_run(&run, &self.who).await
+        for mut run in self.factory.runs(root).await? {
+            if runs::is_live(&run) || has_active(&run) {
+                continue;
+            }
+            let mut changed = false;
+            for step in &mut run.steps {
+                let Some(mut s) = executor::session_of(step) else {
+                    continue;
+                };
+                if s.archived || s.session_id.is_empty() {
+                    continue;
+                }
+                let before = s.clone();
+                if !self.refresh_children(&mut s).await {
+                    continue;
+                }
+                for (id, status) in unarchived(&s) {
+                    found.push(Swept {
+                        run: run.r#ref.clone(),
+                        step: step.index,
+                        session: id.clone(),
+                        status: status.clone(),
+                    });
+                    if archive {
+                        tracing::info!(run = %run.r#ref, step = step.index, session = %id, status, "sweep: archiving a session of an ended run");
+                    } else {
+                        tracing::info!(run = %run.r#ref, step = step.index, session = %id, status, "sweep: would archive a session of an ended run");
+                    }
+                }
+                if archive {
+                    self.archive_session(&mut s).await;
+                }
+                if s != before {
+                    step.payload = payload::pack(&s).into();
+                    changed = true;
+                }
+            }
+            if changed {
+                self.factory.put_run(&run, &self.who).await?;
+            }
+        }
+        Ok(found)
     }
 
     // --- resolutions ----------------------------------------------------
@@ -1220,6 +1497,61 @@ impl Reconciler {
                 .await?;
         }
         Ok(())
+    }
+}
+
+/// Whether any of the run's steps is still active.
+fn has_active(run: &wg::Run) -> bool {
+    run.steps
+        .iter()
+        .any(|s| s.state.as_known() == Some(wg::StepState::STEP_STATE_ACTIVE))
+}
+
+/// The session's unarchived children, deepest first, then the session
+/// itself: (id, status), in the order they're archived.
+fn unarchived(s: &wg::OmnigentSession) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = s
+        .children
+        .iter()
+        .rev()
+        .filter(|c| !c.archived)
+        .map(|c| (c.session_id.clone(), c.status.clone()))
+        .collect();
+    if !s.archived {
+        out.push((s.session_id.clone(), s.status.clone()));
+    }
+    out
+}
+
+/// Fold the session's listed children into its payload. A child already
+/// recorded and no longer listed (archived elsewhere) keeps its record.
+fn record_children(s: &mut wg::OmnigentSession, children: &[ChildSession]) {
+    for c in children {
+        let status = c.status.as_str().to_owned();
+        match s.children.iter_mut().find(|r| r.session_id == c.id) {
+            Some(r) => {
+                r.status = status;
+                if !c.name.is_empty() {
+                    r.name.clone_from(&c.name);
+                }
+            }
+            None => s.children.push(wg::SubSession {
+                session_id: c.id.clone(),
+                parent_session_id: c.parent.clone(),
+                name: c.name.clone(),
+                status,
+                stopped: s.stopped,
+                ..Default::default()
+            }),
+        }
+    }
+}
+
+fn timestamp(t: DateTime<Utc>) -> Timestamp {
+    Timestamp {
+        seconds: t.timestamp(),
+        nanos: i32::try_from(t.timestamp_subsec_nanos()).unwrap_or(0),
+        ..Default::default()
     }
 }
 

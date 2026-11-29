@@ -3,173 +3,20 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, Ordering};
 
-use chrono::{DateTime, TimeZone, Utc};
-use factory_core::codehost::FakeCodeHost;
+use chrono::Utc;
 use factory_core::driver::fake::{Call, FakeDriver};
 use factory_core::driver::{SessionLabels, Target, label};
 use factory_core::payload::{pack, spec};
-use factory_core::schema::{GATE, PLAN, TASK};
-use factory_core::{Factory, FactoryBuilder, Provenance, Registry, olai};
+use factory_core::schema::{GATE, TASK};
+use factory_core::{Factory, Provenance};
 use factory_proto::workgraph::v1 as wg;
-use factory_server::reconciler::{Config, Reconciler};
+use factory_server::reconciler::Reconciler;
 use factory_server::runs;
 
-const REPO: &str = "open-lakehouse/luminescent-lakehouse";
-const OTHER: &str = "open-lakehouse/trestle";
+mod common;
 
-struct World {
-    factory: Arc<Factory>,
-    driver: Arc<FakeDriver>,
-    host: Arc<FakeCodeHost>,
-    clock: Arc<AtomicI64>,
-}
-
-const EXAMPLE: &str = include_str!("../../factory-core/registry.example.yaml");
-
-impl World {
-    async fn new() -> Self {
-        Self::with_registry(EXAMPLE).await
-    }
-
-    async fn with_registry(yaml: &str) -> Self {
-        let builder = FactoryBuilder::new();
-        let backend = olai::in_memory(&builder.schema().unwrap());
-        let registry = Registry::from_yaml(yaml).unwrap();
-        let factory = Arc::new(
-            builder
-                .build(Arc::new(backend))
-                .unwrap()
-                .with_registry(registry),
-        );
-        Self {
-            factory,
-            driver: Arc::new(FakeDriver::new()),
-            host: Arc::new(FakeCodeHost::new()),
-            clock: Arc::new(AtomicI64::new(Utc::now().timestamp())),
-        }
-    }
-
-    /// A reconciler over the world; `holder` names the process.
-    fn reconciler(&self, holder: &str) -> Reconciler {
-        let clock = self.clock.clone();
-        Reconciler::new(
-            self.factory.clone(),
-            self.driver.clone(),
-            Some(self.host.clone()),
-            Config {
-                poll_every: 1,
-                holder: holder.into(),
-                clock: Arc::new(move || -> DateTime<Utc> {
-                    Utc.timestamp_opt(clock.load(Ordering::SeqCst), 0).unwrap()
-                }),
-                ..Default::default()
-            },
-        )
-    }
-
-    fn at(&self, seconds: i64) {
-        self.clock.store(seconds, Ordering::SeqCst);
-    }
-}
-
-fn who() -> Provenance {
-    Provenance::new("operator", "test")
-}
-
-fn task(repo: &str) -> wg::Task {
-    wg::Task {
-        repo: repo.into(),
-        change_title: "feat(x): y".into(),
-        ..Default::default()
-    }
-}
-
-async fn plan(f: &Factory) -> String {
-    let plan = wg::Plan {
-        goal: "Ship it".into(),
-        repos: vec![f.registry().repo(REPO).unwrap().clone()],
-        ..Default::default()
-    };
-    f.create_node(
-        None,
-        PLAN,
-        spec("Plan", "", &plan),
-        Default::default(),
-        &who(),
-    )
-    .await
-    .unwrap()
-    .r#ref
-}
-
-async fn add_task(f: &Factory, root: &str, title: &str, repo: &str) -> String {
-    f.create_node(
-        Some(root),
-        TASK,
-        spec(title, "Do it.", &task(repo)),
-        Default::default(),
-        &who(),
-    )
-    .await
-    .unwrap()
-    .r#ref
-}
-
-/// Approve the current revision and execute it.
-async fn execute(f: &Factory, root: &str) {
-    let state = f.graph(root).await.unwrap();
-    f.approve(root, &state.revision, &who()).await.unwrap();
-    runs::start_execution(f, root, &state.revision, &Default::default(), &who())
-        .await
-        .unwrap();
-}
-
-async fn run_of(f: &Factory, root: &str, node: &str) -> wg::Run {
-    f.runs(root)
-        .await
-        .unwrap()
-        .into_iter()
-        .filter(|r| r.node == node)
-        .max_by_key(|r| r.attempt)
-        .expect("a run")
-}
-
-async fn phase(f: &Factory, node: &str) -> wg::Phase {
-    f.node(node).await.unwrap().status.phase.as_known().unwrap()
-}
-
-async fn verdict(f: &Factory, node: &str, run: &str, step: u32, pass: bool) {
-    let v = wg::ReviewVerdict {
-        run: run.into(),
-        step,
-        pass,
-        findings: "rename the thing".into(),
-        ..Default::default()
-    };
-    f.annotate(
-        node,
-        wg::ReviewVerdict::TYPE_URL,
-        Some(pack(&v)),
-        &Provenance::new("reviewer", "workgraph-mcp"),
-    )
-    .await
-    .unwrap();
-}
-
-fn session_of(run: &wg::Run, step: usize) -> wg::OmnigentSession {
-    factory_core::executor::session_of(&run.steps[step]).unwrap()
-}
-
-async fn attention(f: &Factory, root: &str, kind: wg::AttentionKind) -> Vec<wg::Attention> {
-    f.attention(Some(root), true)
-        .await
-        .unwrap()
-        .into_iter()
-        .filter(|a| a.kind.as_known() == Some(kind))
-        .collect()
-}
+use common::*;
 
 /// A profile's MCP registry services reach the session's create, and the
 /// resolved spec records them: the route names a session calls through,
