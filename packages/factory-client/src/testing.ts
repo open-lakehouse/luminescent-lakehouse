@@ -11,6 +11,8 @@ import {
   create,
   createFileRegistry,
   type DescMessage,
+  isMessage,
+  type JsonObject,
   type MessageInitShape,
   toBinary,
 } from "@bufbuild/protobuf";
@@ -41,17 +43,34 @@ import {
   FactoryService,
   type MerkleNode,
   MerkleNodeSchema,
+  Resolution,
   type Revision,
   RevisionSchema,
   type TextSection,
   TextSectionSchema,
 } from "./gen/factory/v1/service_pb.js";
 import {
+  AmendmentDetailSchema,
   ArtifactSource,
+  AskDetailSchema,
+  type Attention,
+  AttentionKind,
+  AttentionSchema,
+  type Environment,
+  EnvironmentSchema,
+  type NodePlacement,
+  NodePlacementSchema,
   OmnigentSessionSchema,
+  type PlacementChoice,
   PlacementSource,
+  type Profile,
+  ProfileSchema,
+  ProposalDetailSchema,
+  type Repo,
+  RepoSchema,
   StepKind,
   StepState,
+  SubSessionSchema,
 } from "./gen/factory/workgraph/v1/execution_pb.js";
 import {
   type Condition,
@@ -82,6 +101,7 @@ import {
   type Annotation,
   AnnotationSchema,
   LearningSchema,
+  PauseInfoSchema,
   type Run,
   RunSchema,
   RunState,
@@ -187,7 +207,38 @@ interface GraphState {
   approved?: string;
   annotations: Annotation[];
   runs: Run[];
+  attention: Attention[];
 }
+
+/** A ResolveAttention request, as the fake received it. */
+export interface ResolutionCall {
+  ref: string;
+  /** The server's name for it: `accept`, `decline`, `retry`, `dismiss`,
+   * `resume` or `cancel`. */
+  resolution: string;
+  comment: string;
+  content?: JsonObject;
+}
+
+/** A run-control request (PauseRun, ResumeRun, CancelRun, RetryRun,
+ * StartRun), as the fake received it. */
+export interface RunCall {
+  method: "pauseRun" | "resumeRun" | "cancelRun" | "retryRun" | "startRun";
+  /** The run's ref; for StartRun, the node's. */
+  run: string;
+  reason?: string;
+}
+
+const RESOLUTION_NAME: Partial<Record<Resolution, string>> = {
+  [Resolution.ACCEPT]: "accept",
+  [Resolution.DECLINE]: "decline",
+  [Resolution.RETRY]: "retry",
+  [Resolution.DISMISS]: "dismiss",
+  [Resolution.RESUME]: "resume",
+  [Resolution.CANCEL]: "cancel",
+};
+
+const LIVE = [RunState.QUEUED, RunState.WORKING, RunState.INPUT_REQUIRED, RunState.PAUSED];
 
 function fnv(s: string): string {
   // 64-bit FNV-1a as two 32-bit halves: deterministic, not cryptographic.
@@ -223,6 +274,20 @@ export class FakeFactory {
   readonly caps = new Map<string, number>();
   /** How many WatchGraph streams were opened, all told. */
   watchCount = 0;
+  /** The registries ListRepos, ListEnvironments and ListProfiles serve. */
+  repos: Repo[] = [];
+  environments: Environment[] = [];
+  defaultEnvironment = "";
+  profiles: Profile[] = [];
+  /** Every ResolveAttention, in order. */
+  readonly resolutions: ResolutionCall[] = [];
+  /** Every run-control call, in order. */
+  readonly runCalls: RunCall[] = [];
+  /** Every StartExecution, in order. */
+  readonly executions: { root: string; revision: string; choice?: PlacementChoice }[] = [];
+  /** A method name (`approveRevision`) to the error its next call fails
+   * with, once: a server failing partway through a flow. */
+  readonly failures = new Map<string, Error>();
 
   /** Register an extension's payload types, as a server built with it
    * would: its descriptors, and its task extensions and gate conditions. */
@@ -491,6 +556,7 @@ export class FakeFactory {
         revisions: [],
         annotations: [],
         runs: [],
+        attention: [],
       };
       this.graphs.set(ref, g);
       this.changed(g);
@@ -702,6 +768,289 @@ export class FakeFactory {
           since: run.waiting?.since,
         })),
     }));
+  }
+
+  /** Tell watchers about a change that isn't plan content (a run, an
+   * attention item): the sequence moves, the revision doesn't. */
+  private touch(g: GraphState) {
+    this.sequence += 1n;
+    for (const l of this.listeners) l(g.root);
+  }
+
+  /** Fail with the error queued for `method`, once (see `failures`). */
+  takeFailure(method: string) {
+    const error = this.failures.get(method);
+    if (!error) return;
+    this.failures.delete(method);
+    throw error;
+  }
+
+  // --- attention ---------------------------------------------------------
+
+  /** Store `item` on its node's graph without telling watchers. */
+  putAttention(item: MessageInitShape<typeof AttentionSchema>) {
+    const a = create(AttentionSchema, item);
+    const g = this.graphOf(a.node);
+    g.attention = [...g.attention.filter((x) => x.ref !== a.ref), a];
+    return a;
+  }
+
+  /** Raise `item`, as the reconciler does: stored, and watchers told. */
+  raise(item: MessageInitShape<typeof AttentionSchema>) {
+    const a = this.putAttention({ createdAt: this.now(), ...item, ref: item.ref || this.id() });
+    this.touch(this.graphOf(a.node));
+    return a;
+  }
+
+  listAttention(root: string, includeResolved: boolean): Attention[] {
+    const gs = root ? [this.graphOf(root)] : [...this.graphs.values()];
+    return gs.flatMap((g) => g.attention).filter((a) => includeResolved || !a.resolved);
+  }
+
+  /** Record a resolution as the server does. Acting on it is the
+   * reconciler's job, which the fake doesn't do: `applied` stays unset. */
+  resolveAttention(ref: string, resolution: Resolution, comment: string, content?: JsonObject) {
+    const name = RESOLUTION_NAME[resolution];
+    if (!name) throw new ConnectError("resolution is required", Code.InvalidArgument);
+    const g = [...this.graphs.values()].find((x) => x.attention.some((a) => a.ref === ref));
+    const item = g?.attention.find((a) => a.ref === ref);
+    if (!g || !item) throw new ConnectError(`attention ${ref}`, Code.NotFound);
+    if (item.resolved)
+      throw new ConnectError(`${ref} is already resolved`, Code.FailedPrecondition);
+    this.resolutions.push({
+      ref,
+      resolution: name,
+      comment,
+      ...(content ? { content } : {}),
+    });
+    const next = create(AttentionSchema, {
+      ...item,
+      resolved: true,
+      resolution: name,
+      comment,
+      content,
+      resolvedBy: this.actor,
+      resolvedAt: this.now(),
+    });
+    g.attention = g.attention.map((a) => (a.ref === ref ? next : a));
+    this.touch(g);
+    return next;
+  }
+
+  // --- runs ----------------------------------------------------------------
+
+  private findRun(ref: string): { g: GraphState; run: Run } {
+    for (const g of this.graphs.values()) {
+      const run = g.runs.find((r) => r.ref === ref);
+      if (run) return { g, run };
+    }
+    throw new ConnectError(`no run ${ref}`, Code.NotFound);
+  }
+
+  private storeRun(g: GraphState, run: Run): Run {
+    const next = create(RunSchema, { ...run, updatedAt: this.now() });
+    g.runs = [...g.runs.filter((r) => r.ref !== run.ref), next];
+    this.touch(g);
+    return next;
+  }
+
+  private queueRun(
+    g: GraphState,
+    node: string,
+    attempt: number,
+    extra: Omit<MessageInitShape<typeof RunSchema>, "$typeName"> = {},
+  ): Run {
+    return this.storeRun(
+      g,
+      create(RunSchema, {
+        ref: `mem:run-${String(this.nextId++).padStart(6, "0")}`,
+        node,
+        attempt,
+        state: RunState.QUEUED,
+        executor: g.nodes.get(node)?.kind === KIND.plan ? "plan.v1" : "task.v1",
+        createdAt: this.now(),
+        ...extra,
+      }),
+    );
+  }
+
+  /** PauseRun: holds a live run, raising an `intervention`. */
+  pauseRun(ref: string, reason: string): Run {
+    this.runCalls.push({ method: "pauseRun", run: ref, reason });
+    const { g, run } = this.findRun(ref);
+    if (!LIVE.includes(run.state))
+      throw new ConnectError(`${ref} isn't live`, Code.FailedPrecondition);
+    if (run.state === RunState.PAUSED) return run;
+    const pause = create(PauseInfoSchema, {
+      signal: "operator",
+      actor: this.actor,
+      at: this.now(),
+      detail: reason,
+    });
+    this.raise({
+      kind: AttentionKind.INTERVENTION,
+      node: run.node,
+      run: ref,
+      summary: `${this.actor} paused the run`,
+      detail: anyPack(PauseInfoSchema, pause),
+    });
+    return this.storeRun(g, create(RunSchema, { ...run, state: RunState.PAUSED, pause }));
+  }
+
+  /** ResumeRun: resolves the run's `intervention` with `resume`; the
+   * reconciler carries the run on. The fake does that at once. */
+  resumeRun(ref: string): Run {
+    this.runCalls.push({ method: "resumeRun", run: ref });
+    const { g, run } = this.findRun(ref);
+    if (run.state !== RunState.PAUSED)
+      throw new ConnectError(`${ref} isn't paused`, Code.FailedPrecondition);
+    for (const a of g.attention) {
+      if (a.run === ref && a.kind === AttentionKind.INTERVENTION && !a.resolved)
+        this.resolveAttention(a.ref, Resolution.RESUME, "");
+    }
+    return this.storeRun(
+      g,
+      create(RunSchema, { ...run, state: RunState.WORKING, pause: undefined }),
+    );
+  }
+
+  cancelRun(ref: string, reason: string): Run {
+    this.runCalls.push({ method: "cancelRun", run: ref, reason });
+    const { g, run } = this.findRun(ref);
+    if (!LIVE.includes(run.state))
+      throw new ConnectError(`${ref} isn't live`, Code.FailedPrecondition);
+    return this.storeRun(
+      g,
+      create(RunSchema, {
+        ...run,
+        state: RunState.CANCELED,
+        error: reason || "canceled",
+        leaseHolder: "",
+      }),
+    );
+  }
+
+  /** RetryRun: on a live run, asks the reconciler to end it first
+   * (`retry_requested`); on an ended one, queues the next attempt. */
+  retryRun(ref: string): Run {
+    this.runCalls.push({ method: "retryRun", run: ref });
+    const { g, run } = this.findRun(ref);
+    if (LIVE.includes(run.state))
+      return this.storeRun(g, create(RunSchema, { ...run, retryRequested: "retried" }));
+    return this.queueRun(g, run.node, run.attempt + 1);
+  }
+
+  startRun(node: string, profile: string, environment: string): Run {
+    this.runCalls.push({ method: "startRun", run: node });
+    const g = this.graphOf(node);
+    if (g.runs.some((r) => r.node === node && LIVE.includes(r.state)))
+      throw new ConnectError(`${node} has a live run`, Code.FailedPrecondition);
+    const attempts = g.runs.filter((r) => r.node === node).map((r) => r.attempt);
+    return this.queueRun(g, node, Math.max(0, ...attempts) + 1, { profile, environment });
+  }
+
+  // --- placement -------------------------------------------------------------
+
+  /** Where each session of the graph would run under `choice`, by the
+   * server's rules: a per-node choice is strict, the submission's environment
+   * a preference, then the profile's default, the registry's default, and the
+   * first eligible environment. */
+  placements(root: string, choice: PlacementChoice | undefined): NodePlacement[] {
+    const g = this.graphs.get(root);
+    if (!g) throw new ConnectError(`no graph ${root}`, Code.NotFound);
+    const out: NodePlacement[] = [];
+    const place = (node: string, role: string, profileName: string, extra: string[]) => {
+      const profile = this.profiles.find((p) => p.name === profileName);
+      const requires = [...new Set([...extra, ...(profile?.requires ?? [])])].sort();
+      const fits = (e: Environment) => requires.every((r) => e.capabilities.includes(r));
+      const eligible = this.environments.filter(fits).map((e) => e.name);
+      const p = create(NodePlacementSchema, {
+        node,
+        role,
+        profile: profileName,
+        requires,
+        eligible,
+      });
+      const known = (name: string) => this.environments.find((e) => e.name === name);
+      const perNode = choice?.nodes[node];
+      if (perNode) {
+        if (perNode === "decide") Object.assign(p, { source: PlacementSource.DECIDE });
+        else if (!known(perNode)) p.problem = `no environment ${perNode}`;
+        else if (!eligible.includes(perNode))
+          p.problem = `${perNode} doesn't meet ${requires.join(", ")}`;
+        else Object.assign(p, { environment: perNode, source: PlacementSource.NODE });
+        out.push(p);
+        return;
+      }
+      const wanted = choice?.environment ?? "";
+      if (wanted === "decide") {
+        p.source = PlacementSource.DECIDE;
+        if (!eligible.length) p.problem = `no environment meets ${requires.join(", ")}`;
+        out.push(p);
+        return;
+      }
+      if (wanted) {
+        const env = known(wanted);
+        if (!env) {
+          p.problem = `no environment ${wanted}`;
+          out.push(p);
+          return;
+        }
+        if (eligible.includes(wanted)) {
+          Object.assign(p, { environment: wanted, source: PlacementSource.SUBMISSION });
+          out.push(p);
+          return;
+        }
+        p.note = `${wanted} lacks ${requires.filter((r) => !env.capabilities.includes(r)).join(", ")}`;
+      }
+      const fallbacks: [string | undefined, PlacementSource][] = [
+        [profile?.environment, PlacementSource.PROFILE],
+        [this.defaultEnvironment, PlacementSource.REGISTRY],
+        [eligible[0], PlacementSource.ELIGIBLE],
+      ];
+      const hit = fallbacks.find(([name]) => name && eligible.includes(name));
+      if (hit) Object.assign(p, { environment: hit[0], source: hit[1] });
+      else p.problem = `no environment meets ${requires.join(", ") || "the defaults"}`;
+      out.push(p);
+    };
+    const unpacked = unpackPayload(g.nodes.get(root)?.spec?.payload);
+    const plan = isMessage(unpacked, PlanSchema) ? unpacked : undefined;
+    const planRepos = plan?.repos ?? [];
+    if (plan?.plannerProfile) place(root, "planner", plan.plannerProfile, []);
+    for (const n of g.nodes.values()) {
+      if (n.kind !== KIND.task) continue;
+      const payload = unpackPayload(n.spec?.payload);
+      const task = isMessage(payload, TaskSchema) ? payload : undefined;
+      const repo =
+        this.repos.find((r) => r.slug === task?.repo) ??
+        planRepos.find((r) => r.slug === task?.repo);
+      const needs = [...(repo?.requires ?? []), ...(task?.requires ?? [])];
+      place(n.ref, "executor", task?.profile || "executor", needs);
+      place(n.ref, "reviewer", task?.reviewProfile || "reviewer", needs);
+    }
+    return out;
+  }
+
+  /** StartExecution: the approved revision, placed; queues a run for each
+   * task ready to dispatch. */
+  startExecution(root: string, revision: string, choice: PlacementChoice | undefined) {
+    const g = this.graphs.get(root);
+    if (!g) throw new ConnectError(`no graph ${root}`, Code.NotFound);
+    if (!g.approved || g.approved !== revision)
+      throw new ConnectError(`${revision} isn't the approved revision`, Code.FailedPrecondition);
+    const placements = this.placements(root, choice);
+    const problems = placements.filter((p) => p.problem);
+    if (problems.length)
+      throw new ConnectError(
+        problems.map((p) => `${p.node} ${p.role}: ${p.problem}`).join("; "),
+        Code.FailedPrecondition,
+      );
+    this.executions.push({ root, revision, choice });
+    for (const n of this.withConditions(g)) {
+      const ready = n.status?.conditions.find((c) => c.type === "Ready")?.status;
+      if (n.kind === KIND.task && ready) this.queueRun(g, n.ref, 1);
+    }
+    return placements;
   }
 }
 
@@ -918,7 +1267,54 @@ function routes(fake: FakeFactory) {
       const g = graph(req.root);
       return { revision: rev(g, fake.approve(req.root, req.rootHash)) };
     },
+    listAttention: (req: { root: string; includeResolved: boolean }) => ({
+      items: fake.listAttention(req.root, req.includeResolved),
+    }),
+    resolveAttention: (req: {
+      ref: string;
+      resolution: Resolution;
+      comment: string;
+      content?: JsonObject;
+    }) => ({ item: fake.resolveAttention(req.ref, req.resolution, req.comment, req.content) }),
+    listRepos: () => ({ repos: fake.repos }),
+    listEnvironments: () => ({
+      environments: fake.environments,
+      defaultEnvironment: fake.defaultEnvironment,
+    }),
+    listProfiles: () => ({ profiles: fake.profiles }),
+    resolvePlacements: (req: { root: string; choice?: PlacementChoice }) => {
+      const placements = fake.placements(req.root, req.choice);
+      return { placements, placeable: placements.every((p) => !p.problem) };
+    },
+    startExecution: (req: { root: string; revision: string; choice?: PlacementChoice }) => ({
+      placements: fake.startExecution(req.root, req.revision, req.choice),
+    }),
+    startRun: (req: { node: string; profile: string; environment: string }) => ({
+      run: fake.startRun(req.node, req.profile, req.environment),
+    }),
+    cancelRun: (req: { run: string; reason: string }) => ({
+      run: fake.cancelRun(req.run, req.reason),
+    }),
+    pauseRun: (req: { run: string; reason: string }) => ({
+      run: fake.pauseRun(req.run, req.reason),
+    }),
+    resumeRun: (req: { run: string }) => ({ run: fake.resumeRun(req.run) }),
+    retryRun: (req: { run: string }) => ({ run: fake.retryRun(req.run) }),
   };
+}
+
+/** The routes, each failing first with the error `fake.failures` queues
+ * for it. WatchGraph, a stream, is left as it is. */
+function serve(fake: FakeFactory) {
+  const r = routes(fake) as Record<string, (...args: never[]) => unknown>;
+  for (const [name, handler] of Object.entries(r)) {
+    if (name === "watchGraph") continue;
+    r[name] = (...args: never[]) => {
+      fake.takeFailure(name);
+      return handler(...args);
+    };
+  }
+  return r;
 }
 
 export interface FakeFactoryHandle {
@@ -933,7 +1329,7 @@ export function createFakeFactory(options: { seed?: "demo" } = {}): FakeFactoryH
   if (options.seed === "demo") seedDemo(fake);
   const transport = createRouterTransport(({ service }) => {
     // The handlers are typed loosely above; the router checks shapes at runtime.
-    service(FactoryService, routes(fake) as never);
+    service(FactoryService, serve(fake) as never);
   });
   return { fake, transport, client: createFactoryClient(transport) };
 }
@@ -949,7 +1345,7 @@ export function createFakeFactoryFetch(options: { seed?: "demo" } = {}): {
 } {
   const fake = new FakeFactory();
   if (options.seed === "demo") seedDemo(fake);
-  const router = createConnectRouter().service(FactoryService, routes(fake) as never);
+  const router = createConnectRouter().service(FactoryService, serve(fake) as never);
   const handlers = new Map(
     router.handlers.map((h) => [h.requestPath, createFetchHandler(h)] as const),
   );
@@ -1075,8 +1471,57 @@ export function seedQueue(fake: FakeFactory, root: string): string[] {
   });
 }
 
+/** The registries: the demo's repo and one that needs the corporate
+ * network, `local` (the default) and a `sandbox` with Rust and Node, and the
+ * profiles the demo's tasks name. */
+export function seedRegistry(fake: FakeFactory) {
+  fake.repos = [
+    create(RepoSchema, {
+      slug: REPO,
+      defaultBranch: "main",
+      criteria: "AGENTS.md",
+      releaseTool: "release-plz",
+      requires: ["toolchain:rust"],
+    }),
+    create(RepoSchema, {
+      slug: "open-lakehouse/private-estate",
+      defaultBranch: "main",
+      criteria: "AGENTS.md",
+      requires: ["net:corp"],
+    }),
+  ];
+  fake.environments = [
+    create(EnvironmentSchema, {
+      name: "local",
+      description: "The operator's machine",
+      capabilities: ["toolchain:rust", "toolchain:node", "net:corp"],
+      placement: { target: { case: "host", value: { host: "local", workspaceRoot: "/work" } } },
+    }),
+    create(EnvironmentSchema, {
+      name: "sandbox",
+      description: "A managed sandbox on the factory image",
+      capabilities: ["toolchain:rust", "toolchain:node"],
+      placement: {
+        target: { case: "managed", value: { provider: "omnigent", sandboxProfile: "factory" } },
+      },
+    }),
+  ];
+  fake.defaultEnvironment = "local";
+  fake.profiles = [
+    create(ProfileSchema, { name: "planner", agent: "factory-planner", model: "opus" }),
+    create(ProfileSchema, { name: "executor", agent: "factory-executor", model: "opus" }),
+    create(ProfileSchema, {
+      name: "reviewer",
+      agent: "factory-reviewer",
+      harness: "codex",
+      model: "gpt-5.5",
+    }),
+  ];
+}
+
 /** The demo plan, as factory-core's `demo::seed` builds it. Returns its root. */
 export function seedDemo(fake: FakeFactory): string {
+  seedRegistry(fake);
   fake.actor = "factory-planner";
   const root = fake.createNode(
     "",
@@ -1311,5 +1756,370 @@ export function exampleExtension() {
         gateConditions: [{ typeUrl, displayName: "Noted", extension: "example" }],
       });
     },
+  };
+}
+
+/** The refs `seedInbox` raised, by what they are. */
+export interface InboxSeed {
+  /** Open items. */
+  questions: string;
+  form: string;
+  permission: string;
+  approval: string;
+  proposal: string;
+  stalled: string;
+  escalation: string;
+  intervention: string;
+  /** Resolved items. */
+  proposalAdded: string;
+  proposalWaiting: string;
+  proposalNothing: string;
+  answeredElsewhere: string;
+  amendmentHeld: string;
+  /** The runs they're on. */
+  runs: { paused: string; stalled: string; escalated: string };
+  /** The tasks the resolved proposals added (approved, and not yet). */
+  added: { approved: string; waiting: string };
+}
+
+/** An inbox on the demo plan (after `seedDemo`), one item of every kind.
+ * The demo's run is paused by a person messaging its reviewer's sub-agent,
+ * with that sub-agent asking questions; a second task's run has stalled and a
+ * third's review escalated. Resolved: proposals that added a task (approved,
+ * and waiting on approval) or nothing, an ask answered in Omnigent, and a
+ * declined amendment. */
+export function seedInbox(fake: FakeFactory, root: string): InboxSeed {
+  const g = fake.graphs.get(root);
+  if (!g) throw new Error(`no graph ${root}`);
+  const byTitle = (title: string) => {
+    const n = [...g.nodes.values()].find((x) => x.spec?.title === title);
+    if (!n) throw new Error(`no node ${title}`);
+    return n.ref;
+  };
+  const core = byTitle("Build the core on olai-store");
+  const server = byTitle("Serve factory.v1 over Connect");
+  const adapter = byTitle("olai-store adapter");
+  const ui = byTitle("Control-room UI");
+  const schemaTask = byTitle("Serve the schema");
+  const demo = g.runs.find((r) => r.ref === "mem:run-1");
+  if (!demo) throw new Error("no demo run");
+
+  // The demo run, paused: a person messaged the reviewer's explore sub-agent.
+  const pause = create(PauseInfoSchema, {
+    signal: "message",
+    actor: "ada@example.com",
+    sessionId: "sess-demo-2-explore",
+    at: secs(-300),
+    detail: "Hold on, the store's API changed",
+  });
+  const review = demo.steps[1];
+  const reviewSession = unpackPayload(review?.payload);
+  const steps = demo.steps.map((s) =>
+    s.index === 1 && isMessage(reviewSession, OmnigentSessionSchema)
+      ? {
+          ...s,
+          payload: packPayload(OmnigentSessionSchema, {
+            ...reviewSession,
+            status: "waiting",
+            children: [
+              create(SubSessionSchema, {
+                sessionId: "sess-demo-2-explore",
+                parentSessionId: "sess-demo-2",
+                name: "explore",
+                status: "waiting",
+                uiUrl: "https://omnigent.example/sessions/sess-demo-2-explore",
+              }),
+              create(SubSessionSchema, {
+                sessionId: "sess-demo-2-grep",
+                parentSessionId: "sess-demo-2-explore",
+                name: "grep",
+                status: "idle",
+                stopped: true,
+                archived: true,
+              }),
+            ],
+          }),
+        }
+      : s,
+  );
+  fake.putRun(create(RunSchema, { ...demo, state: RunState.PAUSED, pause, steps }));
+
+  const stalledRun = create(RunSchema, {
+    ref: "mem:run-stalled",
+    node: server,
+    attempt: 1,
+    state: RunState.WORKING,
+    executor: "task.v1",
+    stage: "implementing",
+    sessionId: "sess-stalled",
+    leaseExpiry: secs(-900),
+    createdAt: secs(-7200),
+    updatedAt: secs(-900),
+    steps: [
+      sessionStep(0, "implement", StepState.ACTIVE, {
+        id: "sess-stalled",
+        profile: "executor",
+        agent: "factory-executor",
+        harness: "claude-sdk",
+        model: "opus",
+        status: "running",
+        cost: 1.1,
+      }),
+    ],
+    costUsd: 1.1,
+  });
+  const escalatedRun = create(RunSchema, {
+    ref: "mem:run-escalated",
+    node: adapter,
+    attempt: 2,
+    state: RunState.WORKING,
+    executor: "task.v1",
+    stage: "escalated",
+    error: "the reviewer requested changes three times",
+    createdAt: secs(-5400),
+    updatedAt: secs(-600),
+    costUsd: 5.25,
+  });
+  fake.putRun(stalledRun);
+  fake.putRun(escalatedRun);
+
+  const at = (offset: number) => ({ createdAt: secs(offset) });
+  const ask = (
+    ref: string,
+    detail: MessageInitShape<typeof AskDetailSchema>,
+    summary: string,
+    offset: number,
+  ) =>
+    fake.putAttention({
+      ref,
+      kind: AttentionKind.ASK,
+      node: core,
+      run: demo.ref,
+      step: 1,
+      summary,
+      detail: packPayload(AskDetailSchema, detail),
+      ...at(offset),
+    }).ref;
+
+  const questions = ask(
+    "mem:att-questions",
+    {
+      sessionId: "sess-demo-2-explore",
+      targetSessionId: "sess-demo-2-explore",
+      holderSessionId: "sess-demo-2",
+      elicitationId: "el-1",
+      tool: "AskUserQuestion",
+      mode: "form",
+      subAgent: "explore",
+      message: "Two questions before I go on",
+      questions: [
+        {
+          question: "Which backend should the conformance suite target first?",
+          header: "Backend",
+          options: [
+            { label: "memory", description: "Fast, no setup" },
+            { label: "postgres", description: "What production runs" },
+          ],
+        },
+        {
+          question: "Which checks should block the PR?",
+          header: "Checks",
+          multiSelect: true,
+          options: [
+            { label: "clippy", description: "" },
+            { label: "nextest", description: "" },
+            { label: "doctests", description: "" },
+          ],
+        },
+      ],
+    },
+    "explore asks which backend to target first",
+    -240,
+  );
+  const form = ask(
+    "mem:att-form",
+    {
+      sessionId: "sess-demo-2",
+      targetSessionId: "sess-demo-2",
+      holderSessionId: "sess-demo-2",
+      elicitationId: "el-2",
+      tool: "release_settings",
+      mode: "form",
+      message: "Release settings for the new crate",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          crate: { type: "string", title: "Crate name" },
+          publish: { type: "boolean", title: "Publish to crates.io" },
+          retries: { type: "integer", title: "Retries", minimum: 0 },
+          channel: { type: "string", title: "Channel", enum: ["stable", "beta"] },
+        },
+        required: ["crate", "channel"],
+      },
+    },
+    "The executor asks for the release settings",
+    -200,
+  );
+  const permission = ask(
+    "mem:att-permission",
+    {
+      sessionId: "sess-demo-2",
+      targetSessionId: "sess-demo-2",
+      holderSessionId: "sess-demo-2",
+      elicitationId: "el-3",
+      tool: "factory_pushes",
+      policyName: "factory_pushes",
+      mode: "url",
+      message: "Push to factory/olai-core-2?",
+      contentPreview: JSON.stringify({ remote: "origin", branch: "factory/olai-core-2" }),
+    },
+    "Allow a push to factory/olai-core-2",
+    -180,
+  );
+
+  const current = fake.tree(g).subtreeHash;
+  const approval = fake.putAttention({
+    ref: "mem:att-approval",
+    kind: AttentionKind.APPROVAL,
+    node: root,
+    summary: "An amendment needs approval",
+    detail: packPayload(AmendmentDetailSchema, {
+      revision: current,
+      reasons: ["Serve the schema: a task the planner added after approval"],
+    }),
+    ...at(-160),
+  }).ref;
+  const proposal = fake.putAttention({
+    ref: "mem:att-proposal",
+    kind: AttentionKind.PROPOSAL,
+    node: adapter,
+    run: escalatedRun.ref,
+    summary: "Split the adapter's migrations into their own task",
+    detail: packPayload(ProposalDetailSchema, {
+      text: "The adapter's **migrations** are a change of their own; reviewing them apart is easier.",
+      draft: {
+        title: "olai-store migrations",
+        repo: REPO,
+        body: "Move the schema migrations out of the adapter.",
+        baseBranch: "",
+      },
+    }),
+    ...at(-140),
+  }).ref;
+  const stalled = fake.putAttention({
+    ref: "mem:att-stalled",
+    kind: AttentionKind.STALLED,
+    node: server,
+    run: stalledRun.ref,
+    summary: "No progress for 15 minutes",
+    ...at(-120),
+  }).ref;
+  const escalation = fake.putAttention({
+    ref: "mem:att-escalation",
+    kind: AttentionKind.REVIEW_ESCALATION,
+    node: adapter,
+    run: escalatedRun.ref,
+    summary: "Review didn't converge after 3 rounds",
+    ...at(-100),
+  }).ref;
+  const intervention = fake.putAttention({
+    ref: "mem:att-intervention",
+    kind: AttentionKind.INTERVENTION,
+    node: core,
+    run: demo.ref,
+    summary: "ada@example.com messaged explore",
+    detail: packPayload(PauseInfoSchema, pause),
+    ...at(-300),
+  }).ref;
+
+  const resolved = (offset: number, by = "operator", resolution = "accept") => ({
+    resolved: true,
+    resolution,
+    resolvedBy: by,
+    resolvedAt: secs(offset),
+    applied: true,
+    createdAt: secs(offset - 60),
+  });
+  const draft = (title: string) => ({ title, repo: REPO, body: `${title}.`, baseBranch: "" });
+  const proposalAdded = fake.putAttention({
+    ref: "mem:att-proposal-added",
+    kind: AttentionKind.PROPOSAL,
+    node: server,
+    summary: "Add the control-room UI",
+    detail: packPayload(ProposalDetailSchema, {
+      text: "The API needs a UI.",
+      draft: draft("Control-room UI"),
+      added: ui,
+    }),
+    comment: "Good catch",
+    ...resolved(-3000),
+  }).ref;
+  const proposalWaiting = fake.putAttention({
+    ref: "mem:att-proposal-waiting",
+    kind: AttentionKind.PROPOSAL,
+    node: server,
+    summary: "Serve the schema",
+    detail: packPayload(ProposalDetailSchema, {
+      text: "Clients need the schema.",
+      draft: draft("Serve the schema"),
+      added: schemaTask,
+    }),
+    ...resolved(-2800),
+  }).ref;
+  const proposalNothing = fake.putAttention({
+    ref: "mem:att-proposal-nothing",
+    kind: AttentionKind.PROPOSAL,
+    node: core,
+    summary: "Note: the store deletes associations",
+    detail: packPayload(ProposalDetailSchema, {
+      text: "olai-store deletes an object's associations with it.",
+      outcome: "nothing to add",
+    }),
+    ...resolved(-2600),
+  }).ref;
+  const answeredElsewhere = fake.putAttention({
+    ref: "mem:att-answered",
+    kind: AttentionKind.ASK,
+    node: core,
+    run: demo.ref,
+    step: 0,
+    summary: "Allow a push to factory/olai-core-1",
+    detail: packPayload(AskDetailSchema, {
+      sessionId: "sess-demo-1",
+      tool: "factory_pushes",
+      mode: "url",
+      message: "Push to factory/olai-core-1?",
+    }),
+    ...resolved(-2400, "", "answered_elsewhere"),
+  }).ref;
+  const amendmentHeld = fake.putAttention({
+    ref: "mem:att-amendment-held",
+    kind: AttentionKind.APPROVAL,
+    node: root,
+    summary: "An amendment needs approval",
+    detail: packPayload(AmendmentDetailSchema, {
+      revision: g.revisions.at(-2)?.revision.rootHash ?? current,
+      reasons: ["A task on open-lakehouse/private-estate, outside the plan's repos"],
+    }),
+    comment: "Not this quarter",
+    ...resolved(-2200, "operator", "decline"),
+  }).ref;
+
+  return {
+    questions,
+    form,
+    permission,
+    approval,
+    proposal,
+    stalled,
+    escalation,
+    intervention,
+    proposalAdded,
+    proposalWaiting,
+    proposalNothing,
+    answeredElsewhere,
+    amendmentHeld,
+    runs: { paused: demo.ref, stalled: stalledRun.ref, escalated: escalatedRun.ref },
+    added: { approved: ui, waiting: schemaTask },
   };
 }
