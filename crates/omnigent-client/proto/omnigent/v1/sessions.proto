@@ -60,6 +60,12 @@ service SessionsService {
     };
   }
 
+  // A session's sub-agent sessions; with `descendants`, the whole subtree. Children aren't in
+  // `ListSessions`, and an archived child drops out of this list.
+  rpc ListChildSessions(ListChildSessionsRequest) returns (ChildSessionList) {
+    option (google.api.http) = {get: "/v1/sessions/{session_id}/child_sessions"};
+  }
+
   // Grant a user or group access to the session, or change their level (an upsert; the
   // grantee is created if new). Needs manage access, which the owner holds. Whether a
   // group's members see the session depends on the server's permission store resolving
@@ -284,6 +290,48 @@ message PullRequestSummary {
   optional string state = 5;
   bool is_draft = 6;
   optional string title = 7;
+}
+
+message ListChildSessionsRequest {
+  string session_id = 1;
+  // At most 1000.
+  optional int32 limit = 2;
+  // The `last_id` of the previous page.
+  optional string after = 3;
+  // `asc` or `desc` (the default), by `created_at`.
+  optional string order = 4;
+  // The whole subtree, not only the direct children.
+  optional bool descendants = 5;
+}
+
+// `ChildSessionList` (schemas.py).
+message ChildSessionList {
+  repeated ChildSessionSummary data = 1;
+  bool has_more = 2;
+  optional string first_id = 3;
+  optional string last_id = 4;
+}
+
+// `ChildSessionSummary` (schemas.py): a sub-agent's session under a parent.
+message ChildSessionSummary {
+  string id = 1;
+  // The session it was listed under.
+  string parent_session_id = 2;
+  // `{tool}:{session_name}`.
+  optional string title = 3;
+  // The sub-agent's type, e.g. `researcher`.
+  optional string agent_name = 4;
+  optional string tool = 5;
+  optional string session_name = 6;
+  // Whether its loop is live: running or waiting.
+  bool busy = 7;
+  // The latest task's status: `in_progress`, `completed`, `failed`, ...
+  optional string current_task_status = 8;
+  // 1 for a direct child; set only with `descendants`.
+  optional int64 depth = 9;
+  int64 created_at = 10;
+  int64 updated_at = 11;
+  int32 pending_elicitations_count = 12;
 }
 
 // `GrantPermissionRequest` (schemas.py).

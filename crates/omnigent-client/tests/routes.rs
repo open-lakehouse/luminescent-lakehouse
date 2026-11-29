@@ -239,6 +239,63 @@ async fn routes() {
 }
 
 #[tokio::test]
+async fn session_lifecycle() {
+    let child = |id: &str, parent: &str| {
+        json!({"object": "child_session", "id": id, "parent_session_id": parent,
+               "title": "explore:look", "agent_name": "explore", "busy": true, "depth": 1,
+               "created_at": 1, "updated_at": 2, "kind": "sub_agent"})
+    };
+    let (base, mut seen) = serve(vec![
+        json_answer(json!({"queued": false})),
+        json_answer(
+            json!({"id": "conv_1", "agent_id": "agent_1", "status": "idle",
+                           "created_at": 1, "archived": true}),
+        ),
+        json_answer(
+            json!({"object": "list", "data": [child("conv_2", "conv_1")],
+                           "has_more": true, "last_id": "conv_2"}),
+        ),
+        json_answer(
+            json!({"object": "list", "data": [child("conv_3", "conv_2")],
+                           "has_more": false}),
+        ),
+    ])
+    .await;
+    let client = OmnigentClient::new(reqwest::Client::new(), base);
+
+    client.stop_session("conv_1").await.unwrap();
+    let request = seen.recv().await.unwrap();
+    assert_eq!(
+        (request.method.as_str(), request.target.as_str()),
+        ("POST", "/omnigent/v1/sessions/conv_1/events")
+    );
+    assert_eq!(request.body, json!({"type": "stop_session", "data": {}}));
+
+    let archived = client.archive("conv_1").await.unwrap();
+    assert!(archived.archived);
+    let request = seen.recv().await.unwrap();
+    assert_eq!(
+        (request.method.as_str(), request.target.as_str()),
+        ("PATCH", "/omnigent/v1/sessions/conv_1")
+    );
+    assert_eq!(request.body, json!({"archived": true}));
+
+    let children = client.child_sessions("conv_1").await.unwrap();
+    let ids: Vec<_> = children.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(ids, ["conv_2", "conv_3"]);
+    assert_eq!(children[1].parent_session_id, "conv_2");
+    assert!(children[0].busy);
+    assert_eq!(
+        seen.recv().await.unwrap().target,
+        "/omnigent/v1/sessions/conv_1/child_sessions?limit=1000&order=asc&descendants=true"
+    );
+    assert_eq!(
+        seen.recv().await.unwrap().target,
+        "/omnigent/v1/sessions/conv_1/child_sessions?limit=1000&after=conv_2&order=asc&descendants=true"
+    );
+}
+
+#[tokio::test]
 async fn grant_session() {
     let (base, mut seen) = serve(vec![json_answer(
         json!({"user_id": "data-eng", "conversation_id": "conv_1", "level": 1}),
