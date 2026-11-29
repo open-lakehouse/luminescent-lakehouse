@@ -1,7 +1,7 @@
 # Operating runs: asks, sessions and people stepping in
 
-Status: the session lifecycle, asks, paused runs and accepted proposals
-([Work](#work) 1–4) are built; the control room is design. [execution.md](execution.md) covers how a plan
+Status: built ([Work](#work) 1–5): the session lifecycle, asks, paused runs,
+accepted proposals, and the control room's inbox, run view and task form. [execution.md](execution.md) covers how a plan
 runs. This doc covers what a person does while it runs, and what the factory
 does around them:
 
@@ -242,8 +242,9 @@ New enum values are appended, so older readers keep unknown values.
 
 | View | Reads |
 |---|---|
-| Inbox | `ListAttention` across roots. Each item by kind: an ask's questions or schema as a form, a proposal's draft as an editable form, a pause's signal and actor. The actions are the resolutions above, each with a comment. |
+| Inbox | `ListAttention` for each root, since an item doesn't name its graph. Each item by kind: an ask's questions or schema as a form, a proposal's draft as an editable form, a pause's signal and actor. The actions are the resolutions above, each with a comment. |
 | Run | `GetRun`: the stage, the state and `pause`, its steps with each session's status, cost, UI link and children, the PRs, and `ListPlaces` while it waits. Pause, resume, retry and cancel. |
+| Submit | `ListRepos` and `ListEnvironments` for the form; `CreateNode` for the plan and its task, then `ResolvePlacements` on them for the review; `ApproveRevision` and `StartExecution` to start. |
 | Live | `WatchGraph` for the run's root, which already carries changed runs and attention items. The inbox spans every root, so it refetches on a timer and on focus. |
 
 ## Seen on hosted
@@ -329,7 +330,10 @@ sessions that is its App principal.
    `ResumeRun`.
 4. **Accepted proposals** (#266): the draft, and accepting it as an amendment.
 5. **The control room** in factory-ui: inbox, run view and submitting a one-task
-   plan, released for olai-sigint's Factory pages.
+   plan, released for olai-sigint's Factory pages
+   ([packages.md](packages.md#the-views)). Cancelling a stalled run or a review
+   escalation calls `CancelRun` before resolving the item, since the
+   reconciler acts on `cancel` only for an intervention.
 
 1–3 build on each other and land as one stack. 4 and 5 are their own PRs, and
 5 follows the rest.
