@@ -324,6 +324,7 @@ async fn asks_reach_the_inbox_and_answers_the_session() {
         session: "sess-1".into(),
         elicitation_id: "e1".into(),
         action: factory_core::driver::AskAction::Decline,
+        content: None,
     }));
     assert!(attention(f, &root, wg::AttentionKind::ATTENTION_KIND_ASK).await[0].applied);
 }

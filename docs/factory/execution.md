@@ -547,7 +547,7 @@ Everything a person has to act on is an **`Attention`** item:
 
 | Kind | From | Resolved by |
 |---|---|---|
-| `ask` | an Omnigent elicitation, read from the session stream, on the session that asked | accept (with an `AskUserQuestion`'s answers or a form), decline or dismiss, forwarded to that session; a comment follows as a message ([operating.md](operating.md#delivering-the-reply)) |
+| `ask` | an Omnigent elicitation of a step's session or one of its sub-agents', read from the step's session's snapshot every pass it runs or waits (and its stream). `AskDetail` names the `target_session_id` it's resolved on and the `holder_session_id` the run follows | accept (with an `AskUserQuestion`'s answers or a form, in `content`), decline or dismiss, forwarded to the target. An accept's comment follows as a message to the target. A decline stops the step's session and tells it, as a follow-up. One answered in Omnigent's own UI resolves with nobody named (`answered_elsewhere`), and a run that ends dismisses its open asks ([operating.md](operating.md#delivering-the-reply)) |
 | `approval` | a submitted plan, or a change an amendment policy escalates | `ApproveRevision`, or accepting it |
 | `gate` | a `human` gate, or a long wait | confirming the gate |
 | `stalled` | a run that stalled twice | retry, or drop the node |

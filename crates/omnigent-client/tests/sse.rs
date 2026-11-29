@@ -2,7 +2,10 @@
 
 use futures::StreamExt as _;
 use omnigent_client::sse::{Frame, SseDecoder};
-use omnigent_client::{Event, EventStream, OutputItem, ResponseStatus, Role};
+use omnigent_client::{
+    ElicitationRequest, Event, EventStream, OutputItem, Question, QuestionOption, ResponseStatus,
+    Role,
+};
 
 const GRANT_TURN: &str = include_str!("../fixtures/grant-turn.sse");
 
@@ -155,6 +158,51 @@ fn event_parse() {
     assert_eq!(
         elicitation.requested_schema,
         Some(serde_json::json!({"type": "object"}))
+    );
+    assert_eq!(
+        elicitation.target_session_id, None,
+        "the asking session's own"
+    );
+
+    // A sub-agent's `AskUserQuestion`, as its parent's snapshot lists it (hosted, 2026-11-28).
+    let listed = serde_json::json!({
+        "elicitation_id": "elicit_2",
+        "params": {"mode": "form", "phase": "pre_tool_use", "policy_name": "claude_sdk_permission",
+            "message": "Claude wants to use **AskUserQuestion**", "requestedSchema": null,
+            "target_session_id": "conv_child", "url": "/approve/conv_child/elicit_2",
+            "ask_user_question": {"questions": [
+                {"question": "Which color?", "header": "Color", "multiSelect": false,
+                 "options": [{"label": "Red", "description": "Red"}, {"label": "Blue", "description": "Blue"}]},
+                {"question": "Which fruits?", "header": "Fruits", "multiSelect": true, "options": []}]}}
+    });
+    let ask = ElicitationRequest::from_json(listed.as_object().unwrap());
+    assert_eq!(ask.target_session_id.as_deref(), Some("conv_child"));
+    assert_eq!(ask.requested_schema, None);
+    assert_eq!(
+        ask.questions,
+        [
+            Question {
+                question: "Which color?".into(),
+                header: "Color".into(),
+                multi_select: false,
+                options: vec![
+                    QuestionOption {
+                        label: "Red".into(),
+                        description: "Red".into()
+                    },
+                    QuestionOption {
+                        label: "Blue".into(),
+                        description: "Blue".into()
+                    },
+                ],
+            },
+            Question {
+                question: "Which fruits?".into(),
+                header: "Fruits".into(),
+                multi_select: true,
+                options: vec![],
+            },
+        ]
     );
     // An unknown type, or a payload that isn't JSON, passes through.
     assert_eq!(

@@ -1,7 +1,7 @@
 # Operating runs: asks, sessions and people stepping in
 
-Status: the session lifecycle ([Work](#work) 1) is built; the rest is
-design. [execution.md](execution.md) covers how a plan
+Status: the session lifecycle and asks ([Work](#work) 1 and 2) are built;
+the rest is design. [execution.md](execution.md) covers how a plan
 runs. This doc covers what a person does while it runs, and what the factory
 does around them:
 

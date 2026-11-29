@@ -7523,7 +7523,9 @@ pub struct Attention {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub resolved_at: ::buffa::MessageField<::buffa_types::google::protobuf::Timestamp>,
-    /// How it was resolved: `accept`, `decline`, `retry` or `dismiss`.
+    /// How it was resolved: `accept`, `decline`, `retry` or `dismiss`; for an
+    /// ASK answered outside the factory, `answered_elsewhere` (with no
+    /// `resolved_by`).
     ///
     /// Field 11: `resolution`
     #[serde(
@@ -7561,6 +7563,15 @@ pub struct Attention {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
     )]
     pub applied: bool,
+    /// Values sent along with the resolution: an accepted ASK's answers (its
+    /// form, or `AskUserQuestion`'s answers by question).
+    ///
+    /// Field 15: `content`
+    #[serde(
+        rename = "content",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub content: ::buffa::MessageField<::buffa_types::google::protobuf::Struct>,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -7582,6 +7593,7 @@ impl ::core::fmt::Debug for Attention {
             .field("comment", &self.comment)
             .field("resolved_by", &self.resolved_by)
             .field("applied", &self.applied)
+            .field("content", &self.content)
             .finish()
     }
 }
@@ -7674,6 +7686,14 @@ impl ::buffa::Message for Attention {
         }
         if self.applied {
             size += 1u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+        }
+        if self.content.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.content.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
@@ -7790,6 +7810,15 @@ impl ::buffa::Message for Attention {
             ::buffa::encoding::Tag::new(14u32, ::buffa::encoding::WireType::Varint)
                 .encode(buf);
             ::buffa::types::encode_bool(self.applied, buf);
+        }
+        if self.content.is_set() {
+            ::buffa::encoding::Tag::new(
+                    15u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+            self.content.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -7956,6 +7985,20 @@ impl ::buffa::Message for Attention {
                 }
                 self.applied = ::buffa::types::decode_bool(buf)?;
             }
+            15u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 15u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::Message::merge_length_delimited(
+                    self.content.get_or_insert_default(),
+                    buf,
+                    depth,
+                )?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, depth)?);
@@ -7978,6 +8021,7 @@ impl ::buffa::Message for Attention {
         self.comment.clear();
         self.resolved_by.clear();
         self.applied = false;
+        self.content = ::buffa::MessageField::none();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -8015,6 +8059,9 @@ pub const __ATTENTION_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct AskDetail {
+    /// Before `target_session_id` and `holder_session_id`: both. Still set,
+    /// to the target, for older readers.
+    ///
     /// Field 1: `session_id`
     #[serde(
         rename = "sessionId",
@@ -8038,7 +8085,8 @@ pub struct AskDetail {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub message: ::buffa::alloc::string::String,
-    /// The tool call it gates, where there is one (`git push`).
+    /// What it gates: `AskUserQuestion` for Claude's questions, otherwise the
+    /// policy that asks (`factory_pushes`).
     ///
     /// Field 4: `tool`
     #[serde(
@@ -8047,6 +8095,86 @@ pub struct AskDetail {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub tool: ::buffa::alloc::string::String,
+    /// The session the ask belongs to, where it's resolved: the step's own
+    /// session, or one of its sub-agents'.
+    ///
+    /// Field 5: `target_session_id`
+    #[serde(
+        rename = "targetSessionId",
+        alias = "target_session_id",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub target_session_id: ::buffa::alloc::string::String,
+    /// The step's session, which the run follows and which lists the ask.
+    ///
+    /// Field 6: `holder_session_id`
+    #[serde(
+        rename = "holderSessionId",
+        alias = "holder_session_id",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub holder_session_id: ::buffa::alloc::string::String,
+    /// `url` (an approval) or `form`.
+    ///
+    /// Field 7: `mode`
+    #[serde(
+        rename = "mode",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub mode: ::buffa::alloc::string::String,
+    /// A form's JSON Schema; unset for an approval and for `AskUserQuestion`.
+    ///
+    /// Field 8: `requested_schema`
+    #[serde(
+        rename = "requestedSchema",
+        alias = "requested_schema",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub requested_schema: ::buffa::MessageField<::buffa_types::google::protobuf::Struct>,
+    /// `AskUserQuestion`'s questions. An accept's `content` answers them by
+    /// question text: an option's label, or a list of labels for a
+    /// multi-select question.
+    ///
+    /// Field 9: `questions`
+    #[serde(
+        rename = "questions",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub questions: ::buffa::alloc::vec::Vec<AskQuestion>,
+    /// What is asked about, a tool call's arguments as JSON.
+    ///
+    /// Field 10: `content_preview`
+    #[serde(
+        rename = "contentPreview",
+        alias = "content_preview",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub content_preview: ::buffa::alloc::string::String,
+    /// The policy that asks (`factory_pushes`, `claude_sdk_permission`).
+    ///
+    /// Field 11: `policy_name`
+    #[serde(
+        rename = "policyName",
+        alias = "policy_name",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub policy_name: ::buffa::alloc::string::String,
+    /// The sub-agent's name when a sub-agent asked.
+    ///
+    /// Field 12: `sub_agent`
+    #[serde(
+        rename = "subAgent",
+        alias = "sub_agent",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub sub_agent: ::buffa::alloc::string::String,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -8058,6 +8186,14 @@ impl ::core::fmt::Debug for AskDetail {
             .field("elicitation_id", &self.elicitation_id)
             .field("message", &self.message)
             .field("tool", &self.tool)
+            .field("target_session_id", &self.target_session_id)
+            .field("holder_session_id", &self.holder_session_id)
+            .field("mode", &self.mode)
+            .field("requested_schema", &self.requested_schema)
+            .field("questions", &self.questions)
+            .field("content_preview", &self.content_preview)
+            .field("policy_name", &self.policy_name)
+            .field("sub_agent", &self.sub_agent)
             .finish()
     }
 }
@@ -8087,7 +8223,7 @@ impl ::buffa::Message for AskDetail {
     /// messages to fit within 2 GiB (2,147,483,647 bytes), so a
     /// compliant message will never overflow this type.
     #[allow(clippy::let_and_return)]
-    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u32;
@@ -8105,12 +8241,52 @@ impl ::buffa::Message for AskDetail {
         if !self.tool.is_empty() {
             size += 1u32 + ::buffa::types::string_encoded_len(&self.tool) as u32;
         }
+        if !self.target_session_id.is_empty() {
+            size
+                += 1u32
+                    + ::buffa::types::string_encoded_len(&self.target_session_id) as u32;
+        }
+        if !self.holder_session_id.is_empty() {
+            size
+                += 1u32
+                    + ::buffa::types::string_encoded_len(&self.holder_session_id) as u32;
+        }
+        if !self.mode.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.mode) as u32;
+        }
+        if self.requested_schema.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.requested_schema.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
+        for v in &self.questions {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
+        if !self.content_preview.is_empty() {
+            size
+                += 1u32
+                    + ::buffa::types::string_encoded_len(&self.content_preview) as u32;
+        }
+        if !self.policy_name.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.policy_name) as u32;
+        }
+        if !self.sub_agent.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.sub_agent) as u32;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
     fn write_to(
         &self,
-        _cache: &mut ::buffa::SizeCache,
+        __cache: &mut ::buffa::SizeCache,
         buf: &mut impl ::buffa::bytes::BufMut,
     ) {
         #[allow(unused_imports)]
@@ -8146,6 +8322,72 @@ impl ::buffa::Message for AskDetail {
                 )
                 .encode(buf);
             ::buffa::types::encode_string(&self.tool, buf);
+        }
+        if !self.target_session_id.is_empty() {
+            ::buffa::encoding::Tag::new(
+                    5u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(&self.target_session_id, buf);
+        }
+        if !self.holder_session_id.is_empty() {
+            ::buffa::encoding::Tag::new(
+                    6u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(&self.holder_session_id, buf);
+        }
+        if !self.mode.is_empty() {
+            ::buffa::encoding::Tag::new(
+                    7u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(&self.mode, buf);
+        }
+        if self.requested_schema.is_set() {
+            ::buffa::encoding::Tag::new(
+                    8u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+            self.requested_schema.write_to(__cache, buf);
+        }
+        for v in &self.questions {
+            ::buffa::encoding::Tag::new(
+                    9u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+            v.write_to(__cache, buf);
+        }
+        if !self.content_preview.is_empty() {
+            ::buffa::encoding::Tag::new(
+                    10u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(&self.content_preview, buf);
+        }
+        if !self.policy_name.is_empty() {
+            ::buffa::encoding::Tag::new(
+                    11u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(&self.policy_name, buf);
+        }
+        if !self.sub_agent.is_empty() {
+            ::buffa::encoding::Tag::new(
+                    12u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(&self.sub_agent, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -8200,6 +8442,92 @@ impl ::buffa::Message for AskDetail {
                 }
                 ::buffa::types::merge_string(&mut self.tool, buf)?;
             }
+            5u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 5u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::types::merge_string(&mut self.target_session_id, buf)?;
+            }
+            6u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 6u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::types::merge_string(&mut self.holder_session_id, buf)?;
+            }
+            7u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 7u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::types::merge_string(&mut self.mode, buf)?;
+            }
+            8u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 8u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::Message::merge_length_delimited(
+                    self.requested_schema.get_or_insert_default(),
+                    buf,
+                    depth,
+                )?;
+            }
+            9u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 9u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                let mut elem = ::core::default::Default::default();
+                ::buffa::Message::merge_length_delimited(&mut elem, buf, depth)?;
+                self.questions.push(elem);
+            }
+            10u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 10u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::types::merge_string(&mut self.content_preview, buf)?;
+            }
+            11u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 11u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::types::merge_string(&mut self.policy_name, buf)?;
+            }
+            12u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 12u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::types::merge_string(&mut self.sub_agent, buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, depth)?);
@@ -8212,6 +8540,14 @@ impl ::buffa::Message for AskDetail {
         self.elicitation_id.clear();
         self.message.clear();
         self.tool.clear();
+        self.target_session_id.clear();
+        self.holder_session_id.clear();
+        self.mode.clear();
+        self.requested_schema = ::buffa::MessageField::none();
+        self.questions.clear();
+        self.content_preview.clear();
+        self.policy_name.clear();
+        self.sub_agent.clear();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -8242,6 +8578,409 @@ pub const __ASK_DETAIL_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa:
     type_url: "type.googleapis.com/factory.workgraph.v1.AskDetail",
     to_json: ::buffa::type_registry::any_to_json::<AskDetail>,
     from_json: ::buffa::type_registry::any_from_json::<AskDetail>,
+    is_wkt: false,
+};
+/// One of `AskUserQuestion`'s questions.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct AskQuestion {
+    /// Field 1: `question`
+    #[serde(
+        rename = "question",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub question: ::buffa::alloc::string::String,
+    /// A short label for it.
+    ///
+    /// Field 2: `header`
+    #[serde(
+        rename = "header",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub header: ::buffa::alloc::string::String,
+    /// Field 3: `multi_select`
+    #[serde(
+        rename = "multiSelect",
+        alias = "multi_select",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub multi_select: bool,
+    /// Field 4: `options`
+    #[serde(
+        rename = "options",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub options: ::buffa::alloc::vec::Vec<AskOption>,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for AskQuestion {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("AskQuestion")
+            .field("question", &self.question)
+            .field("header", &self.header)
+            .field("multi_select", &self.multi_select)
+            .field("options", &self.options)
+            .finish()
+    }
+}
+impl AskQuestion {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/factory.workgraph.v1.AskQuestion";
+}
+impl ::buffa::DefaultInstance for AskQuestion {
+    fn default_instance() -> &'static Self {
+        static VALUE: ::buffa::__private::OnceBox<AskQuestion> = ::buffa::__private::OnceBox::new();
+        VALUE.get_or_init(|| ::buffa::alloc::boxed::Box::new(Self::default()))
+    }
+}
+impl ::buffa::MessageName for AskQuestion {
+    const PACKAGE: &'static str = "factory.workgraph.v1";
+    const NAME: &'static str = "AskQuestion";
+    const FULL_NAME: &'static str = "factory.workgraph.v1.AskQuestion";
+    const TYPE_URL: &'static str = "type.googleapis.com/factory.workgraph.v1.AskQuestion";
+}
+impl ::buffa::Message for AskQuestion {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// The result is a `u32`; the protobuf specification requires all
+    /// messages to fit within 2 GiB (2,147,483,647 bytes), so a
+    /// compliant message will never overflow this type.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u32;
+        if !self.question.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.question) as u32;
+        }
+        if !self.header.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.header) as u32;
+        }
+        if self.multi_select {
+            size += 1u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+        }
+        for v in &self.options {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u32;
+        size
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::bytes::BufMut,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.question.is_empty() {
+            ::buffa::encoding::Tag::new(
+                    1u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(&self.question, buf);
+        }
+        if !self.header.is_empty() {
+            ::buffa::encoding::Tag::new(
+                    2u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(&self.header, buf);
+        }
+        if self.multi_select {
+            ::buffa::encoding::Tag::new(3u32, ::buffa::encoding::WireType::Varint)
+                .encode(buf);
+            ::buffa::types::encode_bool(self.multi_select, buf);
+        }
+        for v in &self.options {
+            ::buffa::encoding::Tag::new(
+                    4u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+            v.write_to(__cache, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        depth: u32,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 1u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::types::merge_string(&mut self.question, buf)?;
+            }
+            2u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 2u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::types::merge_string(&mut self.header, buf)?;
+            }
+            3u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 3u32,
+                        expected: 0u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                self.multi_select = ::buffa::types::decode_bool(buf)?;
+            }
+            4u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 4u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                let mut elem = ::core::default::Default::default();
+                ::buffa::Message::merge_length_delimited(&mut elem, buf, depth)?;
+                self.options.push(elem);
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, depth)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.question.clear();
+        self.header.clear();
+        self.multi_select = false;
+        self.options.clear();
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for AskQuestion {
+    const PROTO_FQN: &'static str = "factory.workgraph.v1.AskQuestion";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for AskQuestion {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __ASK_QUESTION_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/factory.workgraph.v1.AskQuestion",
+    to_json: ::buffa::type_registry::any_to_json::<AskQuestion>,
+    from_json: ::buffa::type_registry::any_from_json::<AskQuestion>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct AskOption {
+    /// Field 1: `label`
+    #[serde(
+        rename = "label",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub label: ::buffa::alloc::string::String,
+    /// Field 2: `description`
+    #[serde(
+        rename = "description",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub description: ::buffa::alloc::string::String,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for AskOption {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("AskOption")
+            .field("label", &self.label)
+            .field("description", &self.description)
+            .finish()
+    }
+}
+impl AskOption {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/factory.workgraph.v1.AskOption";
+}
+impl ::buffa::DefaultInstance for AskOption {
+    fn default_instance() -> &'static Self {
+        static VALUE: ::buffa::__private::OnceBox<AskOption> = ::buffa::__private::OnceBox::new();
+        VALUE.get_or_init(|| ::buffa::alloc::boxed::Box::new(Self::default()))
+    }
+}
+impl ::buffa::MessageName for AskOption {
+    const PACKAGE: &'static str = "factory.workgraph.v1";
+    const NAME: &'static str = "AskOption";
+    const FULL_NAME: &'static str = "factory.workgraph.v1.AskOption";
+    const TYPE_URL: &'static str = "type.googleapis.com/factory.workgraph.v1.AskOption";
+}
+impl ::buffa::Message for AskOption {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// The result is a `u32`; the protobuf specification requires all
+    /// messages to fit within 2 GiB (2,147,483,647 bytes), so a
+    /// compliant message will never overflow this type.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u32;
+        if !self.label.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.label) as u32;
+        }
+        if !self.description.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.description) as u32;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u32;
+        size
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::bytes::BufMut,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.label.is_empty() {
+            ::buffa::encoding::Tag::new(
+                    1u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(&self.label, buf);
+        }
+        if !self.description.is_empty() {
+            ::buffa::encoding::Tag::new(
+                    2u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(&self.description, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        depth: u32,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 1u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::types::merge_string(&mut self.label, buf)?;
+            }
+            2u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 2u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::types::merge_string(&mut self.description, buf)?;
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, depth)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.label.clear();
+        self.description.clear();
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for AskOption {
+    const PROTO_FQN: &'static str = "factory.workgraph.v1.AskOption";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for AskOption {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __ASK_OPTION_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/factory.workgraph.v1.AskOption",
+    to_json: ::buffa::type_registry::any_to_json::<AskOption>,
+    from_json: ::buffa::type_registry::any_from_json::<AskOption>,
     is_wkt: false,
 };
 /// The steering lifecycle. Execution state lives in `Run`s, and readiness is
@@ -26824,7 +27563,9 @@ pub mod __buffa {
             pub resolved_at: ::buffa::MessageFieldView<
                 ::buffa_types::google::protobuf::__buffa::view::TimestampView<'a>,
             >,
-            /// How it was resolved: `accept`, `decline`, `retry` or `dismiss`.
+            /// How it was resolved: `accept`, `decline`, `retry` or `dismiss`; for an
+            /// ASK answered outside the factory, `answered_elsewhere` (with no
+            /// `resolved_by`).
             ///
             /// Field 11: `resolution`
             pub resolution: &'a str,
@@ -26841,6 +27582,13 @@ pub mod __buffa {
             ///
             /// Field 14: `applied`
             pub applied: bool,
+            /// Values sent along with the resolution: an accepted ASK's answers (its
+            /// form, or `AskUserQuestion`'s answers by question).
+            ///
+            /// Field 15: `content`
+            pub content: ::buffa::MessageFieldView<
+                ::buffa_types::google::protobuf::__buffa::view::StructView<'a>,
+            >,
             pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
         }
         impl<'a> AttentionView<'a> {
@@ -27085,6 +27833,32 @@ pub mod __buffa {
                             }
                             view.applied = ::buffa::types::decode_bool(&mut cur)?;
                         }
+                        15u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 15u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            if depth == 0 {
+                                return Err(::buffa::DecodeError::RecursionLimitExceeded);
+                            }
+                            let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                            match view.content.as_mut() {
+                                Some(existing) => existing._merge_into_view(sub, depth - 1)?,
+                                None => {
+                                    view.content = ::buffa::MessageFieldView::set(
+                                        ::buffa_types::google::protobuf::__buffa::view::StructView::_decode_depth(
+                                            sub,
+                                            depth - 1,
+                                        )?,
+                                    );
+                                }
+                            }
+                        }
                         _ => {
                             ::buffa::encoding::skip_field_depth(tag, &mut cur, depth)?;
                             let span_len = before_tag.len() - cur.len();
@@ -27156,6 +27930,14 @@ pub mod __buffa {
                     comment: self.comment.to_string(),
                     resolved_by: self.resolved_by.to_string(),
                     applied: self.applied,
+                    content: match self.content.as_option() {
+                        Some(v) => {
+                            ::buffa::MessageField::<
+                                ::buffa_types::google::protobuf::Struct,
+                            >::some(v.to_owned_from_source(__buffa_src))
+                        }
+                        None => ::buffa::MessageField::none(),
+                    },
                     __buffa_unknown_fields: self
                         .__buffa_unknown_fields
                         .to_owned()
@@ -27241,6 +28023,14 @@ pub mod __buffa {
                 }
                 if self.applied {
                     size += 1u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+                }
+                if self.content.is_set() {
+                    let __slot = __cache.reserve();
+                    let inner_size = self.content.compute_size(__cache);
+                    __cache.set(__slot, inner_size);
+                    size
+                        += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                            + inner_size;
                 }
                 size += self.__buffa_unknown_fields.encoded_len() as u32;
                 size
@@ -27371,6 +28161,15 @@ pub mod __buffa {
                         .encode(buf);
                     ::buffa::types::encode_bool(self.applied, buf);
                 }
+                if self.content.is_set() {
+                    ::buffa::encoding::Tag::new(
+                            15u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+                    self.content.write_to(__cache, buf);
+                }
                 self.__buffa_unknown_fields.write_to(buf);
             }
         }
@@ -27454,6 +28253,11 @@ pub mod __buffa {
                 }
                 if self.applied {
                     __map.serialize_entry("applied", &self.applied)?;
+                }
+                {
+                    if let ::core::option::Option::Some(__v) = self.content.as_option() {
+                        __map.serialize_entry("content", __v)?;
+                    }
                 }
                 __map.end()
             }
@@ -27622,7 +28426,9 @@ pub mod __buffa {
             > {
                 &self.0.reborrow().resolved_at
             }
-            /// How it was resolved: `accept`, `decline`, `retry` or `dismiss`.
+            /// How it was resolved: `accept`, `decline`, `retry` or `dismiss`; for an
+            /// ASK answered outside the factory, `answered_elsewhere` (with no
+            /// `resolved_by`).
             ///
             /// Field 11: `resolution`
             #[must_use]
@@ -27650,6 +28456,18 @@ pub mod __buffa {
             #[must_use]
             pub fn applied(&self) -> bool {
                 self.0.reborrow().applied
+            }
+            /// Values sent along with the resolution: an accepted ASK's answers (its
+            /// form, or `AskUserQuestion`'s answers by question).
+            ///
+            /// Field 15: `content`
+            #[must_use]
+            pub fn content(
+                &self,
+            ) -> &::buffa::MessageFieldView<
+                ::buffa_types::google::protobuf::__buffa::view::StructView<'_>,
+            > {
+                &self.0.reborrow().content
             }
         }
         impl ::core::convert::From<::buffa::OwnedView<AttentionView<'static>>>
@@ -27685,16 +28503,60 @@ pub mod __buffa {
         /// An Omnigent elicitation, as raised on the session stream.
         #[derive(Clone, Debug, Default)]
         pub struct AskDetailView<'a> {
+            /// Before `target_session_id` and `holder_session_id`: both. Still set,
+            /// to the target, for older readers.
+            ///
             /// Field 1: `session_id`
             pub session_id: &'a str,
             /// Field 2: `elicitation_id`
             pub elicitation_id: &'a str,
             /// Field 3: `message`
             pub message: &'a str,
-            /// The tool call it gates, where there is one (`git push`).
+            /// What it gates: `AskUserQuestion` for Claude's questions, otherwise the
+            /// policy that asks (`factory_pushes`).
             ///
             /// Field 4: `tool`
             pub tool: &'a str,
+            /// The session the ask belongs to, where it's resolved: the step's own
+            /// session, or one of its sub-agents'.
+            ///
+            /// Field 5: `target_session_id`
+            pub target_session_id: &'a str,
+            /// The step's session, which the run follows and which lists the ask.
+            ///
+            /// Field 6: `holder_session_id`
+            pub holder_session_id: &'a str,
+            /// `url` (an approval) or `form`.
+            ///
+            /// Field 7: `mode`
+            pub mode: &'a str,
+            /// A form's JSON Schema; unset for an approval and for `AskUserQuestion`.
+            ///
+            /// Field 8: `requested_schema`
+            pub requested_schema: ::buffa::MessageFieldView<
+                ::buffa_types::google::protobuf::__buffa::view::StructView<'a>,
+            >,
+            /// `AskUserQuestion`'s questions. An accept's `content` answers them by
+            /// question text: an option's label, or a list of labels for a
+            /// multi-select question.
+            ///
+            /// Field 9: `questions`
+            pub questions: ::buffa::RepeatedView<
+                'a,
+                super::super::__buffa::view::AskQuestionView<'a>,
+            >,
+            /// What is asked about, a tool call's arguments as JSON.
+            ///
+            /// Field 10: `content_preview`
+            pub content_preview: &'a str,
+            /// The policy that asks (`factory_pushes`, `claude_sdk_permission`).
+            ///
+            /// Field 11: `policy_name`
+            pub policy_name: &'a str,
+            /// The sub-agent's name when a sub-agent asked.
+            ///
+            /// Field 12: `sub_agent`
+            pub sub_agent: &'a str,
             pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
         }
         impl<'a> AskDetailView<'a> {
@@ -27783,6 +28645,130 @@ pub mod __buffa {
                             }
                             view.tool = ::buffa::types::borrow_str(&mut cur)?;
                         }
+                        5u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 5u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.target_session_id = ::buffa::types::borrow_str(
+                                &mut cur,
+                            )?;
+                        }
+                        6u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 6u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.holder_session_id = ::buffa::types::borrow_str(
+                                &mut cur,
+                            )?;
+                        }
+                        7u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 7u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.mode = ::buffa::types::borrow_str(&mut cur)?;
+                        }
+                        8u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 8u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            if depth == 0 {
+                                return Err(::buffa::DecodeError::RecursionLimitExceeded);
+                            }
+                            let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                            match view.requested_schema.as_mut() {
+                                Some(existing) => existing._merge_into_view(sub, depth - 1)?,
+                                None => {
+                                    view.requested_schema = ::buffa::MessageFieldView::set(
+                                        ::buffa_types::google::protobuf::__buffa::view::StructView::_decode_depth(
+                                            sub,
+                                            depth - 1,
+                                        )?,
+                                    );
+                                }
+                            }
+                        }
+                        10u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 10u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.content_preview = ::buffa::types::borrow_str(&mut cur)?;
+                        }
+                        11u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 11u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.policy_name = ::buffa::types::borrow_str(&mut cur)?;
+                        }
+                        12u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 12u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.sub_agent = ::buffa::types::borrow_str(&mut cur)?;
+                        }
+                        9u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 9u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            if depth == 0 {
+                                return Err(::buffa::DecodeError::RecursionLimitExceeded);
+                            }
+                            let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                            view.questions
+                                .push(
+                                    super::super::__buffa::view::AskQuestionView::_decode_depth(
+                                        sub,
+                                        depth - 1,
+                                    )?,
+                                );
+                        }
                         _ => {
                             ::buffa::encoding::skip_field_depth(tag, &mut cur, depth)?;
                             let span_len = before_tag.len() - cur.len();
@@ -27823,6 +28809,25 @@ pub mod __buffa {
                     elicitation_id: self.elicitation_id.to_string(),
                     message: self.message.to_string(),
                     tool: self.tool.to_string(),
+                    target_session_id: self.target_session_id.to_string(),
+                    holder_session_id: self.holder_session_id.to_string(),
+                    mode: self.mode.to_string(),
+                    requested_schema: match self.requested_schema.as_option() {
+                        Some(v) => {
+                            ::buffa::MessageField::<
+                                ::buffa_types::google::protobuf::Struct,
+                            >::some(v.to_owned_from_source(__buffa_src))
+                        }
+                        None => ::buffa::MessageField::none(),
+                    },
+                    questions: self
+                        .questions
+                        .iter()
+                        .map(|v| v.to_owned_from_source(__buffa_src))
+                        .collect(),
+                    content_preview: self.content_preview.to_string(),
+                    policy_name: self.policy_name.to_string(),
+                    sub_agent: self.sub_agent.to_string(),
                     __buffa_unknown_fields: self
                         .__buffa_unknown_fields
                         .to_owned()
@@ -27834,7 +28839,7 @@ pub mod __buffa {
         }
         impl<'a> ::buffa::ViewEncode<'a> for AskDetailView<'a> {
             #[allow(clippy::needless_borrow, clippy::let_and_return)]
-            fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+            fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
                 #[allow(unused_imports)]
                 use ::buffa::Enumeration as _;
                 let mut size = 0u32;
@@ -27858,13 +28863,61 @@ pub mod __buffa {
                 if !self.tool.is_empty() {
                     size += 1u32 + ::buffa::types::string_encoded_len(&self.tool) as u32;
                 }
+                if !self.target_session_id.is_empty() {
+                    size
+                        += 1u32
+                            + ::buffa::types::string_encoded_len(&self.target_session_id)
+                                as u32;
+                }
+                if !self.holder_session_id.is_empty() {
+                    size
+                        += 1u32
+                            + ::buffa::types::string_encoded_len(&self.holder_session_id)
+                                as u32;
+                }
+                if !self.mode.is_empty() {
+                    size += 1u32 + ::buffa::types::string_encoded_len(&self.mode) as u32;
+                }
+                if self.requested_schema.is_set() {
+                    let __slot = __cache.reserve();
+                    let inner_size = self.requested_schema.compute_size(__cache);
+                    __cache.set(__slot, inner_size);
+                    size
+                        += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                            + inner_size;
+                }
+                for v in &self.questions {
+                    let __slot = __cache.reserve();
+                    let inner_size = v.compute_size(__cache);
+                    __cache.set(__slot, inner_size);
+                    size
+                        += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                            + inner_size;
+                }
+                if !self.content_preview.is_empty() {
+                    size
+                        += 1u32
+                            + ::buffa::types::string_encoded_len(&self.content_preview)
+                                as u32;
+                }
+                if !self.policy_name.is_empty() {
+                    size
+                        += 1u32
+                            + ::buffa::types::string_encoded_len(&self.policy_name)
+                                as u32;
+                }
+                if !self.sub_agent.is_empty() {
+                    size
+                        += 1u32
+                            + ::buffa::types::string_encoded_len(&self.sub_agent) as u32;
+                }
                 size += self.__buffa_unknown_fields.encoded_len() as u32;
                 size
             }
             #[allow(clippy::needless_borrow)]
             fn write_to(
                 &self,
-                _cache: &mut ::buffa::SizeCache,
+                __cache: &mut ::buffa::SizeCache,
                 buf: &mut impl ::buffa::bytes::BufMut,
             ) {
                 #[allow(unused_imports)]
@@ -27901,6 +28954,72 @@ pub mod __buffa {
                         .encode(buf);
                     ::buffa::types::encode_string(&self.tool, buf);
                 }
+                if !self.target_session_id.is_empty() {
+                    ::buffa::encoding::Tag::new(
+                            5u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(&self.target_session_id, buf);
+                }
+                if !self.holder_session_id.is_empty() {
+                    ::buffa::encoding::Tag::new(
+                            6u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(&self.holder_session_id, buf);
+                }
+                if !self.mode.is_empty() {
+                    ::buffa::encoding::Tag::new(
+                            7u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(&self.mode, buf);
+                }
+                if self.requested_schema.is_set() {
+                    ::buffa::encoding::Tag::new(
+                            8u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+                    self.requested_schema.write_to(__cache, buf);
+                }
+                for v in &self.questions {
+                    ::buffa::encoding::Tag::new(
+                            9u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+                    v.write_to(__cache, buf);
+                }
+                if !self.content_preview.is_empty() {
+                    ::buffa::encoding::Tag::new(
+                            10u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(&self.content_preview, buf);
+                }
+                if !self.policy_name.is_empty() {
+                    ::buffa::encoding::Tag::new(
+                            11u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(&self.policy_name, buf);
+                }
+                if !self.sub_agent.is_empty() {
+                    ::buffa::encoding::Tag::new(
+                            12u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(&self.sub_agent, buf);
+                }
                 self.__buffa_unknown_fields.write_to(buf);
             }
         }
@@ -27933,6 +29052,39 @@ pub mod __buffa {
                 }
                 if !::buffa::json_helpers::skip_if::is_empty_str(self.tool) {
                     __map.serialize_entry("tool", self.tool)?;
+                }
+                if !::buffa::json_helpers::skip_if::is_empty_str(
+                    self.target_session_id,
+                ) {
+                    __map.serialize_entry("targetSessionId", self.target_session_id)?;
+                }
+                if !::buffa::json_helpers::skip_if::is_empty_str(
+                    self.holder_session_id,
+                ) {
+                    __map.serialize_entry("holderSessionId", self.holder_session_id)?;
+                }
+                if !::buffa::json_helpers::skip_if::is_empty_str(self.mode) {
+                    __map.serialize_entry("mode", self.mode)?;
+                }
+                {
+                    if let ::core::option::Option::Some(__v) = self
+                        .requested_schema
+                        .as_option()
+                    {
+                        __map.serialize_entry("requestedSchema", __v)?;
+                    }
+                }
+                if !self.questions.is_empty() {
+                    __map.serialize_entry("questions", &*self.questions)?;
+                }
+                if !::buffa::json_helpers::skip_if::is_empty_str(self.content_preview) {
+                    __map.serialize_entry("contentPreview", self.content_preview)?;
+                }
+                if !::buffa::json_helpers::skip_if::is_empty_str(self.policy_name) {
+                    __map.serialize_entry("policyName", self.policy_name)?;
+                }
+                if !::buffa::json_helpers::skip_if::is_empty_str(self.sub_agent) {
+                    __map.serialize_entry("subAgent", self.sub_agent)?;
                 }
                 __map.end()
             }
@@ -28035,6 +29187,9 @@ pub mod __buffa {
             pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
                 self.0.into_bytes()
             }
+            /// Before `target_session_id` and `holder_session_id`: both. Still set,
+            /// to the target, for older readers.
+            ///
             /// Field 1: `session_id`
             #[must_use]
             pub fn session_id(&self) -> &'_ str {
@@ -28050,12 +29205,81 @@ pub mod __buffa {
             pub fn message(&self) -> &'_ str {
                 self.0.reborrow().message
             }
-            /// The tool call it gates, where there is one (`git push`).
+            /// What it gates: `AskUserQuestion` for Claude's questions, otherwise the
+            /// policy that asks (`factory_pushes`).
             ///
             /// Field 4: `tool`
             #[must_use]
             pub fn tool(&self) -> &'_ str {
                 self.0.reborrow().tool
+            }
+            /// The session the ask belongs to, where it's resolved: the step's own
+            /// session, or one of its sub-agents'.
+            ///
+            /// Field 5: `target_session_id`
+            #[must_use]
+            pub fn target_session_id(&self) -> &'_ str {
+                self.0.reborrow().target_session_id
+            }
+            /// The step's session, which the run follows and which lists the ask.
+            ///
+            /// Field 6: `holder_session_id`
+            #[must_use]
+            pub fn holder_session_id(&self) -> &'_ str {
+                self.0.reborrow().holder_session_id
+            }
+            /// `url` (an approval) or `form`.
+            ///
+            /// Field 7: `mode`
+            #[must_use]
+            pub fn mode(&self) -> &'_ str {
+                self.0.reborrow().mode
+            }
+            /// A form's JSON Schema; unset for an approval and for `AskUserQuestion`.
+            ///
+            /// Field 8: `requested_schema`
+            #[must_use]
+            pub fn requested_schema(
+                &self,
+            ) -> &::buffa::MessageFieldView<
+                ::buffa_types::google::protobuf::__buffa::view::StructView<'_>,
+            > {
+                &self.0.reborrow().requested_schema
+            }
+            /// `AskUserQuestion`'s questions. An accept's `content` answers them by
+            /// question text: an option's label, or a list of labels for a
+            /// multi-select question.
+            ///
+            /// Field 9: `questions`
+            #[must_use]
+            pub fn questions(
+                &self,
+            ) -> &::buffa::RepeatedView<
+                '_,
+                super::super::__buffa::view::AskQuestionView<'_>,
+            > {
+                &self.0.reborrow().questions
+            }
+            /// What is asked about, a tool call's arguments as JSON.
+            ///
+            /// Field 10: `content_preview`
+            #[must_use]
+            pub fn content_preview(&self) -> &'_ str {
+                self.0.reborrow().content_preview
+            }
+            /// The policy that asks (`factory_pushes`, `claude_sdk_permission`).
+            ///
+            /// Field 11: `policy_name`
+            #[must_use]
+            pub fn policy_name(&self) -> &'_ str {
+                self.0.reborrow().policy_name
+            }
+            /// The sub-agent's name when a sub-agent asked.
+            ///
+            /// Field 12: `sub_agent`
+            #[must_use]
+            pub fn sub_agent(&self) -> &'_ str {
+                self.0.reborrow().sub_agent
             }
         }
         impl ::core::convert::From<::buffa::OwnedView<AskDetailView<'static>>>
@@ -28081,6 +29305,763 @@ pub mod __buffa {
             type ViewHandle = AskDetailOwnedView;
         }
         impl ::serde::Serialize for AskDetailOwnedView {
+            fn serialize<__S: ::serde::Serializer>(
+                &self,
+                __s: __S,
+            ) -> ::core::result::Result<__S::Ok, __S::Error> {
+                ::serde::Serialize::serialize(&self.0, __s)
+            }
+        }
+        /// One of `AskUserQuestion`'s questions.
+        #[derive(Clone, Debug, Default)]
+        pub struct AskQuestionView<'a> {
+            /// Field 1: `question`
+            pub question: &'a str,
+            /// A short label for it.
+            ///
+            /// Field 2: `header`
+            pub header: &'a str,
+            /// Field 3: `multi_select`
+            pub multi_select: bool,
+            /// Field 4: `options`
+            pub options: ::buffa::RepeatedView<
+                'a,
+                super::super::__buffa::view::AskOptionView<'a>,
+            >,
+            pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+        }
+        impl<'a> AskQuestionView<'a> {
+            /// Decode from `buf`, enforcing a recursion depth limit for nested messages.
+            ///
+            /// Called by [`::buffa::MessageView::decode_view`] with [`::buffa::RECURSION_LIMIT`]
+            /// and by generated sub-message decode arms with `depth - 1`.
+            ///
+            /// **Not part of the public API.** Named with a leading underscore to
+            /// signal that it is for generated-code use only.
+            #[doc(hidden)]
+            pub fn _decode_depth(
+                buf: &'a [u8],
+                depth: u32,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                let mut view = Self::default();
+                view._merge_into_view(buf, depth)?;
+                ::core::result::Result::Ok(view)
+            }
+            /// Merge fields from `buf` into this view (proto merge semantics).
+            ///
+            /// Repeated fields append; singular fields last-wins; singular
+            /// MESSAGE fields merge recursively. Used by sub-message decode
+            /// arms when the same field appears multiple times on the wire.
+            ///
+            /// **Not part of the public API.**
+            #[doc(hidden)]
+            pub fn _merge_into_view(
+                &mut self,
+                buf: &'a [u8],
+                depth: u32,
+            ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+                let _ = depth;
+                #[allow(unused_variables)]
+                let view = self;
+                let mut cur: &'a [u8] = buf;
+                while !cur.is_empty() {
+                    let before_tag = cur;
+                    let tag = ::buffa::encoding::Tag::decode(&mut cur)?;
+                    match tag.field_number() {
+                        1u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 1u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.question = ::buffa::types::borrow_str(&mut cur)?;
+                        }
+                        2u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 2u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.header = ::buffa::types::borrow_str(&mut cur)?;
+                        }
+                        3u32 => {
+                            if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 3u32,
+                                    expected: 0u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.multi_select = ::buffa::types::decode_bool(&mut cur)?;
+                        }
+                        4u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 4u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            if depth == 0 {
+                                return Err(::buffa::DecodeError::RecursionLimitExceeded);
+                            }
+                            let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                            view.options
+                                .push(
+                                    super::super::__buffa::view::AskOptionView::_decode_depth(
+                                        sub,
+                                        depth - 1,
+                                    )?,
+                                );
+                        }
+                        _ => {
+                            ::buffa::encoding::skip_field_depth(tag, &mut cur, depth)?;
+                            let span_len = before_tag.len() - cur.len();
+                            view.__buffa_unknown_fields
+                                .push_raw(&before_tag[..span_len]);
+                        }
+                    }
+                }
+                ::core::result::Result::Ok(())
+            }
+        }
+        impl<'a> ::buffa::MessageView<'a> for AskQuestionView<'a> {
+            type Owned = super::super::AskQuestion;
+            fn decode_view(
+                buf: &'a [u8],
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                Self::_decode_depth(buf, ::buffa::RECURSION_LIMIT)
+            }
+            fn decode_view_with_limit(
+                buf: &'a [u8],
+                depth: u32,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                Self::_decode_depth(buf, depth)
+            }
+            fn to_owned_message(&self) -> super::super::AskQuestion {
+                self.to_owned_from_source(None)
+            }
+            #[allow(clippy::useless_conversion, clippy::needless_update)]
+            fn to_owned_from_source(
+                &self,
+                __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+            ) -> super::super::AskQuestion {
+                #[allow(unused_imports)]
+                use ::buffa::alloc::string::ToString as _;
+                let _ = __buffa_src;
+                super::super::AskQuestion {
+                    question: self.question.to_string(),
+                    header: self.header.to_string(),
+                    multi_select: self.multi_select,
+                    options: self
+                        .options
+                        .iter()
+                        .map(|v| v.to_owned_from_source(__buffa_src))
+                        .collect(),
+                    __buffa_unknown_fields: self
+                        .__buffa_unknown_fields
+                        .to_owned()
+                        .unwrap_or_default()
+                        .into(),
+                    ..::core::default::Default::default()
+                }
+            }
+        }
+        impl<'a> ::buffa::ViewEncode<'a> for AskQuestionView<'a> {
+            #[allow(clippy::needless_borrow, clippy::let_and_return)]
+            fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+                #[allow(unused_imports)]
+                use ::buffa::Enumeration as _;
+                let mut size = 0u32;
+                if !self.question.is_empty() {
+                    size
+                        += 1u32
+                            + ::buffa::types::string_encoded_len(&self.question) as u32;
+                }
+                if !self.header.is_empty() {
+                    size
+                        += 1u32
+                            + ::buffa::types::string_encoded_len(&self.header) as u32;
+                }
+                if self.multi_select {
+                    size += 1u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+                }
+                for v in &self.options {
+                    let __slot = __cache.reserve();
+                    let inner_size = v.compute_size(__cache);
+                    __cache.set(__slot, inner_size);
+                    size
+                        += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                            + inner_size;
+                }
+                size += self.__buffa_unknown_fields.encoded_len() as u32;
+                size
+            }
+            #[allow(clippy::needless_borrow)]
+            fn write_to(
+                &self,
+                __cache: &mut ::buffa::SizeCache,
+                buf: &mut impl ::buffa::bytes::BufMut,
+            ) {
+                #[allow(unused_imports)]
+                use ::buffa::Enumeration as _;
+                if !self.question.is_empty() {
+                    ::buffa::encoding::Tag::new(
+                            1u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(&self.question, buf);
+                }
+                if !self.header.is_empty() {
+                    ::buffa::encoding::Tag::new(
+                            2u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(&self.header, buf);
+                }
+                if self.multi_select {
+                    ::buffa::encoding::Tag::new(
+                            3u32,
+                            ::buffa::encoding::WireType::Varint,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_bool(self.multi_select, buf);
+                }
+                for v in &self.options {
+                    ::buffa::encoding::Tag::new(
+                            4u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+                    v.write_to(__cache, buf);
+                }
+                self.__buffa_unknown_fields.write_to(buf);
+            }
+        }
+        /// Serializes this view as protobuf JSON.
+        ///
+        /// Implicit-presence fields with default values are omitted, `required`
+        /// fields are always emitted, explicit-presence (`optional`) fields are
+        /// emitted only when set, bytes fields are base64-encoded, and enum
+        /// values are their proto name strings.
+        ///
+        /// This impl uses `serialize_map(None)` because the number of emitted
+        /// fields depends on default-omission rules; serializers that require
+        /// known map lengths (e.g. `bincode`) will return a runtime error.
+        /// Use the owned message type for those formats.
+        impl<'__a> ::serde::Serialize for AskQuestionView<'__a> {
+            fn serialize<__S: ::serde::Serializer>(
+                &self,
+                __s: __S,
+            ) -> ::core::result::Result<__S::Ok, __S::Error> {
+                use ::serde::ser::SerializeMap as _;
+                let mut __map = __s.serialize_map(::core::option::Option::None)?;
+                if !::buffa::json_helpers::skip_if::is_empty_str(self.question) {
+                    __map.serialize_entry("question", self.question)?;
+                }
+                if !::buffa::json_helpers::skip_if::is_empty_str(self.header) {
+                    __map.serialize_entry("header", self.header)?;
+                }
+                if self.multi_select {
+                    __map.serialize_entry("multiSelect", &self.multi_select)?;
+                }
+                if !self.options.is_empty() {
+                    __map.serialize_entry("options", &*self.options)?;
+                }
+                __map.end()
+            }
+        }
+        impl<'a> ::buffa::MessageName for AskQuestionView<'a> {
+            const PACKAGE: &'static str = "factory.workgraph.v1";
+            const NAME: &'static str = "AskQuestion";
+            const FULL_NAME: &'static str = "factory.workgraph.v1.AskQuestion";
+            const TYPE_URL: &'static str = "type.googleapis.com/factory.workgraph.v1.AskQuestion";
+        }
+        impl<'v> ::buffa::DefaultViewInstance for AskQuestionView<'v> {
+            fn default_view_instance<'a>() -> &'a Self
+            where
+                Self: 'a,
+            {
+                static VALUE: ::buffa::__private::OnceBox<AskQuestionView<'static>> = ::buffa::__private::OnceBox::new();
+                VALUE
+                    .get_or_init(|| ::buffa::alloc::boxed::Box::new(
+                        <AskQuestionView<'static>>::default(),
+                    ))
+            }
+        }
+        impl ::buffa::ViewReborrow for AskQuestionView<'static> {
+            type Reborrowed<'b> = AskQuestionView<'b>;
+            fn reborrow<'b>(this: &'b Self) -> &'b Self::Reborrowed<'b> {
+                this
+            }
+        }
+        /** Self-contained, `'static` owned view of a `AskQuestion` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`AskQuestionView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`AskQuestionView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+        #[derive(Clone, Debug)]
+        pub struct AskQuestionOwnedView(::buffa::OwnedView<AskQuestionView<'static>>);
+        impl AskQuestionOwnedView {
+            /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+            ///
+            /// The view borrows directly from the buffer's data; the buffer is
+            /// retained inside the returned handle.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+            /// protobuf data.
+            pub fn decode(
+                bytes: ::buffa::bytes::Bytes,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                ::core::result::Result::Ok(
+                    AskQuestionOwnedView(::buffa::OwnedView::decode(bytes)?),
+                )
+            }
+            /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+            /// max message size).
+            ///
+            /// # Errors
+            ///
+            /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+            /// exceeds the configured limits.
+            pub fn decode_with_options(
+                bytes: ::buffa::bytes::Bytes,
+                opts: &::buffa::DecodeOptions,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                ::core::result::Result::Ok(
+                    AskQuestionOwnedView(
+                        ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+                    ),
+                )
+            }
+            /// Build from an owned message via an encode → decode round-trip.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`::buffa::DecodeError`] if the re-encoded bytes are
+            /// somehow invalid (should not happen for well-formed messages).
+            pub fn from_owned(
+                msg: &super::super::AskQuestion,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                ::core::result::Result::Ok(
+                    AskQuestionOwnedView(::buffa::OwnedView::from_owned(msg)?),
+                )
+            }
+            /// Borrow the full [`AskQuestionView`] with its lifetime tied to `&self`.
+            #[must_use]
+            pub fn view(&self) -> &AskQuestionView<'_> {
+                self.0.reborrow()
+            }
+            /// Convert to the owned message type.
+            #[must_use]
+            pub fn to_owned_message(&self) -> super::super::AskQuestion {
+                self.0.to_owned_message()
+            }
+            /// The underlying bytes buffer.
+            #[must_use]
+            pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+                self.0.bytes()
+            }
+            /// Consume the handle, returning the underlying bytes buffer.
+            #[must_use]
+            pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+                self.0.into_bytes()
+            }
+            /// Field 1: `question`
+            #[must_use]
+            pub fn question(&self) -> &'_ str {
+                self.0.reborrow().question
+            }
+            /// A short label for it.
+            ///
+            /// Field 2: `header`
+            #[must_use]
+            pub fn header(&self) -> &'_ str {
+                self.0.reborrow().header
+            }
+            /// Field 3: `multi_select`
+            #[must_use]
+            pub fn multi_select(&self) -> bool {
+                self.0.reborrow().multi_select
+            }
+            /// Field 4: `options`
+            #[must_use]
+            pub fn options(
+                &self,
+            ) -> &::buffa::RepeatedView<
+                '_,
+                super::super::__buffa::view::AskOptionView<'_>,
+            > {
+                &self.0.reborrow().options
+            }
+        }
+        impl ::core::convert::From<::buffa::OwnedView<AskQuestionView<'static>>>
+        for AskQuestionOwnedView {
+            fn from(inner: ::buffa::OwnedView<AskQuestionView<'static>>) -> Self {
+                AskQuestionOwnedView(inner)
+            }
+        }
+        impl ::core::convert::From<AskQuestionOwnedView>
+        for ::buffa::OwnedView<AskQuestionView<'static>> {
+            fn from(wrapper: AskQuestionOwnedView) -> Self {
+                wrapper.0
+            }
+        }
+        impl ::core::convert::AsRef<::buffa::OwnedView<AskQuestionView<'static>>>
+        for AskQuestionOwnedView {
+            fn as_ref(&self) -> &::buffa::OwnedView<AskQuestionView<'static>> {
+                &self.0
+            }
+        }
+        impl ::buffa::HasMessageView for super::super::AskQuestion {
+            type View<'a> = AskQuestionView<'a>;
+            type ViewHandle = AskQuestionOwnedView;
+        }
+        impl ::serde::Serialize for AskQuestionOwnedView {
+            fn serialize<__S: ::serde::Serializer>(
+                &self,
+                __s: __S,
+            ) -> ::core::result::Result<__S::Ok, __S::Error> {
+                ::serde::Serialize::serialize(&self.0, __s)
+            }
+        }
+        #[derive(Clone, Debug, Default)]
+        pub struct AskOptionView<'a> {
+            /// Field 1: `label`
+            pub label: &'a str,
+            /// Field 2: `description`
+            pub description: &'a str,
+            pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+        }
+        impl<'a> AskOptionView<'a> {
+            /// Decode from `buf`, enforcing a recursion depth limit for nested messages.
+            ///
+            /// Called by [`::buffa::MessageView::decode_view`] with [`::buffa::RECURSION_LIMIT`]
+            /// and by generated sub-message decode arms with `depth - 1`.
+            ///
+            /// **Not part of the public API.** Named with a leading underscore to
+            /// signal that it is for generated-code use only.
+            #[doc(hidden)]
+            pub fn _decode_depth(
+                buf: &'a [u8],
+                depth: u32,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                let mut view = Self::default();
+                view._merge_into_view(buf, depth)?;
+                ::core::result::Result::Ok(view)
+            }
+            /// Merge fields from `buf` into this view (proto merge semantics).
+            ///
+            /// Repeated fields append; singular fields last-wins; singular
+            /// MESSAGE fields merge recursively. Used by sub-message decode
+            /// arms when the same field appears multiple times on the wire.
+            ///
+            /// **Not part of the public API.**
+            #[doc(hidden)]
+            pub fn _merge_into_view(
+                &mut self,
+                buf: &'a [u8],
+                depth: u32,
+            ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+                let _ = depth;
+                #[allow(unused_variables)]
+                let view = self;
+                let mut cur: &'a [u8] = buf;
+                while !cur.is_empty() {
+                    let before_tag = cur;
+                    let tag = ::buffa::encoding::Tag::decode(&mut cur)?;
+                    match tag.field_number() {
+                        1u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 1u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.label = ::buffa::types::borrow_str(&mut cur)?;
+                        }
+                        2u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 2u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.description = ::buffa::types::borrow_str(&mut cur)?;
+                        }
+                        _ => {
+                            ::buffa::encoding::skip_field_depth(tag, &mut cur, depth)?;
+                            let span_len = before_tag.len() - cur.len();
+                            view.__buffa_unknown_fields
+                                .push_raw(&before_tag[..span_len]);
+                        }
+                    }
+                }
+                ::core::result::Result::Ok(())
+            }
+        }
+        impl<'a> ::buffa::MessageView<'a> for AskOptionView<'a> {
+            type Owned = super::super::AskOption;
+            fn decode_view(
+                buf: &'a [u8],
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                Self::_decode_depth(buf, ::buffa::RECURSION_LIMIT)
+            }
+            fn decode_view_with_limit(
+                buf: &'a [u8],
+                depth: u32,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                Self::_decode_depth(buf, depth)
+            }
+            fn to_owned_message(&self) -> super::super::AskOption {
+                self.to_owned_from_source(None)
+            }
+            #[allow(clippy::useless_conversion, clippy::needless_update)]
+            fn to_owned_from_source(
+                &self,
+                __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+            ) -> super::super::AskOption {
+                #[allow(unused_imports)]
+                use ::buffa::alloc::string::ToString as _;
+                let _ = __buffa_src;
+                super::super::AskOption {
+                    label: self.label.to_string(),
+                    description: self.description.to_string(),
+                    __buffa_unknown_fields: self
+                        .__buffa_unknown_fields
+                        .to_owned()
+                        .unwrap_or_default()
+                        .into(),
+                    ..::core::default::Default::default()
+                }
+            }
+        }
+        impl<'a> ::buffa::ViewEncode<'a> for AskOptionView<'a> {
+            #[allow(clippy::needless_borrow, clippy::let_and_return)]
+            fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+                #[allow(unused_imports)]
+                use ::buffa::Enumeration as _;
+                let mut size = 0u32;
+                if !self.label.is_empty() {
+                    size
+                        += 1u32 + ::buffa::types::string_encoded_len(&self.label) as u32;
+                }
+                if !self.description.is_empty() {
+                    size
+                        += 1u32
+                            + ::buffa::types::string_encoded_len(&self.description)
+                                as u32;
+                }
+                size += self.__buffa_unknown_fields.encoded_len() as u32;
+                size
+            }
+            #[allow(clippy::needless_borrow)]
+            fn write_to(
+                &self,
+                _cache: &mut ::buffa::SizeCache,
+                buf: &mut impl ::buffa::bytes::BufMut,
+            ) {
+                #[allow(unused_imports)]
+                use ::buffa::Enumeration as _;
+                if !self.label.is_empty() {
+                    ::buffa::encoding::Tag::new(
+                            1u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(&self.label, buf);
+                }
+                if !self.description.is_empty() {
+                    ::buffa::encoding::Tag::new(
+                            2u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(&self.description, buf);
+                }
+                self.__buffa_unknown_fields.write_to(buf);
+            }
+        }
+        /// Serializes this view as protobuf JSON.
+        ///
+        /// Implicit-presence fields with default values are omitted, `required`
+        /// fields are always emitted, explicit-presence (`optional`) fields are
+        /// emitted only when set, bytes fields are base64-encoded, and enum
+        /// values are their proto name strings.
+        ///
+        /// This impl uses `serialize_map(None)` because the number of emitted
+        /// fields depends on default-omission rules; serializers that require
+        /// known map lengths (e.g. `bincode`) will return a runtime error.
+        /// Use the owned message type for those formats.
+        impl<'__a> ::serde::Serialize for AskOptionView<'__a> {
+            fn serialize<__S: ::serde::Serializer>(
+                &self,
+                __s: __S,
+            ) -> ::core::result::Result<__S::Ok, __S::Error> {
+                use ::serde::ser::SerializeMap as _;
+                let mut __map = __s.serialize_map(::core::option::Option::None)?;
+                if !::buffa::json_helpers::skip_if::is_empty_str(self.label) {
+                    __map.serialize_entry("label", self.label)?;
+                }
+                if !::buffa::json_helpers::skip_if::is_empty_str(self.description) {
+                    __map.serialize_entry("description", self.description)?;
+                }
+                __map.end()
+            }
+        }
+        impl<'a> ::buffa::MessageName for AskOptionView<'a> {
+            const PACKAGE: &'static str = "factory.workgraph.v1";
+            const NAME: &'static str = "AskOption";
+            const FULL_NAME: &'static str = "factory.workgraph.v1.AskOption";
+            const TYPE_URL: &'static str = "type.googleapis.com/factory.workgraph.v1.AskOption";
+        }
+        impl<'v> ::buffa::DefaultViewInstance for AskOptionView<'v> {
+            fn default_view_instance<'a>() -> &'a Self
+            where
+                Self: 'a,
+            {
+                static VALUE: ::buffa::__private::OnceBox<AskOptionView<'static>> = ::buffa::__private::OnceBox::new();
+                VALUE
+                    .get_or_init(|| ::buffa::alloc::boxed::Box::new(
+                        <AskOptionView<'static>>::default(),
+                    ))
+            }
+        }
+        impl ::buffa::ViewReborrow for AskOptionView<'static> {
+            type Reborrowed<'b> = AskOptionView<'b>;
+            fn reborrow<'b>(this: &'b Self) -> &'b Self::Reborrowed<'b> {
+                this
+            }
+        }
+        /** Self-contained, `'static` owned view of a `AskOption` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`AskOptionView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`AskOptionView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+        #[derive(Clone, Debug)]
+        pub struct AskOptionOwnedView(::buffa::OwnedView<AskOptionView<'static>>);
+        impl AskOptionOwnedView {
+            /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+            ///
+            /// The view borrows directly from the buffer's data; the buffer is
+            /// retained inside the returned handle.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+            /// protobuf data.
+            pub fn decode(
+                bytes: ::buffa::bytes::Bytes,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                ::core::result::Result::Ok(
+                    AskOptionOwnedView(::buffa::OwnedView::decode(bytes)?),
+                )
+            }
+            /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+            /// max message size).
+            ///
+            /// # Errors
+            ///
+            /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+            /// exceeds the configured limits.
+            pub fn decode_with_options(
+                bytes: ::buffa::bytes::Bytes,
+                opts: &::buffa::DecodeOptions,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                ::core::result::Result::Ok(
+                    AskOptionOwnedView(
+                        ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+                    ),
+                )
+            }
+            /// Build from an owned message via an encode → decode round-trip.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`::buffa::DecodeError`] if the re-encoded bytes are
+            /// somehow invalid (should not happen for well-formed messages).
+            pub fn from_owned(
+                msg: &super::super::AskOption,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                ::core::result::Result::Ok(
+                    AskOptionOwnedView(::buffa::OwnedView::from_owned(msg)?),
+                )
+            }
+            /// Borrow the full [`AskOptionView`] with its lifetime tied to `&self`.
+            #[must_use]
+            pub fn view(&self) -> &AskOptionView<'_> {
+                self.0.reborrow()
+            }
+            /// Convert to the owned message type.
+            #[must_use]
+            pub fn to_owned_message(&self) -> super::super::AskOption {
+                self.0.to_owned_message()
+            }
+            /// The underlying bytes buffer.
+            #[must_use]
+            pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+                self.0.bytes()
+            }
+            /// Consume the handle, returning the underlying bytes buffer.
+            #[must_use]
+            pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+                self.0.into_bytes()
+            }
+            /// Field 1: `label`
+            #[must_use]
+            pub fn label(&self) -> &'_ str {
+                self.0.reborrow().label
+            }
+            /// Field 2: `description`
+            #[must_use]
+            pub fn description(&self) -> &'_ str {
+                self.0.reborrow().description
+            }
+        }
+        impl ::core::convert::From<::buffa::OwnedView<AskOptionView<'static>>>
+        for AskOptionOwnedView {
+            fn from(inner: ::buffa::OwnedView<AskOptionView<'static>>) -> Self {
+                AskOptionOwnedView(inner)
+            }
+        }
+        impl ::core::convert::From<AskOptionOwnedView>
+        for ::buffa::OwnedView<AskOptionView<'static>> {
+            fn from(wrapper: AskOptionOwnedView) -> Self {
+                wrapper.0
+            }
+        }
+        impl ::core::convert::AsRef<::buffa::OwnedView<AskOptionView<'static>>>
+        for AskOptionOwnedView {
+            fn as_ref(&self) -> &::buffa::OwnedView<AskOptionView<'static>> {
+                &self.0
+            }
+        }
+        impl ::buffa::HasMessageView for super::super::AskOption {
+            type View<'a> = AskOptionView<'a>;
+            type ViewHandle = AskOptionOwnedView;
+        }
+        impl ::serde::Serialize for AskOptionOwnedView {
             fn serialize<__S: ::serde::Serializer>(
                 &self,
                 __s: __S,
@@ -41442,6 +43423,8 @@ pub mod __buffa {
         reg.register_json_any(super::__RELEASE_JSON_ANY);
         reg.register_json_any(super::__ATTENTION_JSON_ANY);
         reg.register_json_any(super::__ASK_DETAIL_JSON_ANY);
+        reg.register_json_any(super::__ASK_QUESTION_JSON_ANY);
+        reg.register_json_any(super::__ASK_OPTION_JSON_ANY);
         reg.register_json_any(super::__NODE_JSON_ANY);
         reg.register_json_any(super::__NODE_SPEC_JSON_ANY);
         reg.register_json_any(super::__NODE_STATUS_JSON_ANY);
@@ -41560,6 +43543,14 @@ pub use self::__buffa::view::AttentionOwnedView;
 pub use self::__buffa::view::AskDetailView;
 #[doc(inline)]
 pub use self::__buffa::view::AskDetailOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::AskQuestionView;
+#[doc(inline)]
+pub use self::__buffa::view::AskQuestionOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::AskOptionView;
+#[doc(inline)]
+pub use self::__buffa::view::AskOptionOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::NodeView;
 #[doc(inline)]

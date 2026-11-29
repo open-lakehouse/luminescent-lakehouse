@@ -56,6 +56,7 @@ pub enum Call {
         session: String,
         elicitation_id: String,
         action: AskAction,
+        content: Option<Map<String, Value>>,
     },
     Stop {
         session: String,
@@ -86,6 +87,12 @@ pub struct FakeSession {
     pub parent: Option<String>,
     /// The sub-agent's name, for a sub-agent's session.
     pub name: String,
+    /// A root's runner lost its tools: a turn was cancelled (a declined
+    /// ask, an interrupt). Every turn a message starts fails at once, until
+    /// a stop.
+    pub broken: bool,
+    /// The turns that started on a broken runner.
+    pub dead_turns: u32,
 }
 
 #[derive(Default)]
@@ -325,22 +332,55 @@ impl FakeDriver {
 
     /// The session asks a person something.
     pub fn ask(&self, id: &str, elicitation_id: &str, message: &str) {
-        let ask = Ask {
-            elicitation_id: elicitation_id.into(),
-            message: message.into(),
-            tool: String::new(),
-        };
-        self.update(id, |s| {
+        self.ask_with(
+            id,
+            Ask {
+                elicitation_id: elicitation_id.into(),
+                message: message.into(),
+                mode: "url".into(),
+                ..Default::default()
+            },
+        );
+    }
+
+    /// A session asks `ask`. A sub-agent's ask is listed, with its
+    /// `target`, only in its root's snapshot, which waits: neither stream
+    /// carries it. The session's own ask is in its snapshot and on its
+    /// stream.
+    pub fn ask_with(&self, id: &str, mut ask: Ask) {
+        let (root, child) = self.with(|s| {
+            let root = root_of(&s.sessions, id);
+            (root.clone(), root != id)
+        });
+        if child {
+            ask.target = Some(id.into());
+        }
+        self.update(&root, |s| {
             s.snapshot.status = SessionStatus::Waiting;
             s.snapshot.asks.push(ask.clone());
         });
-        self.emit(
-            id,
-            vec![
-                DriverEvent::Status(SessionStatus::Waiting),
-                DriverEvent::Ask(ask),
-            ],
-        );
+        if child {
+            self.update(id, |s| s.snapshot.status = SessionStatus::Waiting);
+        } else {
+            self.emit(
+                id,
+                vec![
+                    DriverEvent::Status(SessionStatus::Waiting),
+                    DriverEvent::Ask(Box::new(ask)),
+                ],
+            );
+        }
+    }
+
+    /// A person answers an ask in Omnigent's own UI: it leaves the
+    /// pending list without the factory resolving it, and the session runs.
+    pub fn answered_elsewhere(&self, holder: &str, elicitation_id: &str) {
+        self.update(holder, |s| {
+            s.snapshot
+                .asks
+                .retain(|a| a.elicitation_id != elicitation_id);
+            s.snapshot.status = SessionStatus::Running;
+        });
     }
 
     /// The session fails.
@@ -475,6 +515,15 @@ fn parse_pr_url(url: &str) -> (String, u32) {
     }
 }
 
+/// The root of `id`'s tree: the step's session whose runner it runs in.
+fn root_of(sessions: &BTreeMap<String, FakeSession>, id: &str) -> String {
+    let mut at = id.to_owned();
+    while let Some(parent) = sessions.get(&at).and_then(|x| x.parent.clone()) {
+        at = parent;
+    }
+    at
+}
+
 /// `id`'s descendants, parents before their children.
 fn descendants(sessions: &BTreeMap<String, FakeSession>, id: &str) -> Vec<String> {
     let mut found = Vec::new();
@@ -560,7 +609,26 @@ impl OmnigentDriver for FakeDriver {
                 session: session.into(),
                 text: text.into(),
             });
-            Ok(())
+            let root = root_of(&s.sessions, session);
+            Ok(s.sessions[&root].broken)
+        })
+        .map(|broken| {
+            // A broken runner's turn fails at its first tool call: it
+            // starts and ends at once, having done nothing.
+            if broken {
+                self.update(session, |x| {
+                    x.snapshot.turns += 1;
+                    x.dead_turns += 1;
+                    x.snapshot.status = SessionStatus::Idle;
+                });
+                self.emit(
+                    session,
+                    vec![
+                        DriverEvent::TurnStarted,
+                        DriverEvent::Status(SessionStatus::Idle),
+                    ],
+                );
+            }
         })
     }
 
@@ -597,6 +665,7 @@ impl OmnigentDriver for FakeDriver {
             }
             let x = s.sessions.get_mut(session).expect("checked");
             x.snapshot.runner_online = false;
+            x.broken = false;
             Ok(())
         })
     }
@@ -640,24 +709,59 @@ impl OmnigentDriver for FakeDriver {
         session: &str,
         elicitation_id: &str,
         action: AskAction,
-        _content: Option<Map<String, Value>>,
+        content: Option<Map<String, Value>>,
     ) -> Result<()> {
         self.route("resolve_ask", session);
-        self.with(|s| {
-            let x = s
-                .sessions
-                .get_mut(session)
-                .ok_or_else(|| not_found(session))?;
+        let root = self.with(|s| {
+            s.sessions.get(session).ok_or_else(|| not_found(session))?;
+            let root = root_of(&s.sessions, session);
+            // The ask is listed on the root, with its target when a
+            // sub-agent asked; resolving it on the root answers nothing.
+            let x = s.sessions.get_mut(&root).expect("a root");
+            let before = x.snapshot.asks.len();
             x.snapshot
                 .asks
-                .retain(|a| a.elicitation_id != elicitation_id);
+                .retain(|a| !(a.elicitation_id == elicitation_id && a.target_or(&root) == session));
+            let found = x.snapshot.asks.len() < before;
             s.calls.push(Call::Resolve {
                 session: session.into(),
                 elicitation_id: elicitation_id.into(),
                 action,
+                content,
             });
-            Ok(())
-        })
+            if !found {
+                return Err(not_found(&format!(
+                    "{session}'s elicitation {elicitation_id}"
+                )));
+            }
+            Ok(root)
+        })?;
+        // An accept or a cancel lets the turn go on. A decline cancels it,
+        // and the runner, the root's, loses its tools.
+        let declined = action == AskAction::Decline;
+        let mut idle = Vec::new();
+        self.with(|s| {
+            for id in std::iter::once(root.clone()).chain(descendants(&s.sessions, &root)) {
+                let x = s.sessions.get_mut(&id).expect("listed");
+                if x.snapshot.status == SessionStatus::Waiting || (declined && id == root) {
+                    x.snapshot.status = if declined {
+                        SessionStatus::Idle
+                    } else {
+                        SessionStatus::Running
+                    };
+                    if declined {
+                        idle.push(id.clone());
+                    }
+                }
+            }
+            if declined {
+                s.sessions.get_mut(&root).expect("a root").broken = true;
+            }
+        });
+        for id in idle {
+            self.emit(&id, vec![DriverEvent::Status(SessionStatus::Idle)]);
+        }
+        Ok(())
     }
 
     async fn events(&self, session: &str) -> Result<BoxStream<'static, DriverEvent>> {

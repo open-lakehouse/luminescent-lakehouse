@@ -19,9 +19,9 @@ use serde_json::{Map, Value};
 use url::Url;
 
 use super::{
-    AgentRef, Ask, AskAction, ChildSession, Created, DetectedPr, DetectedPrs, DriverEvent,
-    HarnessState, HostInfo, OmnigentDriver, SLICE_KEY_HEADER, SessionRequest, SessionSnapshot,
-    SessionStatus, SliceKeys, Target,
+    AgentRef, Ask, AskAction, AskQuestion, ChildSession, Created, DetectedPr, DetectedPrs,
+    DriverEvent, HarnessState, HostInfo, OmnigentDriver, SLICE_KEY_HEADER, SessionRequest,
+    SessionSnapshot, SessionStatus, SliceKeys, Target,
 };
 use crate::token::{StaticToken, TokenSource};
 use crate::{Error, Result};
@@ -394,13 +394,47 @@ pub fn host_info(host: &api::Host) -> HostInfo {
     }
 }
 
-fn ask(e: &ElicitationRequest) -> Ask {
+/// An elicitation as the factory sees it.
+pub fn ask(e: &ElicitationRequest) -> Ask {
+    let policy_name = e.policy_name.clone().unwrap_or_default();
+    let questions: Vec<AskQuestion> = e
+        .questions
+        .iter()
+        .map(|q| AskQuestion {
+            question: q.question.clone(),
+            header: q.header.clone(),
+            multi_select: q.multi_select,
+            options: q
+                .options
+                .iter()
+                .map(|o| (o.label.clone(), o.description.clone()))
+                .collect(),
+        })
+        .collect();
     Ask {
         elicitation_id: e.elicitation_id.clone(),
         message: e.message.clone(),
-        tool: e.policy_name.clone().unwrap_or_default(),
+        tool: if questions.is_empty() {
+            policy_name.clone()
+        } else {
+            ASK_USER_QUESTION.into()
+        },
+        target: e.target_session_id.clone().filter(|t| !t.is_empty()),
+        mode: e.mode.clone(),
+        requested_schema: e
+            .requested_schema
+            .as_ref()
+            .and_then(Value::as_object)
+            .filter(|o| !o.is_empty())
+            .cloned(),
+        questions,
+        content_preview: e.content_preview.clone().unwrap_or_default(),
+        policy_name,
     }
 }
+
+/// The tool Claude asks a person questions with.
+pub const ASK_USER_QUESTION: &str = "AskUserQuestion";
 
 /// A session as the factory sees it.
 pub fn snapshot(s: &api::Session) -> SessionSnapshot {
@@ -510,7 +544,7 @@ pub fn driver_event(event: &Event) -> Option<DriverEvent> {
             (None, None) => "the turn failed".into(),
         })),
         Event::SessionStatus { status } => Some(DriverEvent::Status(SessionStatus::parse(status))),
-        Event::ElicitationRequest(e) => Some(DriverEvent::Ask(ask(e))),
+        Event::ElicitationRequest(e) => Some(DriverEvent::Ask(Box::new(ask(e)))),
         _ => None,
     }
 }
@@ -807,6 +841,40 @@ mod tests {
         assert_eq!(snap.status, SessionStatus::parse(&session.status));
         assert_eq!(snap.turns, 2, "the recording has two turns");
         assert!(snap.last_error.is_empty());
+    }
+
+    #[test]
+    fn a_sub_agents_question_names_its_session() {
+        let listed = serde_json::json!({
+            "elicitation_id": "elicit_2",
+            "params": {"mode": "form", "phase": "pre_tool_use", "policy_name": "claude_sdk_permission",
+                "message": "Claude wants to use **AskUserQuestion**", "requestedSchema": null,
+                "target_session_id": "conv_child",
+                "ask_user_question": {"questions": [
+                    {"question": "Which color?", "header": "Color", "multiSelect": false,
+                     "options": [{"label": "Blue", "description": "Blue"}]}]}}
+        });
+        let a = ask(&ElicitationRequest::from_json(listed.as_object().unwrap()));
+        assert_eq!(a.target.as_deref(), Some("conv_child"));
+        assert_eq!(a.target_or("conv_parent"), "conv_child");
+        assert_eq!(
+            (a.tool.as_str(), a.policy_name.as_str(), a.mode.as_str()),
+            (ASK_USER_QUESTION, "claude_sdk_permission", "form")
+        );
+        assert_eq!(a.requested_schema, None);
+        assert_eq!(a.questions[0].options, [("Blue".into(), "Blue".into())]);
+
+        // A push gate, on the asking session's own stream.
+        let own = serde_json::json!({
+            "elicitation_id": "elicit_1",
+            "params": {"mode": "url", "policy_name": "factory_pushes", "message": "Push?",
+                "requestedSchema": {}, "content_preview": "{\"command\": \"factory-push\"}",
+                "target_session_id": null}
+        });
+        let a = ask(&ElicitationRequest::from_json(own.as_object().unwrap()));
+        assert_eq!((a.target, a.tool.as_str()), (None, "factory_pushes"));
+        assert_eq!(a.requested_schema, None, "an empty schema is none");
+        assert!(a.content_preview.contains("factory-push"));
     }
 
     #[test]
