@@ -852,10 +852,11 @@ impl FactoryService for FactoryApi {
         };
         let item = self
             .factory
-            .resolve_attention(
+            .resolve_attention_with(
                 required("ref", &req.r#ref)?,
                 resolution,
                 &req.comment,
+                req.content.into_option(),
                 &provenance(&ctx),
             )
             .await

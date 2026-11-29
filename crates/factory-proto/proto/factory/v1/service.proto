@@ -9,6 +9,7 @@ import "factory/workgraph/v1/execution.proto";
 import "factory/workgraph/v1/graph.proto";
 import "factory/workgraph/v1/records.proto";
 import "google/protobuf/any.proto";
+import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 
 service FactoryService {
@@ -498,8 +499,12 @@ enum Resolution {
 message ResolveAttentionRequest {
   string ref = 1;
   Resolution resolution = 2;
-  // Optional text sent along (an ASK's reply).
+  // Optional text sent along. An accepted ASK's reaches the asking session
+  // as a message; a declined ASK's, the step's session.
   string comment = 3;
+  // An accepted ASK's answers: its form's values, or `AskUserQuestion`'s
+  // answers by question text (a label, or a list of labels).
+  google.protobuf.Struct content = 4;
 }
 
 message ResolveAttentionResponse {

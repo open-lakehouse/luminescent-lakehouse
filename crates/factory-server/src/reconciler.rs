@@ -19,8 +19,10 @@
 //!    `factory_core::executor::report`), so a plan root's observations
 //!    carry the learnings and verdicts of its whole graph.
 //! 4. **Resolutions.** Resolved attention items are acted on once: an ASK's
-//!    answer goes to its session, a `retry` starts the next attempt, an
-//!    accepted `approval` approves the current revision.
+//!    answer goes to the session that asked (a sub-agent's, when one did;
+//!    a decline also stops and messages the step's session), a `retry`
+//!    starts the next attempt, an accepted `approval` approves the current
+//!    revision.
 //!
 //! An environment with `max_sessions` caps how many runs work in it at once.
 //! A run takes a place with its first session there and holds it until it
@@ -145,6 +147,16 @@ struct Followed {
     /// Re-read the snapshot (after the stream went idle: the cost, the
     /// error, the turn count).
     stale: bool,
+}
+
+/// What following a session saw this pass.
+struct Seen {
+    view: SessionView,
+    prs: DetectedPrs,
+    /// The asks not raised before: the session's own and its sub-agents'.
+    asks: Vec<Ask>,
+    /// Every ask pending on it, when the snapshot was read this pass.
+    pending: Option<Vec<Ask>>,
 }
 
 /// See the [module docs](self).
@@ -565,7 +577,12 @@ impl Reconciler {
             .filter(|(_, id)| !id.is_empty())
             .collect();
         for (index, session) in active {
-            let (view, prs, asks) = self.follow(&session).await;
+            let Seen {
+                view,
+                prs,
+                asks,
+                pending,
+            } = self.follow(&session).await;
             let children = if view.missing {
                 None
             } else {
@@ -622,8 +639,31 @@ impl Reconciler {
                 wg::ArtifactSource::ARTIFACT_SOURCE_OMNIGENT,
                 index,
             );
+            let names: HashMap<String, String> = run
+                .steps
+                .iter()
+                .find(|s| s.index == index)
+                .and_then(executor::session_of)
+                .map(|p| {
+                    p.children
+                        .into_iter()
+                        .map(|c| (c.session_id, c.name))
+                        .collect()
+                })
+                .unwrap_or_default();
             for ask in asks {
-                self.raise_ask(root, run, index, &session, &ask).await?;
+                let sub_agent = ask.target.as_ref().map(|t| {
+                    names
+                        .get(t)
+                        .cloned()
+                        .unwrap_or_else(|| "a sub-agent".into())
+                });
+                self.raise_ask(root, run, index, &session, &ask, sub_agent)
+                    .await?;
+            }
+            if let Some(pending) = &pending {
+                self.answered_elsewhere(root, run, &session, pending)
+                    .await?;
             }
             seen.sessions.insert(index, view);
         }
@@ -733,8 +773,9 @@ impl Reconciler {
     }
 
     /// Follow a session: open its stream (and snapshot it) if needed, then
-    /// drain what arrived. Returns its view, PRs and new asks.
-    async fn follow(&self, session: &str) -> (SessionView, DetectedPrs, Vec<Ask>) {
+    /// drain what arrived. While it runs or waits, the snapshot is read on
+    /// every pass: its sub-agents' asks are listed only there.
+    async fn follow(&self, session: &str) -> Seen {
         let now = self.now();
         let mut sessions = self.sessions.lock().await;
         let f = sessions.entry(session.to_owned()).or_default();
@@ -747,7 +788,12 @@ impl Reconciler {
                         missing: true,
                         ..Default::default()
                     };
-                    return (f.view.clone(), f.prs.clone(), Vec::new());
+                    return Seen {
+                        view: f.view.clone(),
+                        prs: f.prs.clone(),
+                        asks: Vec::new(),
+                        pending: None,
+                    };
                 }
                 Err(e) => tracing::warn!(session, "stream: {e}"),
             }
@@ -772,7 +818,7 @@ impl Reconciler {
                         f.view.status = status;
                     }
                     DriverEvent::TurnFailed(e) => f.view.error = e,
-                    DriverEvent::Ask(ask) => f.asks.push(ask),
+                    DriverEvent::Ask(ask) => f.asks.push(*ask),
                     DriverEvent::PullRequests(prs) => {
                         f.view.prs_synced = prs.synced;
                         f.prs = prs;
@@ -784,8 +830,12 @@ impl Reconciler {
                 }
             }
         }
-        if f.stale {
-            f.stale = false;
+        let busy = matches!(
+            f.view.status,
+            SessionStatus::Running | SessionStatus::Waiting
+        );
+        let mut pending = None;
+        if f.stale || busy {
             match self.driver.snapshot(session).await {
                 Ok(snap) => {
                     let idle = snap.status == SessionStatus::Idle;
@@ -797,19 +847,19 @@ impl Reconciler {
                     if idle {
                         f.view.idle_since.get_or_insert(now);
                     }
-                    for ask in snap.asks {
-                        if !f
-                            .asks
-                            .iter()
-                            .any(|a| a.elicitation_id == ask.elicitation_id)
-                        {
-                            f.asks.push(ask);
+                    for ask in &snap.asks {
+                        if !f.asks.iter().any(|a| same_ask(a, ask, session)) {
+                            f.asks.push(ask.clone());
                         }
                     }
+                    pending = Some(snap.asks);
                 }
                 Err(Error::NotFound(_)) => f.view.missing = true,
                 Err(e) => tracing::warn!(session, "snapshot: {e}"),
             }
+        }
+        if f.stale {
+            f.stale = false;
             match self.driver.pull_requests(session).await {
                 Ok(prs) => {
                     f.view.prs_synced = prs.synced;
@@ -818,32 +868,60 @@ impl Reconciler {
                 Err(e) => tracing::debug!(session, "pull requests: {e}"),
             }
         }
-        (f.view.clone(), f.prs.clone(), std::mem::take(&mut f.asks))
+        Seen {
+            view: f.view.clone(),
+            prs: f.prs.clone(),
+            asks: std::mem::take(&mut f.asks),
+            pending,
+        }
     }
 
+    /// Raise `ask`, listed on the step's session `holder`, unless an item
+    /// has it already: dedupe is on the session it belongs to and its id.
     async fn raise_ask(
         &self,
         root: &str,
         run: &wg::Run,
         step: u32,
-        session: &str,
+        holder: &str,
         ask: &Ask,
+        sub_agent: Option<String>,
     ) -> Result<()> {
+        let target = ask.target_or(holder);
         let known = self
             .factory
             .attention(Some(root), true)
             .await?
-            .into_iter()
-            .any(|a| {
-                a.kind.as_known() == Some(wg::AttentionKind::ATTENTION_KIND_ASK)
-                    && a.detail
-                        .as_option()
-                        .and_then(|d| d.unpack_unchecked::<wg::AskDetail>().ok())
-                        .is_some_and(|d| d.elicitation_id == ask.elicitation_id)
-            });
+            .iter()
+            .filter_map(ask_detail)
+            .any(|d| d.elicitation_id == ask.elicitation_id && ask_target(&d) == target);
         if known {
             return Ok(());
         }
+        let questions = ask
+            .questions
+            .iter()
+            .map(|q| wg::AskQuestion {
+                question: q.question.clone(),
+                header: q.header.clone(),
+                multi_select: q.multi_select,
+                options: q
+                    .options
+                    .iter()
+                    .map(|(label, description)| wg::AskOption {
+                        label: label.clone(),
+                        description: description.clone(),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            })
+            .collect();
+        let summary = match (&sub_agent, ask.questions.first()) {
+            (_, Some(q)) if ask.questions.len() == 1 => q.question.clone(),
+            (Some(name), _) => format!("{name}: {}", ask.message),
+            _ => ask.message.clone(),
+        };
         self.factory
             .raise_attention(
                 wg::Attention {
@@ -851,12 +929,20 @@ impl Reconciler {
                     node: run.node.clone(),
                     run: run.r#ref.clone(),
                     step,
-                    summary: ask.message.clone(),
+                    summary,
                     detail: payload::pack(&wg::AskDetail {
-                        session_id: session.into(),
+                        session_id: target.into(),
                         elicitation_id: ask.elicitation_id.clone(),
                         message: ask.message.clone(),
                         tool: ask.tool.clone(),
+                        target_session_id: target.into(),
+                        holder_session_id: holder.into(),
+                        mode: ask.mode.clone(),
+                        requested_schema: ask.requested_schema.clone().and_then(to_struct).into(),
+                        questions,
+                        content_preview: ask.content_preview.clone(),
+                        policy_name: ask.policy_name.clone(),
+                        sub_agent: sub_agent.unwrap_or_default(),
                         ..Default::default()
                     })
                     .into(),
@@ -865,6 +951,42 @@ impl Reconciler {
                 &self.who,
             )
             .await?;
+        Ok(())
+    }
+
+    /// The run's open asks on `holder` that left its pending list without
+    /// the factory resolving them were answered elsewhere (in Omnigent's
+    /// own UI): resolve them with nobody named, and forward nothing.
+    async fn answered_elsewhere(
+        &self,
+        root: &str,
+        run: &wg::Run,
+        holder: &str,
+        pending: &[Ask],
+    ) -> Result<()> {
+        for mut item in self.factory.attention(Some(root), false).await? {
+            if item.run != run.r#ref {
+                continue;
+            }
+            let Some(d) = ask_detail(&item) else {
+                continue;
+            };
+            if ask_holder(&d) != holder
+                || pending.iter().any(|a| {
+                    a.elicitation_id == d.elicitation_id && a.target_or(holder) == ask_target(&d)
+                })
+            {
+                continue;
+            }
+            tracing::info!(item = %item.r#ref, "the ask was answered elsewhere");
+            item.resolved = true;
+            item.resolution = ANSWERED_ELSEWHERE.into();
+            item.resolved_at = Timestamp::now().into();
+            item.applied = true;
+            self.factory
+                .update_attention(root, &item, &self.who)
+                .await?;
+        }
         Ok(())
     }
 
@@ -1324,6 +1446,10 @@ impl Reconciler {
     async fn end_sessions(&self, root: &str, run: &mut wg::Run) -> bool {
         let mut changed = false;
         let mut done = true;
+        if let Err(e) = self.dismiss_asks(root, run).await {
+            tracing::warn!(run = %run.r#ref, "dismissing its asks: {e}");
+            done = false;
+        }
         for step in &mut run.steps {
             let Some(mut s) = executor::session_of(step) else {
                 continue;
@@ -1455,29 +1581,32 @@ impl Reconciler {
             let kind = item.kind.as_known();
             match (kind, item.resolution.as_str()) {
                 (Some(wg::AttentionKind::ATTENTION_KIND_ASK), resolution) => {
-                    let detail = item
-                        .detail
-                        .as_option()
-                        .and_then(|d| d.unpack_unchecked::<wg::AskDetail>().ok())
-                        .unwrap_or_default();
-                    let action = match resolution {
-                        "accept" => AskAction::Accept,
-                        "decline" => AskAction::Decline,
-                        _ => AskAction::Cancel,
-                    };
-                    if let Err(e) = self
-                        .driver
-                        .resolve_ask(&detail.session_id, &detail.elicitation_id, action, None)
+                    // An ask on a run that has ended has nobody to answer:
+                    // its sessions are archived.
+                    let live = self
+                        .factory
+                        .run(root, &item.run)
                         .await
-                    {
+                        .is_ok_and(|r| runs::is_live(&r));
+                    if live && let Err(e) = self.answer(root, &item, resolution).await {
                         tracing::warn!(item = %item.r#ref, "forwarding the answer: {e}");
                         continue;
                     }
                 }
                 (_, "retry") if !item.run.is_empty() => {
-                    let run = self.factory.run(root, &item.run).await?;
-                    runs::retry(&self.factory, root, &run, "retried by a person", &self.who)
-                        .await?;
+                    let retried = match self.factory.run(root, &item.run).await {
+                        Ok(run) => {
+                            runs::retry(&self.factory, root, &run, "retried by a person", &self.who)
+                                .await
+                        }
+                        Err(e) => Err(e),
+                    };
+                    // A retry that fails (the node has a live run already)
+                    // stays to try again, and holds up nothing else.
+                    if let Err(e) = retried {
+                        tracing::warn!(item = %item.r#ref, "retrying: {e}");
+                        continue;
+                    }
                 }
                 (Some(wg::AttentionKind::ATTENTION_KIND_APPROVAL), "accept") => {
                     let state = self.factory.graph(root).await?;
@@ -1497,6 +1626,193 @@ impl Reconciler {
                 .await?;
         }
         Ok(())
+    }
+
+    /// Send an ASK's resolution to the session that asked. A comment on an
+    /// accept goes to it as a message. A decline cancels the asking turn,
+    /// and with it the holder's tools (a sub-agent runs in its parent's
+    /// runner), so the holder is stopped and told, and the message counts
+    /// as a follow-up: the executor waits for the turn it starts.
+    async fn answer(&self, root: &str, item: &wg::Attention, resolution: &str) -> Result<()> {
+        let detail = ask_detail(item).unwrap_or_default();
+        let (target, holder) = (ask_target(&detail), ask_holder(&detail));
+        let (action, content) = match resolution {
+            "accept" => (AskAction::Accept, item.content.as_option().map(from_struct)),
+            "decline" => (AskAction::Decline, None),
+            _ => (AskAction::Cancel, None),
+        };
+        match self
+            .driver
+            .resolve_ask(target, &detail.elicitation_id, action, content)
+            .await
+        {
+            Ok(()) => {}
+            // Gone already: answered elsewhere, or its session is.
+            Err(Error::NotFound(e)) => {
+                tracing::info!(item = %item.r#ref, "the ask is gone: {e}");
+                return Ok(());
+            }
+            Err(e) => return Err(e),
+        }
+        let tool = if detail.tool.is_empty() {
+            "the tool call"
+        } else {
+            detail.tool.as_str()
+        };
+        let comment = item.comment.trim();
+        match action {
+            AskAction::Accept if !comment.is_empty() => {
+                if let Err(e) = self
+                    .driver
+                    .send(target, &format!("Operator on {tool}: {comment}"))
+                    .await
+                {
+                    tracing::warn!(item = %item.r#ref, "sending the comment: {e}");
+                }
+            }
+            AskAction::Decline => {
+                let within = if detail.sub_agent.is_empty() {
+                    String::new()
+                } else {
+                    format!(" in {}", detail.sub_agent)
+                };
+                let comment = if comment.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {comment}")
+                };
+                let text = format!(
+                    "Operator declined {tool}{within}{comment}. Don't retry it; carry on another way, or propose."
+                );
+                self.restart(root, &item.run, item.step, holder, &text)
+                    .await?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Stop the step's session, whose turn was cancelled, and send it
+    /// `text`: the message starts a new runner, with its tools. Counted as
+    /// a follow-up, so the executor reads the session as done only after
+    /// that turn.
+    async fn restart(
+        &self,
+        root: &str,
+        run_ref: &str,
+        step: u32,
+        session: &str,
+        text: &str,
+    ) -> Result<()> {
+        match self.driver.stop(session).await {
+            Ok(()) | Err(Error::NotFound(_)) => {}
+            Err(e) => tracing::warn!(session, "stopping: {e}"),
+        }
+        self.driver.send(session, text).await?;
+        let mut run = self.factory.run(root, run_ref).await?;
+        if let Some(s) = run.steps.iter_mut().find(|s| s.index == step)
+            && let Some(mut payload) = executor::session_of(s)
+            && payload.session_id == session
+        {
+            payload.follow_ups += 1;
+            payload.stopped = false;
+            s.payload = payload::pack(&payload).into();
+            run.updated_at = Timestamp::now().into();
+            self.factory.put_run(&run, &self.who).await?;
+        }
+        Ok(())
+    }
+
+    /// A run has ended: its open asks are dismissed, since nobody is left
+    /// to answer them.
+    async fn dismiss_asks(&self, root: &str, run: &wg::Run) -> Result<()> {
+        for mut item in self.factory.attention(Some(root), false).await? {
+            if item.run != run.r#ref || ask_detail(&item).is_none() {
+                continue;
+            }
+            item.resolved = true;
+            item.resolution = "dismiss".into();
+            item.resolved_at = Timestamp::now().into();
+            item.applied = true;
+            self.factory
+                .update_attention(root, &item, &self.who)
+                .await?;
+        }
+        Ok(())
+    }
+}
+
+/// How an ask answered outside the factory is resolved.
+const ANSWERED_ELSEWHERE: &str = "answered_elsewhere";
+
+/// An ASK item's detail.
+fn ask_detail(item: &wg::Attention) -> Option<wg::AskDetail> {
+    if item.kind.as_known() != Some(wg::AttentionKind::ATTENTION_KIND_ASK) {
+        return None;
+    }
+    Some(
+        item.detail
+            .as_option()
+            .and_then(|d| d.unpack_unchecked::<wg::AskDetail>().ok())
+            .unwrap_or_default(),
+    )
+}
+
+/// The session an ask is resolved on; an item from before the field has
+/// only `session_id`.
+fn ask_target(d: &wg::AskDetail) -> &str {
+    if d.target_session_id.is_empty() {
+        &d.session_id
+    } else {
+        &d.target_session_id
+    }
+}
+
+/// The step's session an ask is listed on.
+fn ask_holder(d: &wg::AskDetail) -> &str {
+    if d.holder_session_id.is_empty() {
+        &d.session_id
+    } else {
+        &d.holder_session_id
+    }
+}
+
+/// Whether two asks listed on `holder` are the same: the same id on the
+/// same session.
+fn same_ask(a: &Ask, b: &Ask, holder: &str) -> bool {
+    a.elicitation_id == b.elicitation_id && a.target_or(holder) == b.target_or(holder)
+}
+
+fn to_struct(
+    map: serde_json::Map<String, serde_json::Value>,
+) -> Option<buffa_types::google::protobuf::Struct> {
+    serde_json::from_value(serde_json::Value::Object(map)).ok()
+}
+
+/// A `Struct` as JSON. A `Struct` keeps every number as a double, so whole
+/// ones come back as integers, as they were sent.
+fn from_struct(
+    s: &buffa_types::google::protobuf::Struct,
+) -> serde_json::Map<String, serde_json::Value> {
+    fn whole(v: serde_json::Value) -> serde_json::Value {
+        use serde_json::Value;
+        match v {
+            Value::Number(n) => match n.as_f64() {
+                // Exactly representable, so the cast loses nothing.
+                #[allow(clippy::cast_possible_truncation)]
+                Some(f) if f.fract() == 0.0 && f.abs() < 9_007_199_254_740_992.0 => {
+                    Value::from(f as i64)
+                }
+                _ => Value::Number(n),
+            },
+            Value::Array(a) => Value::Array(a.into_iter().map(whole).collect()),
+            Value::Object(o) => Value::Object(o.into_iter().map(|(k, v)| (k, whole(v))).collect()),
+            other => other,
+        }
+    }
+    match serde_json::to_value(s).map(whole) {
+        Ok(serde_json::Value::Object(map)) => map,
+        _ => serde_json::Map::new(),
     }
 }
 

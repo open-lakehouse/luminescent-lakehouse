@@ -299,13 +299,43 @@ impl SessionStatus {
     }
 }
 
-/// A pending question from the session to a person.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A pending question from a session to a person.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Ask {
     pub elicitation_id: String,
     pub message: String,
-    /// The policy or tool asking, when known.
+    /// What it gates: `AskUserQuestion` for Claude's questions, otherwise
+    /// the policy asking, when known.
     pub tool: String,
+    /// The descendant that asked, when the ask is listed on an ancestor's
+    /// snapshot; `None` for the session's own. It's resolved there.
+    pub target: Option<String>,
+    /// `url` (an approval) or `form`.
+    pub mode: String,
+    /// A form's JSON Schema.
+    pub requested_schema: Option<Map<String, Value>>,
+    /// `AskUserQuestion`'s questions.
+    pub questions: Vec<AskQuestion>,
+    /// What is asked about (a tool call's arguments).
+    pub content_preview: String,
+    pub policy_name: String,
+}
+
+/// One of `AskUserQuestion`'s questions.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct AskQuestion {
+    pub question: String,
+    pub header: String,
+    pub multi_select: bool,
+    /// (label, description).
+    pub options: Vec<(String, String)>,
+}
+
+impl Ask {
+    /// The session it's resolved on, given the session it was listed on.
+    pub fn target_or<'a>(&'a self, holder: &'a str) -> &'a str {
+        self.target.as_deref().unwrap_or(holder)
+    }
 }
 
 /// A session's state, from a snapshot.
@@ -389,7 +419,7 @@ pub enum DriverEvent {
     Status(SessionStatus),
     /// The turn ended in an error (`response.failed`).
     TurnFailed(String),
-    Ask(Ask),
+    Ask(Box<Ask>),
     PullRequests(DetectedPrs),
     /// The connection dropped. Reconnect, and resync from a snapshot.
     Disconnected,

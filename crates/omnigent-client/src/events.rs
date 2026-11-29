@@ -91,8 +91,59 @@ pub struct ElicitationRequest {
     pub policy_name: Option<String>,
     /// A preview of what is asked about (a tool call's arguments).
     pub content_preview: Option<String>,
+    /// The session that asked, when the request is a descendant's, listed on an ancestor
+    /// (its snapshot's `pending_elicitations`). It is resolved there, never on the ancestor.
+    /// `None` on the asking session's own stream and snapshot.
+    pub target_session_id: Option<String>,
+    /// Claude's `AskUserQuestion` (`params.ask_user_question.questions`): the questions and
+    /// their options. An accept's `content` answers them by question text.
+    pub questions: Vec<Question>,
     /// The whole `params` object.
     pub params: Map<String, Value>,
+}
+
+/// One of an `AskUserQuestion` ask's questions.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Question {
+    /// The question text: the key of its answer in an accept's `content`.
+    pub question: String,
+    /// A short label for it.
+    pub header: String,
+    /// Whether several options may be chosen: the answer is then a list of labels.
+    pub multi_select: bool,
+    pub options: Vec<QuestionOption>,
+}
+
+/// An option of a [`Question`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QuestionOption {
+    /// What the answer names.
+    pub label: String,
+    pub description: String,
+}
+
+impl Question {
+    fn from_json(q: &Map<String, Value>) -> Self {
+        Self {
+            question: string(q, "question"),
+            header: string(q, "header"),
+            multi_select: q
+                .get("multiSelect")
+                .and_then(Value::as_bool)
+                .unwrap_or_default(),
+            options: q
+                .get("options")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_object)
+                .map(|o| QuestionOption {
+                    label: string(o, "label"),
+                    description: string(o, "description"),
+                })
+                .collect(),
+        }
+    }
 }
 
 impl ElicitationRequest {
@@ -115,6 +166,16 @@ impl ElicitationRequest {
             phase: opt_string(&params, "phase"),
             policy_name: opt_string(&params, "policy_name"),
             content_preview: opt_string(&params, "content_preview"),
+            target_session_id: opt_string(&params, "target_session_id"),
+            questions: params
+                .get("ask_user_question")
+                .and_then(|a| a.get("questions"))
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_object)
+                .map(Question::from_json)
+                .collect(),
             params,
         }
     }

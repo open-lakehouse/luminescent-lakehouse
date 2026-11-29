@@ -58,7 +58,9 @@ pub use codegen::error::{ApiError, Error, Result};
 pub use codegen::hosts::HostClient;
 pub use codegen::sessions::SessionClient;
 pub use codegen::transport::HttpClient;
-pub use events::{ElicitationRequest, Event, OutputItem, ResponseStatus, Role};
+pub use events::{
+    ElicitationRequest, Event, OutputItem, Question, QuestionOption, ResponseStatus, Role,
+};
 pub use fold::{Approval, Conversation, Message, Part, ToolCall, ToolName, ToolState};
 pub use models::omnigent::v1 as api;
 pub use stream::EventStream;

@@ -7,6 +7,7 @@ syntax = "proto3";
 package factory.workgraph.v1;
 
 import "google/protobuf/any.proto";
+import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 
 // The prompt a session starts from.
@@ -378,7 +379,9 @@ message Attention {
   bool resolved = 8;
   google.protobuf.Timestamp created_at = 9;
   google.protobuf.Timestamp resolved_at = 10;
-  // How it was resolved: `accept`, `decline`, `retry` or `dismiss`.
+  // How it was resolved: `accept`, `decline`, `retry` or `dismiss`; for an
+  // ASK answered outside the factory, `answered_elsewhere` (with no
+  // `resolved_by`).
   string resolution = 11;
   // Text sent along with the resolution (an ASK's reply).
   string comment = 12;
@@ -387,13 +390,52 @@ message Attention {
   // Set once the reconciler has acted on the resolution (forwarded an ASK's
   // answer, started a retry).
   bool applied = 14;
+  // Values sent along with the resolution: an accepted ASK's answers (its
+  // form, or `AskUserQuestion`'s answers by question).
+  google.protobuf.Struct content = 15;
 }
 
 // An Omnigent elicitation, as raised on the session stream.
 message AskDetail {
+  // Before `target_session_id` and `holder_session_id`: both. Still set,
+  // to the target, for older readers.
   string session_id = 1;
   string elicitation_id = 2;
   string message = 3;
-  // The tool call it gates, where there is one (`git push`).
+  // What it gates: `AskUserQuestion` for Claude's questions, otherwise the
+  // policy that asks (`factory_pushes`).
   string tool = 4;
+  // The session the ask belongs to, where it's resolved: the step's own
+  // session, or one of its sub-agents'.
+  string target_session_id = 5;
+  // The step's session, which the run follows and which lists the ask.
+  string holder_session_id = 6;
+  // `url` (an approval) or `form`.
+  string mode = 7;
+  // A form's JSON Schema; unset for an approval and for `AskUserQuestion`.
+  google.protobuf.Struct requested_schema = 8;
+  // `AskUserQuestion`'s questions. An accept's `content` answers them by
+  // question text: an option's label, or a list of labels for a
+  // multi-select question.
+  repeated AskQuestion questions = 9;
+  // What is asked about, a tool call's arguments as JSON.
+  string content_preview = 10;
+  // The policy that asks (`factory_pushes`, `claude_sdk_permission`).
+  string policy_name = 11;
+  // The sub-agent's name when a sub-agent asked.
+  string sub_agent = 12;
+}
+
+// One of `AskUserQuestion`'s questions.
+message AskQuestion {
+  string question = 1;
+  // A short label for it.
+  string header = 2;
+  bool multi_select = 3;
+  repeated AskOption options = 4;
+}
+
+message AskOption {
+  string label = 1;
+  string description = 2;
 }

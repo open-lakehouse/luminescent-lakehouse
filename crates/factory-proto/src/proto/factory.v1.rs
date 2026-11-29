@@ -12621,7 +12621,8 @@ pub struct ResolveAttentionRequest {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_default_enum_value"
     )]
     pub resolution: ::buffa::EnumValue<Resolution>,
-    /// Optional text sent along (an ASK's reply).
+    /// Optional text sent along. An accepted ASK's reaches the asking session
+    /// as a message; a declined ASK's, the step's session.
     ///
     /// Field 3: `comment`
     #[serde(
@@ -12630,6 +12631,15 @@ pub struct ResolveAttentionRequest {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub comment: ::buffa::alloc::string::String,
+    /// An accepted ASK's answers: its form's values, or `AskUserQuestion`'s
+    /// answers by question text (a label, or a list of labels).
+    ///
+    /// Field 4: `content`
+    #[serde(
+        rename = "content",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub content: ::buffa::MessageField<::buffa_types::google::protobuf::Struct>,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -12640,6 +12650,7 @@ impl ::core::fmt::Debug for ResolveAttentionRequest {
             .field("ref", &self.r#ref)
             .field("resolution", &self.resolution)
             .field("comment", &self.comment)
+            .field("content", &self.content)
             .finish()
     }
 }
@@ -12669,7 +12680,7 @@ impl ::buffa::Message for ResolveAttentionRequest {
     /// messages to fit within 2 GiB (2,147,483,647 bytes), so a
     /// compliant message will never overflow this type.
     #[allow(clippy::let_and_return)]
-    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u32;
@@ -12685,12 +12696,20 @@ impl ::buffa::Message for ResolveAttentionRequest {
         if !self.comment.is_empty() {
             size += 1u32 + ::buffa::types::string_encoded_len(&self.comment) as u32;
         }
+        if self.content.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.content.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
     fn write_to(
         &self,
-        _cache: &mut ::buffa::SizeCache,
+        __cache: &mut ::buffa::SizeCache,
         buf: &mut impl ::buffa::bytes::BufMut,
     ) {
         #[allow(unused_imports)]
@@ -12718,6 +12737,15 @@ impl ::buffa::Message for ResolveAttentionRequest {
                 )
                 .encode(buf);
             ::buffa::types::encode_string(&self.comment, buf);
+        }
+        if self.content.is_set() {
+            ::buffa::encoding::Tag::new(
+                    4u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+            self.content.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -12764,6 +12792,20 @@ impl ::buffa::Message for ResolveAttentionRequest {
                 }
                 ::buffa::types::merge_string(&mut self.comment, buf)?;
             }
+            4u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 4u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::Message::merge_length_delimited(
+                    self.content.get_or_insert_default(),
+                    buf,
+                    depth,
+                )?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, depth)?);
@@ -12775,6 +12817,7 @@ impl ::buffa::Message for ResolveAttentionRequest {
         self.r#ref.clear();
         self.resolution = ::buffa::EnumValue::from(0);
         self.comment.clear();
+        self.content = ::buffa::MessageField::none();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -37862,10 +37905,18 @@ pub mod __buffa {
             pub r#ref: &'a str,
             /// Field 2: `resolution`
             pub resolution: ::buffa::EnumValue<super::super::Resolution>,
-            /// Optional text sent along (an ASK's reply).
+            /// Optional text sent along. An accepted ASK's reaches the asking session
+            /// as a message; a declined ASK's, the step's session.
             ///
             /// Field 3: `comment`
             pub comment: &'a str,
+            /// An accepted ASK's answers: its form's values, or `AskUserQuestion`'s
+            /// answers by question text (a label, or a list of labels).
+            ///
+            /// Field 4: `content`
+            pub content: ::buffa::MessageFieldView<
+                ::buffa_types::google::protobuf::__buffa::view::StructView<'a>,
+            >,
             pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
         }
         impl<'a> ResolveAttentionRequestView<'a> {
@@ -37942,6 +37993,32 @@ pub mod __buffa {
                             }
                             view.comment = ::buffa::types::borrow_str(&mut cur)?;
                         }
+                        4u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 4u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            if depth == 0 {
+                                return Err(::buffa::DecodeError::RecursionLimitExceeded);
+                            }
+                            let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                            match view.content.as_mut() {
+                                Some(existing) => existing._merge_into_view(sub, depth - 1)?,
+                                None => {
+                                    view.content = ::buffa::MessageFieldView::set(
+                                        ::buffa_types::google::protobuf::__buffa::view::StructView::_decode_depth(
+                                            sub,
+                                            depth - 1,
+                                        )?,
+                                    );
+                                }
+                            }
+                        }
                         _ => {
                             ::buffa::encoding::skip_field_depth(tag, &mut cur, depth)?;
                             let span_len = before_tag.len() - cur.len();
@@ -37981,6 +38058,14 @@ pub mod __buffa {
                     r#ref: self.r#ref.to_string(),
                     resolution: self.resolution,
                     comment: self.comment.to_string(),
+                    content: match self.content.as_option() {
+                        Some(v) => {
+                            ::buffa::MessageField::<
+                                ::buffa_types::google::protobuf::Struct,
+                            >::some(v.to_owned_from_source(__buffa_src))
+                        }
+                        None => ::buffa::MessageField::none(),
+                    },
                     __buffa_unknown_fields: self
                         .__buffa_unknown_fields
                         .to_owned()
@@ -37992,7 +38077,7 @@ pub mod __buffa {
         }
         impl<'a> ::buffa::ViewEncode<'a> for ResolveAttentionRequestView<'a> {
             #[allow(clippy::needless_borrow, clippy::let_and_return)]
-            fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+            fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
                 #[allow(unused_imports)]
                 use ::buffa::Enumeration as _;
                 let mut size = 0u32;
@@ -38011,13 +38096,21 @@ pub mod __buffa {
                         += 1u32
                             + ::buffa::types::string_encoded_len(&self.comment) as u32;
                 }
+                if self.content.is_set() {
+                    let __slot = __cache.reserve();
+                    let inner_size = self.content.compute_size(__cache);
+                    __cache.set(__slot, inner_size);
+                    size
+                        += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                            + inner_size;
+                }
                 size += self.__buffa_unknown_fields.encoded_len() as u32;
                 size
             }
             #[allow(clippy::needless_borrow)]
             fn write_to(
                 &self,
-                _cache: &mut ::buffa::SizeCache,
+                __cache: &mut ::buffa::SizeCache,
                 buf: &mut impl ::buffa::bytes::BufMut,
             ) {
                 #[allow(unused_imports)]
@@ -38048,6 +38141,15 @@ pub mod __buffa {
                         )
                         .encode(buf);
                     ::buffa::types::encode_string(&self.comment, buf);
+                }
+                if self.content.is_set() {
+                    ::buffa::encoding::Tag::new(
+                            4u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+                    self.content.write_to(__cache, buf);
                 }
                 self.__buffa_unknown_fields.write_to(buf);
             }
@@ -38080,6 +38182,11 @@ pub mod __buffa {
                 }
                 if !::buffa::json_helpers::skip_if::is_empty_str(self.comment) {
                     __map.serialize_entry("comment", self.comment)?;
+                }
+                {
+                    if let ::core::option::Option::Some(__v) = self.content.as_option() {
+                        __map.serialize_entry("content", __v)?;
+                    }
                 }
                 __map.end()
             }
@@ -38198,12 +38305,25 @@ pub mod __buffa {
             pub fn resolution(&self) -> ::buffa::EnumValue<super::super::Resolution> {
                 self.0.reborrow().resolution
             }
-            /// Optional text sent along (an ASK's reply).
+            /// Optional text sent along. An accepted ASK's reaches the asking session
+            /// as a message; a declined ASK's, the step's session.
             ///
             /// Field 3: `comment`
             #[must_use]
             pub fn comment(&self) -> &'_ str {
                 self.0.reborrow().comment
+            }
+            /// An accepted ASK's answers: its form's values, or `AskUserQuestion`'s
+            /// answers by question text (a label, or a list of labels).
+            ///
+            /// Field 4: `content`
+            #[must_use]
+            pub fn content(
+                &self,
+            ) -> &::buffa::MessageFieldView<
+                ::buffa_types::google::protobuf::__buffa::view::StructView<'_>,
+            > {
+                &self.0.reborrow().content
             }
         }
         impl ::core::convert::From<

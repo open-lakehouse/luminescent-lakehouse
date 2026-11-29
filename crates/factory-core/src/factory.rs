@@ -1078,6 +1078,20 @@ impl Factory {
         comment: &str,
         provenance: &Provenance,
     ) -> Result<wg::Attention> {
+        self.resolve_attention_with(item_ref, resolution, comment, None, provenance)
+            .await
+    }
+
+    /// [`Self::resolve_attention`] with values sent along: an accepted
+    /// ASK's answers (`Attention.content`).
+    pub async fn resolve_attention_with(
+        &self,
+        item_ref: &str,
+        resolution: &str,
+        comment: &str,
+        content: Option<buffa_types::google::protobuf::Struct>,
+        provenance: &Provenance,
+    ) -> Result<wg::Attention> {
         let (root, mut item) = self.find_attention(item_ref).await?;
         if item.resolved {
             return Err(Error::precondition(format!(
@@ -1087,6 +1101,7 @@ impl Factory {
         item.resolved = true;
         item.resolution = resolution.into();
         item.comment = comment.into();
+        item.content = content.into();
         item.resolved_by = provenance.actor.clone();
         item.resolved_at = buffa_types::google::protobuf::Timestamp::now().into();
         self.update_attention(&root, &item, provenance).await?;
