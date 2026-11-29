@@ -419,7 +419,9 @@ export class FakeFactory {
       const run = g.runs.find(
         (r) =>
           r.node === n.ref &&
-          [RunState.QUEUED, RunState.WORKING, RunState.INPUT_REQUIRED].includes(r.state),
+          [RunState.QUEUED, RunState.WORKING, RunState.INPUT_REQUIRED, RunState.PAUSED].includes(
+            r.state,
+          ),
       );
       const live = run ? Number(run.leaseExpiry?.seconds ?? 0n) > now : undefined;
       if (live === true) {
@@ -672,7 +674,7 @@ export class FakeFactory {
    * run holds a place in its `environment` while it's live, has a step and
    * isn't waiting for a merge or a person; it waits while `waiting` is set. */
   places() {
-    const live = [RunState.QUEUED, RunState.WORKING, RunState.INPUT_REQUIRED];
+    const live = [RunState.QUEUED, RunState.WORKING, RunState.INPUT_REQUIRED, RunState.PAUSED];
     const all = [...this.graphs.values()].flatMap((g) => g.runs.map((run) => ({ g, run })));
     const seconds = (r: Run) =>
       Number(r.waiting?.since?.seconds ?? 0n) * 1e9 + (r.waiting?.since?.nanos ?? 0);

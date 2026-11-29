@@ -358,6 +358,36 @@ pub struct SessionSnapshot {
     /// next message starts one.
     pub runner_online: bool,
     pub archived: bool,
+    /// Its user messages, oldest first: the initial input, the factory's
+    /// follow-ups, a person's, and the `[System: …]` notices.
+    pub items: Vec<SessionItem>,
+    /// Whether its last turn was cancelled (an interrupt, a declined ask)
+    /// and no turn has started since.
+    pub last_turn_cancelled: bool,
+}
+
+/// A user message in a session's history.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SessionItem {
+    pub id: String,
+    /// The principal it was sent as; empty on a server without accounts.
+    pub created_by: String,
+    /// Sent as a user's message, which a `[System: interrupted]` notice
+    /// isn't.
+    pub user_authored: bool,
+    pub text: String,
+    /// Epoch seconds.
+    pub created_at: i64,
+}
+
+/// The text an interrupt adds to the history.
+pub const INTERRUPTED: &str = "[System: interrupted]";
+
+impl SessionSnapshot {
+    /// Who sent the session's initial input: the factory's own identity.
+    pub fn initial_author(&self) -> &str {
+        self.items.first().map_or("", |i| i.created_by.as_str())
+    }
 }
 
 /// A sub-agent's session under a step's session.
@@ -421,6 +451,11 @@ pub enum DriverEvent {
     TurnFailed(String),
     Ask(Box<Ask>),
     PullRequests(DetectedPrs),
+    /// Someone interrupted the session (`session.interrupted`); no actor.
+    Interrupted,
+    /// The turn was cancelled (`response.cancelled`): by an interrupt, or
+    /// a declined ask.
+    TurnCancelled,
     /// The connection dropped. Reconnect, and resync from a snapshot.
     Disconnected,
 }

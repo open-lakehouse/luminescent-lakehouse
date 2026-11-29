@@ -61,6 +61,11 @@ enum RunState {
   RUN_STATE_COMPLETED = 4;
   RUN_STATE_FAILED = 5;
   RUN_STATE_CANCELED = 6;
+  // A person stepped in (messaged or interrupted one of its sessions), or
+  // `PauseRun`: still live and holding its place, its sessions followed,
+  // but its executor isn't asked what's next until it resumes. `pause`
+  // says why.
+  RUN_STATE_PAUSED = 7;
 }
 
 // One attempt at executing a node. The dispatch idempotency key is
@@ -109,6 +114,22 @@ message Run {
   // Set by `RetryRun` on a live run: the reconciler interrupts and archives
   // its sessions, fails it with this reason, and queues the next attempt.
   string retry_requested = 24;
+  // Why the run is paused, while it is.
+  PauseInfo pause = 25;
+}
+
+// Why a run paused: what a person did, on which session, or `PauseRun`.
+message PauseInfo {
+  // `message`, `interrupt`, `stop`, `archive` or `operator`.
+  string signal = 1;
+  // Who did it, when Omnigent says (an item's `created_by`); for
+  // `operator`, who called `PauseRun`.
+  string actor = 2;
+  // The session it happened on: a step's, or one of its sub-agents'.
+  string session_id = 3;
+  google.protobuf.Timestamp at = 4;
+  // A short detail: the message's start, `PauseRun`'s reason.
+  string detail = 5;
 }
 
 // A run waiting for a place in a capped environment. Waiting runs get places

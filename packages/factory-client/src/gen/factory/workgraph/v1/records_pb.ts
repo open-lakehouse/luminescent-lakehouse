@@ -19,7 +19,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file factory/workgraph/v1/records.proto.
  */
 export const file_factory_workgraph_v1_records: GenFile = /*@__PURE__*/
-  fileDesc("CiJmYWN0b3J5L3dvcmtncmFwaC92MS9yZWNvcmRzLnByb3RvEhRmYWN0b3J5LndvcmtncmFwaC52MSLCAQoKQW5ub3RhdGlvbhILCgNyZWYYASABKAkSDAoEbm9kZRgCIAEoCRIMCgRraW5kGAMgASgJEiUKB3BheWxvYWQYBCABKAsyFC5nb29nbGUucHJvdG9idWYuQW55EjQKCnByb3ZlbmFuY2UYBSABKAsyIC5mYWN0b3J5LndvcmtncmFwaC52MS5Qcm92ZW5hbmNlEi4KCmNyZWF0ZWRfYXQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIiwKCExlYXJuaW5nEg4KBmxlc3NvbhgBIAEoCRIQCghldmlkZW5jZRgCIAMoCSIdCg1SZWNvbmNpbGVOb3RlEgwKBHRleHQYASABKAkiSgoNUmV2aWV3VmVyZGljdBILCgNydW4YASABKAkSDAoEc3RlcBgCIAEoDRIMCgRwYXNzGAMgASgIEhAKCGZpbmRpbmdzGAQgASgJIjQKD0RlY2lzaW9uT3V0Y29tZRIOCgZvcHRpb24YASABKAkSEQoJcmF0aW9uYWxlGAIgASgJIqwFCgNSdW4SCwoDcmVmGAEgASgJEgwKBG5vZGUYAiABKAkSDwoHYXR0ZW1wdBgDIAEoDRItCgVzdGF0ZRgEIAEoDjIeLmZhY3Rvcnkud29ya2dyYXBoLnYxLlJ1blN0YXRlEhIKCnNlc3Npb25faWQYBSABKAkSMAoMbGVhc2VfZXhwaXJ5GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBITCgtwcm9tcHRfbmFtZRgHIAEoCRIWCg5wcm9tcHRfdmVyc2lvbhgIIAEoCRIQCgh0cmFjZV9pZBgJIAEoCRIuCgpjcmVhdGVkX2F0GAogASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgp1cGRhdGVkX2F0GAsgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIQCghleGVjdXRvchgMIAEoCRINCgVzdGFnZRgNIAEoCRIQCghyZXZpc2lvbhgOIAEoCRIpCgVzdGVwcxgPIAMoCzIaLmZhY3Rvcnkud29ya2dyYXBoLnYxLlN0ZXASMQoJYXJ0aWZhY3RzGBAgAygLMh4uZmFjdG9yeS53b3JrZ3JhcGgudjEuQXJ0aWZhY3QSEAoIY29zdF91c2QYESABKAESFAoMbGVhc2VfaG9sZGVyGBIgASgJEhMKC2Vudmlyb25tZW50GBMgASgJEg8KB3Byb2ZpbGUYFCABKAkSDQoFZXJyb3IYFSABKAkSLAoOZXhlY3V0b3Jfc3RhdGUYFiABKAsyFC5nb29nbGUucHJvdG9idWYuQW55EjAKB3dhaXRpbmcYFyABKAsyHy5mYWN0b3J5LndvcmtncmFwaC52MS5QbGFjZVdhaXQSFwoPcmV0cnlfcmVxdWVzdGVkGBggASgJIksKCVBsYWNlV2FpdBITCgtlbnZpcm9ubWVudBgBIAEoCRIpCgVzaW5jZRgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAifAoOUGxhbm5lclJlcG9ydHMSEAoIcmVwb3J0ZWQYASADKAkSDwoHcGVuZGluZxgCIAMoCRIMCgRzdGVwGAMgASgNEgwKBHR1cm4YBCABKA0SKwoHc2VudF9hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAqtwEKCFJ1blN0YXRlEhkKFVJVTl9TVEFURV9VTlNQRUNJRklFRBAAEhQKEFJVTl9TVEFURV9RVUVVRUQQARIVChFSVU5fU1RBVEVfV09SS0lORxACEhwKGFJVTl9TVEFURV9JTlBVVF9SRVFVSVJFRBADEhcKE1JVTl9TVEFURV9DT01QTEVURUQQBBIUChBSVU5fU1RBVEVfRkFJTEVEEAUSFgoSUlVOX1NUQVRFX0NBTkNFTEVEEAZiBnByb3RvMw", [file_factory_workgraph_v1_execution, file_factory_workgraph_v1_graph, file_google_protobuf_any, file_google_protobuf_timestamp]);
+  fileDesc("CiJmYWN0b3J5L3dvcmtncmFwaC92MS9yZWNvcmRzLnByb3RvEhRmYWN0b3J5LndvcmtncmFwaC52MSLCAQoKQW5ub3RhdGlvbhILCgNyZWYYASABKAkSDAoEbm9kZRgCIAEoCRIMCgRraW5kGAMgASgJEiUKB3BheWxvYWQYBCABKAsyFC5nb29nbGUucHJvdG9idWYuQW55EjQKCnByb3ZlbmFuY2UYBSABKAsyIC5mYWN0b3J5LndvcmtncmFwaC52MS5Qcm92ZW5hbmNlEi4KCmNyZWF0ZWRfYXQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIiwKCExlYXJuaW5nEg4KBmxlc3NvbhgBIAEoCRIQCghldmlkZW5jZRgCIAMoCSIdCg1SZWNvbmNpbGVOb3RlEgwKBHRleHQYASABKAkiSgoNUmV2aWV3VmVyZGljdBILCgNydW4YASABKAkSDAoEc3RlcBgCIAEoDRIMCgRwYXNzGAMgASgIEhAKCGZpbmRpbmdzGAQgASgJIjQKD0RlY2lzaW9uT3V0Y29tZRIOCgZvcHRpb24YASABKAkSEQoJcmF0aW9uYWxlGAIgASgJItwFCgNSdW4SCwoDcmVmGAEgASgJEgwKBG5vZGUYAiABKAkSDwoHYXR0ZW1wdBgDIAEoDRItCgVzdGF0ZRgEIAEoDjIeLmZhY3Rvcnkud29ya2dyYXBoLnYxLlJ1blN0YXRlEhIKCnNlc3Npb25faWQYBSABKAkSMAoMbGVhc2VfZXhwaXJ5GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBITCgtwcm9tcHRfbmFtZRgHIAEoCRIWCg5wcm9tcHRfdmVyc2lvbhgIIAEoCRIQCgh0cmFjZV9pZBgJIAEoCRIuCgpjcmVhdGVkX2F0GAogASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgp1cGRhdGVkX2F0GAsgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIQCghleGVjdXRvchgMIAEoCRINCgVzdGFnZRgNIAEoCRIQCghyZXZpc2lvbhgOIAEoCRIpCgVzdGVwcxgPIAMoCzIaLmZhY3Rvcnkud29ya2dyYXBoLnYxLlN0ZXASMQoJYXJ0aWZhY3RzGBAgAygLMh4uZmFjdG9yeS53b3JrZ3JhcGgudjEuQXJ0aWZhY3QSEAoIY29zdF91c2QYESABKAESFAoMbGVhc2VfaG9sZGVyGBIgASgJEhMKC2Vudmlyb25tZW50GBMgASgJEg8KB3Byb2ZpbGUYFCABKAkSDQoFZXJyb3IYFSABKAkSLAoOZXhlY3V0b3Jfc3RhdGUYFiABKAsyFC5nb29nbGUucHJvdG9idWYuQW55EjAKB3dhaXRpbmcYFyABKAsyHy5mYWN0b3J5LndvcmtncmFwaC52MS5QbGFjZVdhaXQSFwoPcmV0cnlfcmVxdWVzdGVkGBggASgJEi4KBXBhdXNlGBkgASgLMh8uZmFjdG9yeS53b3JrZ3JhcGgudjEuUGF1c2VJbmZvInYKCVBhdXNlSW5mbxIOCgZzaWduYWwYASABKAkSDQoFYWN0b3IYAiABKAkSEgoKc2Vzc2lvbl9pZBgDIAEoCRImCgJhdBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDgoGZGV0YWlsGAUgASgJIksKCVBsYWNlV2FpdBITCgtlbnZpcm9ubWVudBgBIAEoCRIpCgVzaW5jZRgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAifAoOUGxhbm5lclJlcG9ydHMSEAoIcmVwb3J0ZWQYASADKAkSDwoHcGVuZGluZxgCIAMoCRIMCgRzdGVwGAMgASgNEgwKBHR1cm4YBCABKA0SKwoHc2VudF9hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAqzQEKCFJ1blN0YXRlEhkKFVJVTl9TVEFURV9VTlNQRUNJRklFRBAAEhQKEFJVTl9TVEFURV9RVUVVRUQQARIVChFSVU5fU1RBVEVfV09SS0lORxACEhwKGFJVTl9TVEFURV9JTlBVVF9SRVFVSVJFRBADEhcKE1JVTl9TVEFURV9DT01QTEVURUQQBBIUChBSVU5fU1RBVEVfRkFJTEVEEAUSFgoSUlVOX1NUQVRFX0NBTkNFTEVEEAYSFAoQUlVOX1NUQVRFX1BBVVNFRBAHYgZwcm90bzM", [file_factory_workgraph_v1_execution, file_factory_workgraph_v1_graph, file_google_protobuf_any, file_google_protobuf_timestamp]);
 
 /**
  * An append-only note on a node.
@@ -335,6 +335,13 @@ export type Run = Message<"factory.workgraph.v1.Run"> & {
    * @generated from field: string retry_requested = 24;
    */
   retryRequested: string;
+
+  /**
+   * Why the run is paused, while it is.
+   *
+   * @generated from field: factory.workgraph.v1.PauseInfo pause = 25;
+   */
+  pause?: PauseInfo | undefined;
 };
 
 /**
@@ -343,6 +350,54 @@ export type Run = Message<"factory.workgraph.v1.Run"> & {
  */
 export const RunSchema: GenMessage<Run> = /*@__PURE__*/
   messageDesc(file_factory_workgraph_v1_records, 5);
+
+/**
+ * Why a run paused: what a person did, on which session, or `PauseRun`.
+ *
+ * @generated from message factory.workgraph.v1.PauseInfo
+ */
+export type PauseInfo = Message<"factory.workgraph.v1.PauseInfo"> & {
+  /**
+   * `message`, `interrupt`, `stop`, `archive` or `operator`.
+   *
+   * @generated from field: string signal = 1;
+   */
+  signal: string;
+
+  /**
+   * Who did it, when Omnigent says (an item's `created_by`); for
+   * `operator`, who called `PauseRun`.
+   *
+   * @generated from field: string actor = 2;
+   */
+  actor: string;
+
+  /**
+   * The session it happened on: a step's, or one of its sub-agents'.
+   *
+   * @generated from field: string session_id = 3;
+   */
+  sessionId: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp at = 4;
+   */
+  at?: Timestamp | undefined;
+
+  /**
+   * A short detail: the message's start, `PauseRun`'s reason.
+   *
+   * @generated from field: string detail = 5;
+   */
+  detail: string;
+};
+
+/**
+ * Describes the message factory.workgraph.v1.PauseInfo.
+ * Use `create(PauseInfoSchema)` to create a new message.
+ */
+export const PauseInfoSchema: GenMessage<PauseInfo> = /*@__PURE__*/
+  messageDesc(file_factory_workgraph_v1_records, 6);
 
 /**
  * A run waiting for a place in a capped environment. Waiting runs get places
@@ -367,7 +422,7 @@ export type PlaceWait = Message<"factory.workgraph.v1.PlaceWait"> & {
  * Use `create(PlaceWaitSchema)` to create a new message.
  */
 export const PlaceWaitSchema: GenMessage<PlaceWait> = /*@__PURE__*/
-  messageDesc(file_factory_workgraph_v1_records, 6);
+  messageDesc(file_factory_workgraph_v1_records, 7);
 
 /**
  * What a planning run (`plan.v1`) has reported to its planner session: the
@@ -417,7 +472,7 @@ export type PlannerReports = Message<"factory.workgraph.v1.PlannerReports"> & {
  * Use `create(PlannerReportsSchema)` to create a new message.
  */
 export const PlannerReportsSchema: GenMessage<PlannerReports> = /*@__PURE__*/
-  messageDesc(file_factory_workgraph_v1_records, 7);
+  messageDesc(file_factory_workgraph_v1_records, 8);
 
 /**
  * The run lifecycle, after A2A and MCP tasks.
@@ -461,6 +516,16 @@ export enum RunState {
    * @generated from enum value: RUN_STATE_CANCELED = 6;
    */
   CANCELED = 6,
+
+  /**
+   * A person stepped in (messaged or interrupted one of its sessions), or
+   * `PauseRun`: still live and holding its place, its sessions followed,
+   * but its executor isn't asked what's next until it resumes. `pause`
+   * says why.
+   *
+   * @generated from enum value: RUN_STATE_PAUSED = 7;
+   */
+  PAUSED = 7,
 }
 
 /**

@@ -230,6 +230,22 @@ pub type OwnedGetRunRequestView = ::buffa::view::OwnedView<
 pub type OwnedGetRunResponseView = ::buffa::view::OwnedView<
     crate::proto::factory::v1::__buffa::view::GetRunResponseView<'static>,
 >;
+///Shorthand for `OwnedView<PauseRunRequestView<'static>>`.
+pub type OwnedPauseRunRequestView = ::buffa::view::OwnedView<
+    crate::proto::factory::v1::__buffa::view::PauseRunRequestView<'static>,
+>;
+///Shorthand for `OwnedView<PauseRunResponseView<'static>>`.
+pub type OwnedPauseRunResponseView = ::buffa::view::OwnedView<
+    crate::proto::factory::v1::__buffa::view::PauseRunResponseView<'static>,
+>;
+///Shorthand for `OwnedView<ResumeRunRequestView<'static>>`.
+pub type OwnedResumeRunRequestView = ::buffa::view::OwnedView<
+    crate::proto::factory::v1::__buffa::view::ResumeRunRequestView<'static>,
+>;
+///Shorthand for `OwnedView<ResumeRunResponseView<'static>>`.
+pub type OwnedResumeRunResponseView = ::buffa::view::OwnedView<
+    crate::proto::factory::v1::__buffa::view::ResumeRunResponseView<'static>,
+>;
 ///Shorthand for `OwnedView<ReportArtifactRequestView<'static>>`.
 pub type OwnedReportArtifactRequestView = ::buffa::view::OwnedView<
     crate::proto::factory::v1::__buffa::view::ReportArtifactRequestView<'static>,
@@ -834,6 +850,46 @@ for ::buffa::view::OwnedView<
         ::connectrpc::__codegen::encode_view_body(self.reborrow(), codec)
     }
 }
+impl ::connectrpc::Encodable<crate::proto::factory::v1::PauseRunResponse>
+for crate::proto::factory::v1::__buffa::view::PauseRunResponseView<'_> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self, codec)
+    }
+}
+impl ::connectrpc::Encodable<crate::proto::factory::v1::PauseRunResponse>
+for ::buffa::view::OwnedView<
+    crate::proto::factory::v1::__buffa::view::PauseRunResponseView<'static>,
+> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self.reborrow(), codec)
+    }
+}
+impl ::connectrpc::Encodable<crate::proto::factory::v1::ResumeRunResponse>
+for crate::proto::factory::v1::__buffa::view::ResumeRunResponseView<'_> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self, codec)
+    }
+}
+impl ::connectrpc::Encodable<crate::proto::factory::v1::ResumeRunResponse>
+for ::buffa::view::OwnedView<
+    crate::proto::factory::v1::__buffa::view::ResumeRunResponseView<'static>,
+> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self.reborrow(), codec)
+    }
+}
 impl ::connectrpc::Encodable<crate::proto::factory::v1::ReportArtifactResponse>
 for crate::proto::factory::v1::__buffa::view::ReportArtifactResponseView<'_> {
     fn encode(
@@ -1154,6 +1210,24 @@ pub const FACTORY_SERVICE_RETRY_RUN_SPEC: ::connectrpc::Spec = ::connectrpc::Spe
 /// [`RequestContext::spec`](::connectrpc::RequestContext::spec).
 pub const FACTORY_SERVICE_GET_RUN_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
         "/factory.v1.FactoryService/GetRun",
+        ::connectrpc::StreamType::Unary,
+    )
+    .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
+/// Static [`Spec`](::connectrpc::Spec) for the server-side `PauseRun` RPC.
+///
+/// The dispatcher surfaces this on
+/// [`RequestContext::spec`](::connectrpc::RequestContext::spec).
+pub const FACTORY_SERVICE_PAUSE_RUN_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
+        "/factory.v1.FactoryService/PauseRun",
+        ::connectrpc::StreamType::Unary,
+    )
+    .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
+/// Static [`Spec`](::connectrpc::Spec) for the server-side `ResumeRun` RPC.
+///
+/// The dispatcher surfaces this on
+/// [`RequestContext::spec`](::connectrpc::RequestContext::spec).
+pub const FACTORY_SERVICE_RESUME_RUN_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
+        "/factory.v1.FactoryService/ResumeRun",
         ::connectrpc::StreamType::Unary,
     )
     .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
@@ -1908,6 +1982,56 @@ pub trait FactoryService: Send + Sync + 'static {
         Output = ::connectrpc::ServiceResult<
             impl ::connectrpc::Encodable<
                 crate::proto::factory::v1::GetRunResponse,
+            > + Send + use<'a, Self>,
+        >,
+    > + Send;
+    /// Hold a live run (signal `operator`) without touching its sessions: its
+    /// executor isn't asked what's next until it resumes. Raises an
+    /// `intervention`.
+    ///
+    /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
+    ///
+    /// `request` is borrowed from the request body and is valid for the
+    /// duration of the call; message fields are read directly on it
+    /// (zero-copy). The response cannot borrow from `request` — use
+    /// `.to_owned_message()` (or copy the specific fields) for anything
+    /// returned, stored, or moved into `tokio::spawn`.
+    fn pause_run<'a>(
+        &'a self,
+        ctx: ::connectrpc::RequestContext,
+        request: ::connectrpc::ServiceRequest<
+            '_,
+            crate::proto::factory::v1::PauseRunRequest,
+        >,
+    ) -> impl ::std::future::Future<
+        Output = ::connectrpc::ServiceResult<
+            impl ::connectrpc::Encodable<
+                crate::proto::factory::v1::PauseRunResponse,
+            > + Send + use<'a, Self>,
+        >,
+    > + Send;
+    /// Let a paused run carry on: resolves its `intervention` with `resume`.
+    /// The reconciler restarts the step's session first if its last turn was
+    /// cancelled.
+    ///
+    /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
+    ///
+    /// `request` is borrowed from the request body and is valid for the
+    /// duration of the call; message fields are read directly on it
+    /// (zero-copy). The response cannot borrow from `request` — use
+    /// `.to_owned_message()` (or copy the specific fields) for anything
+    /// returned, stored, or moved into `tokio::spawn`.
+    fn resume_run<'a>(
+        &'a self,
+        ctx: ::connectrpc::RequestContext,
+        request: ::connectrpc::ServiceRequest<
+            '_,
+            crate::proto::factory::v1::ResumeRunRequest,
+        >,
+    ) -> impl ::std::future::Future<
+        Output = ::connectrpc::ServiceResult<
+            impl ::connectrpc::Encodable<
+                crate::proto::factory::v1::ResumeRunResponse,
             > + Send + use<'a, Self>,
         >,
     > + Send;
@@ -2850,6 +2974,64 @@ impl<S: FactoryService> FactoryServiceExt for S {
             .with_spec(FACTORY_SERVICE_GET_RUN_SPEC)
             .route_view(
                 FACTORY_SERVICE_SERVICE_NAME,
+                "PauseRun",
+                {
+                    let svc = ::std::sync::Arc::clone(&self);
+                    ::connectrpc::view_handler_fn(move |
+                        ctx,
+                        req: ::buffa::view::OwnedView<
+                            crate::proto::factory::v1::__buffa::view::PauseRunRequestView<
+                                'static,
+                            >,
+                        >,
+                        format|
+                    {
+                        let svc = ::std::sync::Arc::clone(&svc);
+                        async move {
+                            let sreq = ::connectrpc::ServiceRequest::<
+                                crate::proto::factory::v1::PauseRunRequest,
+                            >::from_parts(req.reborrow(), req.bytes());
+                            svc.pause_run(ctx, sreq)
+                                .await?
+                                .encode::<
+                                    crate::proto::factory::v1::PauseRunResponse,
+                                >(format)
+                        }
+                    })
+                },
+            )
+            .with_spec(FACTORY_SERVICE_PAUSE_RUN_SPEC)
+            .route_view(
+                FACTORY_SERVICE_SERVICE_NAME,
+                "ResumeRun",
+                {
+                    let svc = ::std::sync::Arc::clone(&self);
+                    ::connectrpc::view_handler_fn(move |
+                        ctx,
+                        req: ::buffa::view::OwnedView<
+                            crate::proto::factory::v1::__buffa::view::ResumeRunRequestView<
+                                'static,
+                            >,
+                        >,
+                        format|
+                    {
+                        let svc = ::std::sync::Arc::clone(&svc);
+                        async move {
+                            let sreq = ::connectrpc::ServiceRequest::<
+                                crate::proto::factory::v1::ResumeRunRequest,
+                            >::from_parts(req.reborrow(), req.bytes());
+                            svc.resume_run(ctx, sreq)
+                                .await?
+                                .encode::<
+                                    crate::proto::factory::v1::ResumeRunResponse,
+                                >(format)
+                        }
+                    })
+                },
+            )
+            .with_spec(FACTORY_SERVICE_RESUME_RUN_SPEC)
+            .route_view(
+                FACTORY_SERVICE_SERVICE_NAME,
                 "ReportArtifact",
                 {
                     let svc = ::std::sync::Arc::clone(&self);
@@ -3152,6 +3334,18 @@ impl<T: FactoryService> ::connectrpc::Dispatcher for FactoryServiceServer<T> {
                 Some(
                     ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
                         .with_spec(FACTORY_SERVICE_GET_RUN_SPEC),
+                )
+            }
+            "PauseRun" => {
+                Some(
+                    ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
+                        .with_spec(FACTORY_SERVICE_PAUSE_RUN_SPEC),
+                )
+            }
+            "ResumeRun" => {
+                Some(
+                    ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
+                        .with_spec(FACTORY_SERVICE_RESUME_RUN_SPEC),
                 )
             }
             "ReportArtifact" => {
@@ -3735,6 +3929,44 @@ impl<T: FactoryService> ::connectrpc::Dispatcher for FactoryServiceServer<T> {
                     svc.get_run(ctx, req)
                         .await?
                         .encode::<crate::proto::factory::v1::GetRunResponse>(format)
+                })
+            }
+            "PauseRun" => {
+                let svc = ::std::sync::Arc::clone(&self.inner);
+                Box::pin(async move {
+                    let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
+                        crate::proto::factory::v1::PauseRunRequest,
+                    >(request.encoded()?, format)?;
+                    let req: crate::proto::factory::v1::__buffa::view::PauseRunRequestView<
+                        '_,
+                    > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
+                        &body,
+                    )?;
+                    let req = ::connectrpc::ServiceRequest::<
+                        crate::proto::factory::v1::PauseRunRequest,
+                    >::from_parts(&req, &body);
+                    svc.pause_run(ctx, req)
+                        .await?
+                        .encode::<crate::proto::factory::v1::PauseRunResponse>(format)
+                })
+            }
+            "ResumeRun" => {
+                let svc = ::std::sync::Arc::clone(&self.inner);
+                Box::pin(async move {
+                    let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
+                        crate::proto::factory::v1::ResumeRunRequest,
+                    >(request.encoded()?, format)?;
+                    let req: crate::proto::factory::v1::__buffa::view::ResumeRunRequestView<
+                        '_,
+                    > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
+                        &body,
+                    )?;
+                    let req = ::connectrpc::ServiceRequest::<
+                        crate::proto::factory::v1::ResumeRunRequest,
+                    >::from_parts(&req, &body);
+                    svc.resume_run(ctx, req)
+                        .await?
+                        .encode::<crate::proto::factory::v1::ResumeRunResponse>(format)
                 })
             }
             "ReportArtifact" => {
@@ -5165,6 +5397,88 @@ where
                 &self.config,
                 FACTORY_SERVICE_SERVICE_NAME,
                 "GetRun",
+                request,
+                options,
+            )
+            .await
+    }
+    /// Call the PauseRun RPC. Sends a request to /factory.v1.FactoryService/PauseRun.
+    pub async fn pause_run(
+        &self,
+        request: crate::proto::factory::v1::PauseRunRequest,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::factory::v1::__buffa::view::PauseRunResponseView<'static>,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        self.pause_run_with_options(
+                request,
+                ::connectrpc::client::CallOptions::default(),
+            )
+            .await
+    }
+    /// Call the PauseRun RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
+    pub async fn pause_run_with_options(
+        &self,
+        request: crate::proto::factory::v1::PauseRunRequest,
+        options: ::connectrpc::client::CallOptions,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::factory::v1::__buffa::view::PauseRunResponseView<'static>,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        ::connectrpc::client::call_unary(
+                &self.transport,
+                &self.config,
+                FACTORY_SERVICE_SERVICE_NAME,
+                "PauseRun",
+                request,
+                options,
+            )
+            .await
+    }
+    /// Call the ResumeRun RPC. Sends a request to /factory.v1.FactoryService/ResumeRun.
+    pub async fn resume_run(
+        &self,
+        request: crate::proto::factory::v1::ResumeRunRequest,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::factory::v1::__buffa::view::ResumeRunResponseView<'static>,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        self.resume_run_with_options(
+                request,
+                ::connectrpc::client::CallOptions::default(),
+            )
+            .await
+    }
+    /// Call the ResumeRun RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
+    pub async fn resume_run_with_options(
+        &self,
+        request: crate::proto::factory::v1::ResumeRunRequest,
+        options: ::connectrpc::client::CallOptions,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::factory::v1::__buffa::view::ResumeRunResponseView<'static>,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        ::connectrpc::client::call_unary(
+                &self.transport,
+                &self.config,
+                FACTORY_SERVICE_SERVICE_NAME,
+                "ResumeRun",
                 request,
                 options,
             )

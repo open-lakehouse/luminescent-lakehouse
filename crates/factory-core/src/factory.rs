@@ -294,6 +294,7 @@ impl Factory {
                 wg::RunState::RUN_STATE_QUEUED
                     | wg::RunState::RUN_STATE_WORKING
                     | wg::RunState::RUN_STATE_INPUT_REQUIRED
+                    | wg::RunState::RUN_STATE_PAUSED
             ) {
                 let expired = run
                     .lease_expiry

@@ -1,7 +1,7 @@
 # Operating runs: asks, sessions and people stepping in
 
-Status: the session lifecycle and asks ([Work](#work) 1 and 2) are built;
-the rest is design. [execution.md](execution.md) covers how a plan
+Status: the session lifecycle, asks and paused runs ([Work](#work) 1–3)
+are built; accepted proposals and the control room are design. [execution.md](execution.md) covers how a plan
 runs. This doc covers what a person does while it runs, and what the factory
 does around them:
 
@@ -151,7 +151,7 @@ For each followed session and its descendants:
 |---|---|
 | a message | a user item or `session.input.consumed` with `user_authored: true` whose `created_by` isn't the author of the session's initial input, which is the factory's own identity. That needs no configuration. A parent's message to its child and a sub-agent's finished notice carry the factory's identity too, so they don't count. |
 | an interrupt | `session.interrupted`, followed by `response.cancelled` (not `incomplete`) and a user item `[System: interrupted] …` without `user_authored`, whose `created_by` is who interrupted. That item is in the snapshot, so a dropped stream doesn't lose it. One whose `created_by` is the factory's identity is the factory's own. Since the factory's own interrupts weren't observed on hosted, `factory_interrupt_at` (no factory interrupt in the 60 s before it) stays as the guard. |
-| a stop or archive | a session the factory didn't stop or archive that is stopped or archived. Owner-only today, so only the factory can do it, but it's checked in case hosted opens it up. |
+| a stop or archive | a session the factory didn't stop or archive that is stopped or archived. Owner-only today, so only the factory can do it, but it's checked in case hosted opens it up. A stop is read only while the session runs or waits (`runner_online` false with `include_liveness`), since a suspended sandbox's idle session may have no runner either. |
 
 ### The `paused` state
 
@@ -222,7 +222,7 @@ An agent's `propose` today records text, and accepting it changes nothing
 | `RunState` | `PAUSED` |
 | `Run` | `pause` (`PauseInfo`); `retry_requested`, the reason `RetryRun` gave for a live run, until the reconciler has ended it and queued the next |
 | `AttentionKind` | `INTERVENTION`, with `PauseInfo` as its detail |
-| `OmnigentSession` | `children` (`SubSession`), `stopped`, `archived`, `factory_interrupt_at` |
+| `OmnigentSession` | `children` (`SubSession`), `stopped`, `archived`, `factory_interrupt_at`; `items_cursor` (on `SubSession` too: how far the history has been read for a person stepping in, so a restart or a resume doesn't read it again) and `last_turn_cancelled` |
 | `proposal` detail | `ProposalDetail{text, draft: TaskDraft}` |
 | `factory.v1` | `PauseRun(run, reason)`, `ResumeRun(run)` |
 | `OmnigentDriver` | `resolve_ask` sends content, `stop`, `archive`, `children`, and the human-authored items since a cursor |

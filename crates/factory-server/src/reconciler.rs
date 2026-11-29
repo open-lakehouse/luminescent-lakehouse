@@ -52,11 +52,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use buffa_types::google::protobuf::Timestamp;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeZone, Utc};
 use factory_core::codehost::CodeHost;
 use factory_core::driver::{
-    Ask, AskAction, ChildSession, DetectedPrs, DriverEvent, HostInfo, OmnigentDriver,
-    SessionLabels, SessionRequest, SessionStatus, Target,
+    Ask, AskAction, ChildSession, DetectedPrs, DriverEvent, HostInfo, INTERRUPTED, OmnigentDriver,
+    SessionItem, SessionLabels, SessionRequest, SessionSnapshot, SessionStatus, Target,
 };
 use factory_core::executor::{self, Action, ExecContext, Observations, SessionView, role};
 use factory_core::{Error, Factory, Provenance, Result, artifact, payload, schema};
@@ -147,6 +147,14 @@ struct Followed {
     /// Re-read the snapshot (after the stream went idle: the cost, the
     /// error, the turn count).
     stale: bool,
+    /// `session.interrupted` arrived, and its turn's end hasn't.
+    interrupted: bool,
+    /// An interrupt cancelled a turn (`session.interrupted`, then
+    /// `response.cancelled`) since the last pass.
+    interrupt: bool,
+    /// Whether the last turn was cancelled, as the stream told since the
+    /// last pass.
+    cancelled: Option<bool>,
 }
 
 /// What following a session saw this pass.
@@ -155,8 +163,11 @@ struct Seen {
     prs: DetectedPrs,
     /// The asks not raised before: the session's own and its sub-agents'.
     asks: Vec<Ask>,
-    /// Every ask pending on it, when the snapshot was read this pass.
-    pending: Option<Vec<Ask>>,
+    /// The snapshot, when it was read this pass.
+    snapshot: Option<SessionSnapshot>,
+    /// An interrupt cancelled a turn since the last pass.
+    interrupt: bool,
+    cancelled: Option<bool>,
 }
 
 /// See the [module docs](self).
@@ -460,17 +471,30 @@ impl Reconciler {
             return self.factory.put_run(&run, &self.who).await;
         };
 
-        let seen = self.observe(root, &node, &mut run, pass).await?;
+        let mut interventions = Vec::new();
+        let seen = self
+            .observe(root, &node, &mut run, pass, &mut interventions)
+            .await?;
+        if let Some(info) = interventions.into_iter().next() {
+            tracing::info!(run = %run.r#ref, signal = %info.signal, actor = %info.actor, session = %info.session_id, "a person stepped in: pausing");
+            runs::intervene(&self.factory, root, &mut run, info, &self.who).await?;
+        }
+        // A paused run's sessions are followed, but nothing moves it on.
+        let paused = run.state.as_known() == Some(wg::RunState::RUN_STATE_PAUSED);
         let all_runs = self.factory.runs(root).await?;
-        let actions = exec.next(&ExecContext {
-            graph: &state.graph,
-            runs: &all_runs,
-            node: &node,
-            run: &run,
-            seen: &seen,
-            extensions: self.factory.extensions(),
-            registry: self.factory.registry(),
-        });
+        let actions = if paused {
+            Vec::new()
+        } else {
+            exec.next(&ExecContext {
+                graph: &state.graph,
+                runs: &all_runs,
+                node: &node,
+                run: &run,
+                seen: &seen,
+                extensions: self.factory.extensions(),
+                registry: self.factory.registry(),
+            })
+        };
         let mut retry = None;
         for action in actions {
             match self
@@ -504,9 +528,11 @@ impl Reconciler {
                 }
             }
         }
-        if runs::is_live(&run) && run.waiting.as_option().is_some() {
+        // A paused run's state stays: only resuming changes it.
+        if paused || !runs::is_live(&run) {
+        } else if run.waiting.as_option().is_some() {
             run.state = wg::RunState::RUN_STATE_QUEUED.into();
-        } else if runs::is_live(&run) && !run.steps.is_empty() {
+        } else if !run.steps.is_empty() {
             let waiting = seen
                 .sessions
                 .values()
@@ -534,11 +560,19 @@ impl Reconciler {
             if run.retry_requested.is_empty() {
                 run.retry_requested = stored.retry_requested;
             }
-            if stored.state.as_known() == Some(wg::RunState::RUN_STATE_CANCELED)
-                && runs::is_live(&run)
-            {
-                run.state = stored.state;
-                run.error = stored.error;
+            match stored.state.as_known() {
+                Some(wg::RunState::RUN_STATE_CANCELED) if runs::is_live(&run) => {
+                    run.state = stored.state;
+                    run.error = stored.error;
+                }
+                Some(wg::RunState::RUN_STATE_PAUSED)
+                    if runs::is_live(&run)
+                        && run.state.as_known() != Some(wg::RunState::RUN_STATE_PAUSED) =>
+                {
+                    run.state = stored.state;
+                    run.pause = stored.pause;
+                }
+                _ => {}
             }
             run.updated_at = Timestamp::now().into();
             self.factory.put_run(&run, &self.who).await?;
@@ -560,13 +594,15 @@ impl Reconciler {
     }
 
     /// Observe the run: its active sessions, their PRs, the code host, the
-    /// node's verdicts and attention. Folds what it sees into the run.
+    /// node's verdicts and attention. Folds what it sees into the run, and
+    /// collects what people did in its sessions (`interventions`).
     async fn observe(
         &self,
         root: &str,
         node: &wg::Node,
         run: &mut wg::Run,
         pass: u64,
+        interventions: &mut Vec<wg::PauseInfo>,
     ) -> Result<Observations> {
         let mut seen = Observations::at(self.now());
         let active: Vec<(u32, String)> = run
@@ -581,8 +617,11 @@ impl Reconciler {
                 view,
                 prs,
                 asks,
-                pending,
+                snapshot,
+                interrupt,
+                cancelled,
             } = self.follow(&session).await;
+            let pending = snapshot.as_ref().map(|s| s.asks.clone());
             let children = if view.missing {
                 None
             } else {
@@ -599,6 +638,19 @@ impl Reconciler {
             {
                 if let Some(children) = &children {
                     record_children(&mut payload, children);
+                }
+                if let Some(c) = cancelled {
+                    payload.last_turn_cancelled = c;
+                }
+                if let Some(snap) = &snapshot {
+                    payload.last_turn_cancelled |= snap.last_turn_cancelled;
+                    self.detect_in(&session, snap, &mut payload, interventions)
+                        .await;
+                }
+                let guard = payload.factory_interrupt_at.as_option().map(|t| t.seconds);
+                let now = self.now();
+                if interrupt && !guarded(guard, now.timestamp()) {
+                    interventions.push(pause_info("interrupt", "", &session, now, ""));
                 }
                 payload.status = if view.missing {
                     "missing".into()
@@ -792,7 +844,9 @@ impl Reconciler {
                         view: f.view.clone(),
                         prs: f.prs.clone(),
                         asks: Vec::new(),
-                        pending: None,
+                        snapshot: None,
+                        interrupt: false,
+                        cancelled: None,
                     };
                 }
                 Err(e) => tracing::warn!(session, "stream: {e}"),
@@ -809,6 +863,13 @@ impl Reconciler {
                     DriverEvent::TurnStarted => {
                         f.view.turns += 1;
                         f.view.idle_since = None;
+                        f.cancelled = Some(false);
+                        f.interrupted = false;
+                    }
+                    DriverEvent::Interrupted => f.interrupted = true,
+                    DriverEvent::TurnCancelled => {
+                        f.cancelled = Some(true);
+                        f.interrupt |= std::mem::take(&mut f.interrupted);
                     }
                     DriverEvent::Status(status) => {
                         if status == SessionStatus::Idle {
@@ -834,13 +895,13 @@ impl Reconciler {
             f.view.status,
             SessionStatus::Running | SessionStatus::Waiting
         );
-        let mut pending = None;
+        let mut snapshot = None;
         if f.stale || busy {
             match self.driver.snapshot(session).await {
                 Ok(snap) => {
                     let idle = snap.status == SessionStatus::Idle;
                     f.view.error = snap.error_text();
-                    f.view.status = snap.status;
+                    f.view.status = snap.status.clone();
                     f.view.turns = f.view.turns.max(snap.turns);
                     f.view.cost_usd = snap.cost_usd;
                     f.view.missing = false;
@@ -852,7 +913,7 @@ impl Reconciler {
                             f.asks.push(ask.clone());
                         }
                     }
-                    pending = Some(snap.asks);
+                    snapshot = Some(snap);
                 }
                 Err(Error::NotFound(_)) => f.view.missing = true,
                 Err(e) => tracing::warn!(session, "snapshot: {e}"),
@@ -872,7 +933,68 @@ impl Reconciler {
             view: f.view.clone(),
             prs: f.prs.clone(),
             asks: std::mem::take(&mut f.asks),
-            pending,
+            snapshot,
+            interrupt: std::mem::take(&mut f.interrupt),
+            cancelled: f.cancelled.take(),
+        }
+    }
+
+    /// What people did in the step's session `holder` and the sub-agents
+    /// that run under it, from their histories since the payload's
+    /// cursors: messages and interrupts that aren't the factory's, and a
+    /// stop or archive it didn't make.
+    async fn detect_in(
+        &self,
+        holder: &str,
+        snap: &SessionSnapshot,
+        payload: &mut wg::OmnigentSession,
+        found: &mut Vec<wg::PauseInfo>,
+    ) {
+        let now = self.now();
+        let author = snap.initial_author();
+        let guard = payload.factory_interrupt_at.as_option().map(|t| t.seconds);
+        found.extend(detect(
+            holder,
+            &snap.items,
+            author,
+            guard,
+            &mut payload.items_cursor,
+        ));
+        if snap.archived && !payload.archived {
+            found.push(pause_info("archive", "", holder, now, ""));
+        }
+        // A suspended sandbox's idle session may have no runner either:
+        // only a running one without a runner was stopped.
+        if !snap.runner_online
+            && !payload.stopped
+            && matches!(snap.status, SessionStatus::Running | SessionStatus::Waiting)
+        {
+            found.push(pause_info("stop", "", holder, now, ""));
+        }
+        // The sub-agents a person may have messaged are the ones running.
+        let busy: Vec<String> = payload
+            .children
+            .iter()
+            .filter(|c| !c.archived && (c.status == "running" || c.status == "waiting"))
+            .map(|c| c.session_id.clone())
+            .collect();
+        for id in busy {
+            let child = match self.driver.snapshot(&id).await {
+                Ok(child) => child,
+                Err(e) => {
+                    tracing::debug!(session = %id, "a sub-agent's snapshot: {e}");
+                    continue;
+                }
+            };
+            if let Some(c) = payload.children.iter_mut().find(|c| c.session_id == id) {
+                found.extend(detect(
+                    &id,
+                    &child.items,
+                    author,
+                    guard,
+                    &mut c.items_cursor,
+                ));
+            }
         }
     }
 
@@ -1608,6 +1730,21 @@ impl Reconciler {
                         continue;
                     }
                 }
+                (Some(wg::AttentionKind::ATTENTION_KIND_INTERVENTION), "resume") => {
+                    if let Err(e) = self.resume(root, &item.run).await {
+                        tracing::warn!(item = %item.r#ref, "resuming: {e}");
+                        continue;
+                    }
+                }
+                (Some(wg::AttentionKind::ATTENTION_KIND_INTERVENTION), "cancel") => {
+                    let mut run = self.factory.run(root, &item.run).await?;
+                    if runs::is_live(&run) {
+                        run.state = wg::RunState::RUN_STATE_CANCELED.into();
+                        run.error = "canceled after a person stepped in".into();
+                        run.pause = Default::default();
+                        self.interrupt_canceled(root, run).await?;
+                    }
+                }
                 (Some(wg::AttentionKind::ATTENTION_KIND_APPROVAL), "accept") => {
                     let state = self.factory.graph(root).await?;
                     if state.approved.as_deref() != Some(state.revision.as_str()) {
@@ -1716,6 +1853,7 @@ impl Reconciler {
         {
             payload.follow_ups += 1;
             payload.stopped = false;
+            payload.last_turn_cancelled = false;
             s.payload = payload::pack(&payload).into();
             run.updated_at = Timestamp::now().into();
             self.factory.put_run(&run, &self.who).await?;
@@ -1723,11 +1861,44 @@ impl Reconciler {
         Ok(())
     }
 
+    /// Let a paused run carry on. If its step's session's last turn was
+    /// cancelled (by the person's interrupt, or a declined ask), its runner
+    /// has no tools: it's stopped and told to carry on first, and that
+    /// message counts as a follow-up.
+    async fn resume(&self, root: &str, run_ref: &str) -> Result<()> {
+        let run = self.factory.run(root, run_ref).await?;
+        if run.state.as_known() != Some(wg::RunState::RUN_STATE_PAUSED) {
+            return Ok(());
+        }
+        let holder = run
+            .steps
+            .iter()
+            .rev()
+            .filter(|s| s.state.as_known() == Some(wg::StepState::STEP_STATE_ACTIVE))
+            .find_map(|s| executor::session_of(s).map(|p| (s.index, p)));
+        if let Some((index, payload)) = holder
+            && payload.last_turn_cancelled
+            && !payload.archived
+        {
+            self.restart(root, run_ref, index, &payload.session_id, RESUMED)
+                .await?;
+        }
+        let mut run = self.factory.run(root, run_ref).await?;
+        run.state = wg::RunState::RUN_STATE_WORKING.into();
+        run.pause = Default::default();
+        run.updated_at = Timestamp::now().into();
+        self.factory.put_run(&run, &self.who).await?;
+        tracing::info!(run = %run_ref, "resumed");
+        Ok(())
+    }
+
     /// A run has ended: its open asks are dismissed, since nobody is left
-    /// to answer them.
+    /// to answer them, and so is its intervention.
     async fn dismiss_asks(&self, root: &str, run: &wg::Run) -> Result<()> {
         for mut item in self.factory.attention(Some(root), false).await? {
-            if item.run != run.r#ref || ask_detail(&item).is_none() {
+            let intervention =
+                item.kind.as_known() == Some(wg::AttentionKind::ATTENTION_KIND_INTERVENTION);
+            if item.run != run.r#ref || (ask_detail(&item).is_none() && !intervention) {
                 continue;
             }
             item.resolved = true;
@@ -1741,6 +1912,76 @@ impl Reconciler {
         Ok(())
     }
 }
+
+/// What a person did in `session`'s history since `cursor`: a message
+/// that isn't the factory's (`author` sent the initial input), or an
+/// interrupt that isn't (with no factory interrupt in the minute before).
+/// Moves the cursor past what it read.
+fn detect(
+    session: &str,
+    items: &[SessionItem],
+    author: &str,
+    factory_interrupt: Option<i64>,
+    cursor: &mut String,
+) -> Vec<wg::PauseInfo> {
+    let start = items
+        .iter()
+        .position(|i| i.id == *cursor)
+        .map_or(0, |at| at + 1);
+    let mut found = Vec::new();
+    for item in &items[start..] {
+        if item.created_by == author {
+            continue;
+        }
+        let at = Utc
+            .timestamp_opt(item.created_at, 0)
+            .single()
+            .unwrap_or_default();
+        if item.text.starts_with(INTERRUPTED) {
+            if !guarded(factory_interrupt, item.created_at) {
+                found.push(pause_info("interrupt", &item.created_by, session, at, ""));
+            }
+        } else if item.user_authored && !item.text.starts_with("[System:") {
+            let detail: String = item.text.chars().take(120).collect();
+            found.push(pause_info(
+                "message",
+                &item.created_by,
+                session,
+                at,
+                &detail,
+            ));
+        }
+    }
+    if let Some(last) = items.last() {
+        last.id.clone_into(cursor);
+    }
+    found
+}
+
+/// Whether the factory interrupted in the minute before `at`.
+fn guarded(factory_interrupt: Option<i64>, at: i64) -> bool {
+    factory_interrupt.is_some_and(|f| f <= at && at - f <= 60)
+}
+
+fn pause_info(
+    signal: &str,
+    actor: &str,
+    session: &str,
+    at: DateTime<Utc>,
+    detail: &str,
+) -> wg::PauseInfo {
+    wg::PauseInfo {
+        signal: signal.into(),
+        actor: actor.into(),
+        session_id: session.into(),
+        at: timestamp(at).into(),
+        detail: detail.into(),
+        ..Default::default()
+    }
+}
+
+/// What a resumed run's restarted session is told.
+const RESUMED: &str = "An operator resumed the run; carry on with the task";
 
 /// How an ask answered outside the factory is resolved.
 const ANSWERED_ELSEWHERE: &str = "answered_elsewhere";

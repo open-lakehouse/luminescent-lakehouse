@@ -170,6 +170,7 @@ pub fn has_live_run(runs: &[wg::Run], node: &str) -> bool {
                 wg::RunState::RUN_STATE_QUEUED
                     | wg::RunState::RUN_STATE_WORKING
                     | wg::RunState::RUN_STATE_INPUT_REQUIRED
+                    | wg::RunState::RUN_STATE_PAUSED
             )
         )
     })
