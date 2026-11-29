@@ -4,19 +4,22 @@
 // edits made anywhere else. The watch reconnects when its stream ends, and
 // refetches what it may have missed meanwhile.
 
-import type { MessageInitShape, Registry } from "@bufbuild/protobuf";
+import type { JsonObject, MessageInitShape, Registry } from "@bufbuild/protobuf";
 import {
+  type Attention,
   type Edge,
   type GetSchemaResponse,
   type NodeSpec,
   type NodeSpecSchema,
   type Phase,
+  type PlacementChoiceSchema,
   payloadRegistry,
+  type Resolution,
   type Run,
   schemaRegistry,
 } from "@open-lakehouse/factory-client";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
 import { useFactoryClient } from "./context.js";
 
 export const keys = {
@@ -30,7 +33,14 @@ export const keys = {
   annotations: (root: string, node: string) =>
     ["factory", "graph", root, "annotations", node] as const,
   runs: (root: string) => ["factory", "graph", root, "runs"] as const,
+  run: (root: string, run: string) => ["factory", "graph", root, "run", run] as const,
+  attention: (root: string, includeResolved: boolean) =>
+    ["factory", "graph", root, "attention", includeResolved] as const,
+  placements: (root: string, choice: string) =>
+    ["factory", "graph", root, "placements", choice] as const,
   places: ["factory", "places"] as const,
+  repos: ["factory", "repos"] as const,
+  environments: ["factory", "environments"] as const,
 };
 
 function useSchemaResponse<T>(select: (r: GetSchemaResponse) => T) {
@@ -287,4 +297,158 @@ export function useGraphMutations(root: string | undefined) {
     onSettled,
   });
   return { createNode, updateNode, moveNode, deleteNode, addEdge, removeEdge, setPhase, approve };
+}
+
+/** One run of a graph (GetRun). Under the graph's keys, so its watch
+ * refetches it. */
+export function useRun(root: string | undefined, run: string | undefined) {
+  const client = useFactoryClient();
+  return useQuery({
+    queryKey: keys.run(root ?? "", run ?? ""),
+    queryFn: async () => (await client.getRun({ root: root ?? "", run: run ?? "" })).run,
+    enabled: !!root && !!run,
+  });
+}
+
+/** An attention item with the graph it's on: items don't name their root,
+ * and the views need it (an approval's diff, a link to a node or a run). */
+export interface InboxItem {
+  root: string;
+  item: Attention;
+}
+
+export interface AttentionOptions {
+  /** How often to refetch, since the inbox spans every graph and no one
+   * watch sees them all. 15 s by default. */
+  pollMs?: number;
+}
+
+/** The inbox: every graph's attention items (open ones, or every one with
+ * `includeResolved`), newest first. One ListAttention per graph, so each item
+ * knows its root, refetched on a timer and when the window regains focus. */
+export function useAttention(includeResolved: boolean, { pollMs = 15_000 }: AttentionOptions = {}) {
+  const client = useFactoryClient();
+  const graphs = useGraphs();
+  const roots = useMemo(
+    () => (graphs.data ?? []).flatMap((g) => (g.root?.ref ? [g.root.ref] : [])),
+    [graphs.data],
+  );
+  const inbox = useQueries({
+    queries: roots.map((root) => ({
+      queryKey: keys.attention(root, includeResolved),
+      queryFn: async () => (await client.listAttention({ root, includeResolved })).items,
+      refetchInterval: pollMs,
+      refetchOnWindowFocus: true,
+    })),
+    combine: (results) => {
+      const items: InboxItem[] = [];
+      results.forEach((r, i) => {
+        for (const item of r.data ?? []) items.push({ root: roots[i] as string, item });
+      });
+      const at = (x: InboxItem) => Number(x.item.createdAt?.seconds ?? 0n);
+      items.sort((a, b) => at(b) - at(a) || b.item.ref.localeCompare(a.item.ref));
+      return {
+        items,
+        isLoading: results.some((r) => r.isLoading),
+        error: results.find((r) => r.error)?.error ?? null,
+      };
+    },
+  });
+  return {
+    ...inbox,
+    isLoading: graphs.isLoading || inbox.isLoading,
+    error: graphs.error ?? inbox.error,
+  };
+}
+
+/** Resolving inbox items. `cancelRun` ends an item's run first, for the
+ * kinds whose cancel the reconciler doesn't act on (a stalled run, a review
+ * escalation). Each invalidates the item's graph. */
+export function useAttentionMutations() {
+  const client = useFactoryClient();
+  const qc = useQueryClient();
+  const settle = async (root: string) => {
+    await qc.invalidateQueries({ queryKey: keys.graph(root) });
+  };
+  return useMutation({
+    mutationFn: async (a: {
+      root: string;
+      ref: string;
+      resolution: Resolution;
+      comment: string;
+      content?: JsonObject;
+      /** Cancel this run (with the comment as the reason) before resolving. */
+      cancelRun?: string;
+    }) => {
+      if (a.cancelRun) await client.cancelRun({ run: a.cancelRun, reason: a.comment });
+      return (
+        await client.resolveAttention({
+          ref: a.ref,
+          resolution: a.resolution,
+          comment: a.comment,
+          content: a.content,
+        })
+      ).item;
+    },
+    onSettled: (_d, _e, a) => settle(a.root),
+  });
+}
+
+/** Pause, resume, retry and cancel a run of `root`. Each invalidates the
+ * graph, so the run and its inbox items refetch. */
+export function useRunMutations(root: string | undefined) {
+  const client = useFactoryClient();
+  const qc = useQueryClient();
+  const onSettled = async () => {
+    if (root) await qc.invalidateQueries({ queryKey: keys.graph(root) });
+  };
+  const pause = useMutation({
+    mutationFn: (a: { run: string; reason: string }) => client.pauseRun(a),
+    onSettled,
+  });
+  const resume = useMutation({
+    mutationFn: (run: string) => client.resumeRun({ run }),
+    onSettled,
+  });
+  const retry = useMutation({ mutationFn: (run: string) => client.retryRun({ run }), onSettled });
+  const cancel = useMutation({
+    mutationFn: (a: { run: string; reason: string }) => client.cancelRun(a),
+    onSettled,
+  });
+  return { pause, resume, retry, cancel };
+}
+
+/** The repos plans may target (ListRepos). */
+export function useRepos() {
+  const client = useFactoryClient();
+  return useQuery({
+    queryKey: keys.repos,
+    queryFn: async () => (await client.listRepos({})).repos,
+    staleTime: 60_000,
+  });
+}
+
+/** The environments sessions run in, and the registry's default. */
+export function useEnvironments() {
+  const client = useFactoryClient();
+  return useQuery({
+    queryKey: keys.environments,
+    queryFn: () => client.listEnvironments({}),
+    staleTime: 60_000,
+  });
+}
+
+/** Where each session of `root` would run under `choice` (a dry run of
+ * StartExecution's check). */
+export function usePlacements(
+  root: string | undefined,
+  choice: MessageInitShape<typeof PlacementChoiceSchema>,
+  enabled = true,
+) {
+  const client = useFactoryClient();
+  return useQuery({
+    queryKey: keys.placements(root ?? "", JSON.stringify(choice)),
+    queryFn: () => client.resolvePlacements({ root: root ?? "", choice }),
+    enabled: enabled && !!root,
+  });
 }

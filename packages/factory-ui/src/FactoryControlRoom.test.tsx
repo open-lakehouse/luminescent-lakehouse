@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { seedQueue } from "@open-lakehouse/factory-client/testing";
-import { cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { FactoryControlRoom } from "./FactoryControlRoom.js";
 import { renderWithFactory } from "./test-utils.js";
 
@@ -84,5 +84,23 @@ describe("FactoryControlRoom under a host's factory binding", () => {
     // The inspector's markdown fields are plain text areas until edited:
     // reading a node doesn't load Monaco.
     expect(r.getAllByRole("textbox").some((t) => t.tagName === "TEXTAREA")).toBe(true);
+  });
+
+  test("a node's run opens in the host's run view", async () => {
+    const opened: [string, string][] = [];
+    let root = "";
+    let node = "";
+    const r = renderWithFactory(
+      () => <FactoryControlRoom onOpenRun={(g, run) => opened.push([g, run])} />,
+      "demo",
+      ({ fake }) => {
+        root = [...fake.graphs.keys()][0] as string;
+        node = fake.graphs.get(root)?.runs[0]?.node ?? "";
+      },
+    );
+    fireEvent.click(await waitFor(() => r.getByTestId(`work-node-${node}`)));
+    const run = await waitFor(() => r.getByRole("region", { name: "Run" }));
+    fireEvent.click(within(run).getByRole("button", { name: "Open run" }));
+    expect(opened).toEqual([[root, "mem:run-1"]]);
   });
 });

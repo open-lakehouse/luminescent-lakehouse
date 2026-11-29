@@ -1,7 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { ChangeKind, createFactoryClient, KIND, Phase, TaskSchema } from "./index.js";
+import { Code, ConnectError } from "@connectrpc/connect";
+import {
+  ChangeKind,
+  createFactoryClient,
+  KIND,
+  Phase,
+  PlanSchema,
+  Resolution,
+  RunState,
+  TaskSchema,
+} from "./index.js";
 import { packPayload, unpackPayload } from "./kinds.js";
-import { createFakeFactory, createFakeFactoryFetch, seedQueue } from "./testing.js";
+import { createFakeFactory, createFakeFactoryFetch, seedInbox, seedQueue } from "./testing.js";
 import { createDefaultTransport } from "./transport.js";
 
 describe("the fake factory, through the client", () => {
@@ -96,5 +106,121 @@ describe("the fake's queue and watch controls", () => {
     fake.dropWatches();
     expect((await again.next()).done).toBe(true);
     expect(fake.watchCount).toBe(2);
+  });
+});
+
+describe("the fake's inbox, registries and run control", () => {
+  const setup = () => {
+    const h = createFakeFactory({ seed: "demo" });
+    const root = [...h.fake.graphs.keys()][0] as string;
+    return { ...h, root, seed: seedInbox(h.fake, root) };
+  };
+
+  test("lists open items, and resolved ones on request", async () => {
+    const { client, root, seed } = setup();
+    const open = (await client.listAttention({ root })).items.map((a) => a.ref);
+    expect(open).toContain(seed.questions);
+    expect(open).not.toContain(seed.proposalAdded);
+    const all = (await client.listAttention({ includeResolved: true })).items.map((a) => a.ref);
+    expect(all).toContain(seed.proposalAdded);
+  });
+
+  test("records a resolution with its content, once", async () => {
+    const { client, fake, seed } = setup();
+    const { item } = await client.resolveAttention({
+      ref: seed.questions,
+      resolution: Resolution.ACCEPT,
+      comment: "go",
+      content: { "Which backend?": "memory" },
+    });
+    expect(item?.resolution).toBe("accept");
+    expect(item?.resolvedBy).toBe("operator");
+    expect(item?.content).toEqual({ "Which backend?": "memory" });
+    expect(fake.resolutions).toEqual([
+      {
+        ref: seed.questions,
+        resolution: "accept",
+        comment: "go",
+        content: { "Which backend?": "memory" },
+      },
+    ]);
+    await expect(
+      client.resolveAttention({ ref: seed.questions, resolution: Resolution.DECLINE }),
+    ).rejects.toThrow("already resolved");
+  });
+
+  test("pauses, resumes, retries and cancels runs as the server does", async () => {
+    const { client, fake, seed } = setup();
+    await expect(client.pauseRun({ run: seed.runs.paused })).resolves.toBeDefined();
+    const resumed = (await client.resumeRun({ run: seed.runs.paused })).run;
+    expect(resumed?.state).toBe(RunState.WORKING);
+    await expect(client.resumeRun({ run: seed.runs.paused })).rejects.toThrow("isn't paused");
+    const paused = (await client.pauseRun({ run: seed.runs.paused, reason: "lunch" })).run;
+    expect(paused?.pause?.signal).toBe("operator");
+    expect(paused?.pause?.detail).toBe("lunch");
+    const retried = (await client.retryRun({ run: seed.runs.stalled })).run;
+    expect(retried?.retryRequested).not.toBe("");
+    const canceled = (await client.cancelRun({ run: seed.runs.stalled, reason: "stuck" })).run;
+    expect(canceled?.state).toBe(RunState.CANCELED);
+    expect(canceled?.error).toBe("stuck");
+    await expect(client.cancelRun({ run: seed.runs.stalled })).rejects.toThrow("isn't live");
+    const next = (await client.retryRun({ run: seed.runs.stalled })).run;
+    expect(next?.attempt).toBe(2);
+    expect(fake.runCalls.map((c) => c.method)).toEqual([
+      "pauseRun",
+      "resumeRun",
+      "resumeRun",
+      "pauseRun",
+      "retryRun",
+      "cancelRun",
+      "cancelRun",
+      "retryRun",
+    ]);
+  });
+
+  test("places a new plan's sessions and starts its approved revision", async () => {
+    const { client, fake } = createFakeFactory({ seed: "demo" });
+    const { repos } = await client.listRepos({});
+    const envs = await client.listEnvironments({});
+    expect(envs.defaultEnvironment).toBe("local");
+    const root =
+      (
+        await client.createNode({
+          kind: KIND.plan,
+          spec: { title: "P", payload: packPayload(PlanSchema, { repos: [repos[1]] }) },
+        })
+      ).node?.ref ?? "";
+    await client.createNode({
+      parent: root,
+      kind: KIND.task,
+      spec: { title: "T", payload: packPayload(TaskSchema, { repo: repos[1]?.slug }) },
+    });
+    // The private repo needs net:corp, which only `local` has.
+    const sandbox = await client.resolvePlacements({ root, choice: { environment: "sandbox" } });
+    expect(sandbox.placeable).toBe(true);
+    expect(sandbox.placements.map((p) => [p.role, p.environment])).toEqual([
+      ["executor", "local"],
+      ["reviewer", "local"],
+    ]);
+    expect(sandbox.placements[0]?.note).toContain("sandbox lacks net:corp");
+    const task = (await client.getGraph({ root })).graph?.nodes.find((n) => n.ref !== root);
+    const strict = await client.resolvePlacements({
+      root,
+      choice: { nodes: { [task?.ref ?? ""]: "sandbox" } },
+    });
+    expect(strict.placeable).toBe(false);
+    const { revision } = await client.getGraph({ root });
+    await expect(client.startExecution({ root, revision })).rejects.toThrow("approved");
+    await client.approveRevision({ root, rootHash: revision });
+    await client.startExecution({ root, revision, choice: { environment: "local" } });
+    expect(fake.executions).toHaveLength(1);
+    expect((await client.listRuns({ root })).runs.map((r) => r.node)).toEqual([task?.ref ?? ""]);
+  });
+
+  test("fails a method once when told to", async () => {
+    const { client, fake } = createFakeFactory({ seed: "demo" });
+    fake.failures.set("listRepos", new ConnectError("down", Code.Unavailable));
+    await expect(client.listRepos({})).rejects.toThrow("down");
+    await expect(client.listRepos({})).resolves.toBeDefined();
   });
 });

@@ -55,7 +55,7 @@ Stamping does four things:
 
 Add both tarballs at the same version, plus factory-ui's peers. List the
 `@open-lakehouse/*` tarballs again under `overrides`. factory-ui names its
-peers by version (`@open-lakehouse/factory-client@0.0.1`), and none of them
+peers by version (`@open-lakehouse/factory-client@0.0.2`), and none of them
 is on npm, so without an override the package manager looks for them in the
 registry and fails. This repository's root `package.json` does the same for
 host and ui-kit.
@@ -63,8 +63,8 @@ host and ui-kit.
 ```jsonc
 // package.json
 "dependencies": {
-  "@open-lakehouse/factory-client": "https://github.com/open-lakehouse/luminescent-lakehouse/releases/download/factory-v0.0.1/open-lakehouse-factory-client-0.0.1.tgz",
-  "@open-lakehouse/factory-ui": "https://github.com/open-lakehouse/luminescent-lakehouse/releases/download/factory-v0.0.1/open-lakehouse-factory-ui-0.0.1.tgz",
+  "@open-lakehouse/factory-client": "https://github.com/open-lakehouse/luminescent-lakehouse/releases/download/factory-v0.0.2/open-lakehouse-factory-client-0.0.2.tgz",
+  "@open-lakehouse/factory-ui": "https://github.com/open-lakehouse/luminescent-lakehouse/releases/download/factory-v0.0.2/open-lakehouse-factory-ui-0.0.2.tgz",
   // factory-ui's peers, at the versions its package.json names:
   "@open-lakehouse/host": "https://github.com/open-lakehouse/trestle/releases/download/host-v0.0.2/open-lakehouse-host-0.0.2.tgz",
   "@open-lakehouse/ui-kit": "https://github.com/open-lakehouse/trestle/releases/download/ui-kit-v0.0.3/open-lakehouse-ui-kit-0.0.3.tgz",
@@ -74,8 +74,8 @@ host and ui-kit.
   "react-dom": "^19.0.0"
 },
 "overrides": {
-  "@open-lakehouse/factory-client": "https://github.com/open-lakehouse/luminescent-lakehouse/releases/download/factory-v0.0.1/open-lakehouse-factory-client-0.0.1.tgz",
-  "@open-lakehouse/factory-ui": "https://github.com/open-lakehouse/luminescent-lakehouse/releases/download/factory-v0.0.1/open-lakehouse-factory-ui-0.0.1.tgz",
+  "@open-lakehouse/factory-client": "https://github.com/open-lakehouse/luminescent-lakehouse/releases/download/factory-v0.0.2/open-lakehouse-factory-client-0.0.2.tgz",
+  "@open-lakehouse/factory-ui": "https://github.com/open-lakehouse/luminescent-lakehouse/releases/download/factory-v0.0.2/open-lakehouse-factory-ui-0.0.2.tgz",
   "@open-lakehouse/host": "https://github.com/open-lakehouse/trestle/releases/download/host-v0.0.2/open-lakehouse-host-0.0.2.tgz",
   "@open-lakehouse/ui-kit": "https://github.com/open-lakehouse/trestle/releases/download/ui-kit-v0.0.3/open-lakehouse-ui-kit-0.0.3.tgz",
   "@open-lakehouse/editor": "https://github.com/open-lakehouse/mangrove/releases/download/editor-v0.0.2/open-lakehouse-editor-0.0.2.tgz"
@@ -85,7 +85,7 @@ host and ui-kit.
 To upgrade, change the version in every factory URL together. factory-ui's peer on
 factory-client is exact. Each release's notes list its changes.
 
-The host then binds the factory and renders the control room inside a
+The host then binds the factory and renders the views inside a
 `QueryClientProvider` and the host's `HostProvider`, as
 [`apps/factory/src/main.tsx`](../../apps/factory/src/main.tsx) does. The
 `factory` service binding is any `fetch` that reaches factory.v1's Connect
@@ -140,3 +140,32 @@ graph, so the place comes from `ListPlaces` (`usePlaces`), not from one graph's
 runs. The control room fetches it only while a run on screen waits, and polls
 it then, since runs in other graphs move the line.
 
+## The views
+
+Every view reaches the factory the same way, and each leaves navigation to the
+host through callbacks. Ones the host doesn't pass don't show.
+
+| Component | What it is | Callbacks |
+|---|---|---|
+| `FactoryControlRoom` | The plans, the plan as a graph or a diff, and the node inspector | `onOpenSession(session)`, `onOpenRun(root, run)` |
+| `Inbox` | Every graph's attention items, a card per kind with its resolutions and a comment ([operating.md](operating.md#where-the-control-room-reads-it)) | `onOpenRun(root, run)`, `onOpenNode(root, node)`, `onOpenSession(sessionId)` |
+| `RunView` | One run (`root`, `run`): stage, state and pause, steps and sub-agents, PRs, its place in line, and pause, resume, retry and cancel | `onOpenSession(sessionId)`, `onOpenNode(root, node)` |
+| `SubmitTask` | A one-task plan: the form, a review of where each session runs, then approve and start | `onSubmitted(root, task)`, `onOpenPlan(root)` |
+
+[`apps/factory/src/App.tsx`](../../apps/factory/src/App.tsx) routes them by
+the query string (`?plan=`, `?plan=&run=`, `?view=inbox`, `?view=new`).
+
+The inbox spans every graph, so it doesn't watch one. Attention items don't
+name their graph, so it calls `ListAttention` once per graph. Each item then
+knows its root, which the approval diff and the links need. It refetches every
+15 seconds (`pollMs`) and when the window regains focus. `RunView` watches its
+run's graph, like the control room.
+
+`SubmitTask` makes its calls in order: `CreateNode` for the plan, with the
+repo and budget, then for the task. The review screen shows
+`ResolvePlacements` on the new plan, since placements need the graph to exist.
+Confirming calls `ApproveRevision`, then `StartExecution`. If a call fails,
+the form names the step and resumes from it, with what the earlier steps made.
+From the review, Back edits the nodes it made, and Discard deletes the plan.
+A plan that's left halfway shows in the plans list as not approved or not
+started.
