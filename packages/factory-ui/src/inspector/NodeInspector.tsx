@@ -73,6 +73,8 @@ export interface NodeInspectorProps {
   /** Opens one of the run's Omnigent sessions in the host (the desktop's
    * Agent view); without it, a session links to its `uiUrl`, if it has one. */
   onOpenSession?: (session: OmnigentSession) => void;
+  /** Opens the node's run in the host (`RunView`). */
+  onOpenRun?: (run: string) => void;
 }
 
 /** The editable fields of a node, as a flat draft. */
@@ -218,6 +220,7 @@ export function NodeInspector({
   readOnly,
   onDeleted,
   onOpenSession,
+  onOpenRun,
 }: NodeInspectorProps) {
   const m = useGraphMutations(root);
   const annotations = useAnnotations(root, node.ref);
@@ -517,7 +520,9 @@ export function NodeInspector({
         </div>
       ) : null}
 
-      {run ? <RunSection run={run} places={places} onOpenSession={onOpenSession} /> : null}
+      {run ? (
+        <RunSection run={run} places={places} onOpenSession={onOpenSession} onOpenRun={onOpenRun} />
+      ) : null}
 
       <section aria-label="Annotations" className="flex flex-col gap-2 border-t pt-3">
         <h3 className="text-xs font-medium text-muted-foreground">Annotations</h3>
@@ -560,10 +565,12 @@ function RunSection({
   run,
   places,
   onOpenSession,
+  onOpenRun,
 }: {
   run: Run;
   places?: EnvironmentPlaces[];
   onOpenSession?: (session: OmnigentSession) => void;
+  onOpenRun?: (run: string) => void;
 }) {
   const prs = pullRequests(run);
   const queued = queuePlace(run, places);
@@ -576,6 +583,15 @@ function RunSection({
         </span>
         <span className="text-foreground">{stageLabel(run.stage)}</span>
         {run.costUsd ? <span className="ml-auto">{usd(run.costUsd)}</span> : null}
+        {onOpenRun ? (
+          <button
+            type="button"
+            className={run.costUsd ? "underline" : "ml-auto underline"}
+            onClick={() => onOpenRun(run.ref)}
+          >
+            Open run
+          </button>
+        ) : null}
       </h3>
       {queued ? (
         <p className="rounded-md border border-dashed p-2" data-testid="run-waiting">

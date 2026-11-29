@@ -42,6 +42,8 @@ export interface FactoryControlRoomProps {
   colorMode?: ColorMode;
   /** Opens a run's Omnigent session in the host (the desktop's Agent view). */
   onOpenSession?: (session: OmnigentSession) => void;
+  /** Opens a run in the host (`RunView`), from the inspector's run. */
+  onOpenRun?: (root: string, run: string) => void;
 }
 
 export function FactoryControlRoom(props: FactoryControlRoomProps) {
@@ -51,7 +53,13 @@ export function FactoryControlRoom(props: FactoryControlRoomProps) {
 
 type View = "plan" | "diff";
 
-function ControlRoom({ initialRoot, readOnly, colorMode, onOpenSession }: FactoryControlRoomProps) {
+function ControlRoom({
+  initialRoot,
+  readOnly,
+  colorMode,
+  onOpenSession,
+  onOpenRun,
+}: FactoryControlRoomProps) {
   const graphs = useGraphs();
   const schema = useSchema();
   const registry = usePayloadRegistry();
@@ -244,6 +252,7 @@ function ControlRoom({ initialRoot, readOnly, colorMode, onOpenSession }: Factor
             readOnly={readOnly}
             onDeleted={() => setSelected(undefined)}
             onOpenSession={onOpenSession}
+            onOpenRun={onOpenRun && root ? (run) => onOpenRun(root, run) : undefined}
           />
         ) : root && selected && view === "diff" ? (
           <NodeDiffPanel root={root} base={base} target={target} nodeKey={selected} />
