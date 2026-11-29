@@ -1172,3 +1172,325 @@ async fn a_retried_run_goes_to_the_back_of_the_line() {
     assert_eq!(first.state.as_known(), Some(wg::RunState::RUN_STATE_QUEUED));
     assert_eq!(waiting(&first).map(|w| w.0), Some("local".into()));
 }
+
+// --- accepted proposals ---------------------------------------------------
+
+/// An agent's proposal on `node`, as workgraph-mcp's `propose` raises it.
+async fn propose(f: &Factory, node: &str, draft: Option<wg::TaskDraft>) -> String {
+    f.raise_attention(
+        wg::Attention {
+            kind: wg::AttentionKind::ATTENTION_KIND_PROPOSAL.into(),
+            node: node.into(),
+            summary: "More work turned up".into(),
+            detail: pack(&wg::ProposalDetail {
+                text: "More work turned up.".into(),
+                draft: draft.into(),
+                ..Default::default()
+            })
+            .into(),
+            ..Default::default()
+        },
+        &Provenance::new("factory-executor", "workgraph-mcp"),
+    )
+    .await
+    .unwrap()
+    .r#ref
+}
+
+fn draft(title: &str, repo: &str) -> wg::TaskDraft {
+    wg::TaskDraft {
+        title: title.into(),
+        repo: repo.into(),
+        body: "Do the follow-up.".into(),
+        ..Default::default()
+    }
+}
+
+async fn item(f: &Factory, root: &str, r: &str) -> wg::Attention {
+    f.attention(Some(root), true)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|a| a.r#ref == r)
+        .unwrap()
+}
+
+/// The task an accepted proposal added, by its label.
+async fn added_by(f: &Factory, root: &str, item: &str) -> Option<wg::Node> {
+    f.graph(root)
+        .await
+        .unwrap()
+        .graph
+        .nodes
+        .into_iter()
+        .find(|n| {
+            n.metadata
+                .labels
+                .get(factory_core::proposal::LABEL)
+                .map(String::as_str)
+                == Some(item)
+        })
+}
+
+#[tokio::test]
+async fn an_accepted_draft_is_added_and_dispatched() {
+    let w = World::new().await;
+    let f = &w.factory;
+    let root = plan(f).await;
+    let t = add_task(f, &root, "Build it", REPO).await;
+    execute(f, &root).await;
+    let r = w.reconciler("r1");
+    r.pass().await.unwrap();
+
+    let p = propose(f, &t, Some(draft("Follow up", REPO))).await;
+    f.resolve_attention(&p, "accept", "", &who()).await.unwrap();
+    r.pass().await.unwrap();
+    let resolved = item(f, &root, &p).await;
+    assert!(resolved.applied);
+    let added = added_by(f, &root, &p).await.expect("the task is added");
+    let detail = factory_core::proposal::detail(&resolved).unwrap();
+    assert_eq!(detail.added, added.r#ref);
+    assert_eq!(added.spec.title, "Follow up");
+    assert_eq!(added.spec.body, "Do the follow-up.");
+    let state = f.graph(&root).await.unwrap();
+    let edges = &state.graph.edges;
+    for (kind, to) in [
+        (factory_core::schema::CHILD_OF, root.as_str()),
+        (factory_core::schema::BLOCKED_BY, t.as_str()),
+        (factory_core::schema::DISCOVERED_FROM, t.as_str()),
+    ] {
+        assert!(
+            edges
+                .iter()
+                .any(|e| e.kind == kind && e.from == added.r#ref && e.to == to),
+            "{kind} {to}: {edges:?}"
+        );
+    }
+
+    // The default policy accepts a task on a plan repo: no person is asked.
+    r.pass().await.unwrap();
+    let state = f.graph(&root).await.unwrap();
+    assert_eq!(state.approved.as_deref(), Some(state.revision.as_str()));
+    assert!(
+        attention(f, &root, wg::AttentionKind::ATTENTION_KIND_APPROVAL)
+            .await
+            .is_empty()
+    );
+    assert!(added_by(f, &root, &p).await.is_some(), "added once");
+    assert_eq!(
+        f.graph(&root).await.unwrap().graph.nodes.len(),
+        3,
+        "a later pass adds nothing more"
+    );
+
+    // It runs after the proposer.
+    let pr = "https://github.com/open-lakehouse/luminescent-lakehouse/pull/7";
+    w.driver.turn("sess-1");
+    w.driver.open_pr("sess-1", pr);
+    w.driver.idle("sess-1");
+    r.pass().await.unwrap();
+    assert!(
+        !f.runs(&root)
+            .await
+            .unwrap()
+            .iter()
+            .any(|x| x.node == added.r#ref)
+    );
+    let run = run_of(f, &root, &t).await;
+    verdict(f, &t, &run.r#ref, 1, true).await;
+    r.pass().await.unwrap();
+    w.host.update(pr, |p| p.checks = "passing".into());
+    r.pass().await.unwrap();
+    w.host.merge(pr);
+    r.pass().await.unwrap();
+    assert_eq!(phase(f, &t).await, wg::Phase::PHASE_DONE);
+    r.pass().await.unwrap();
+    assert_eq!(
+        run_of(f, &root, &added.r#ref).await.attempt,
+        1,
+        "dispatched"
+    );
+}
+
+#[tokio::test]
+async fn an_edited_draft_wins() {
+    let w = World::new().await;
+    let f = &w.factory;
+    let root = plan(f).await;
+    let t = add_task(f, &root, "Build it", REPO).await;
+    execute(f, &root).await;
+    let r = w.reconciler("r1");
+    r.pass().await.unwrap();
+
+    let p = propose(f, &t, Some(draft("Follow up", REPO))).await;
+    let edits: buffa_types::google::protobuf::Struct = serde_json::from_value(
+        serde_json::json!({ "title": "Follow up, smaller", "base_branch": "release" }),
+    )
+    .unwrap();
+    f.resolve_attention_with(&p, "accept", "", Some(edits), &who())
+        .await
+        .unwrap();
+    r.pass().await.unwrap();
+    let added = added_by(f, &root, &p).await.unwrap();
+    assert_eq!(added.spec.title, "Follow up, smaller");
+    let task: wg::Task = added
+        .spec
+        .payload
+        .as_option()
+        .unwrap()
+        .unpack_unchecked()
+        .unwrap();
+    assert_eq!(
+        (task.repo.as_str(), task.base_branch.as_str()),
+        (REPO, "release")
+    );
+}
+
+#[tokio::test]
+async fn a_draft_outside_the_plans_repos_asks_a_person() {
+    let w = World::new().await;
+    let f = &w.factory;
+    let root = plan(f).await;
+    let t = add_task(f, &root, "Build it", REPO).await;
+    execute(f, &root).await;
+    let r = w.reconciler("r1");
+    r.pass().await.unwrap();
+
+    let p = propose(f, &t, Some(draft("Elsewhere", OTHER))).await;
+    f.resolve_attention(&p, "accept", "", &who()).await.unwrap();
+    r.pass().await.unwrap();
+    r.pass().await.unwrap();
+    let added = added_by(f, &root, &p).await.expect("added, unapproved");
+    let approvals = attention(f, &root, wg::AttentionKind::ATTENTION_KIND_APPROVAL).await;
+    assert_eq!(approvals.len(), 1);
+    assert!(
+        approvals[0].summary.contains(OTHER),
+        "{}",
+        approvals[0].summary
+    );
+    let state = f.graph(&root).await.unwrap();
+    assert_ne!(state.approved.as_deref(), Some(state.revision.as_str()));
+    assert!(
+        !f.runs(&root)
+            .await
+            .unwrap()
+            .iter()
+            .any(|x| x.node == added.r#ref)
+    );
+}
+
+#[tokio::test]
+async fn a_proposal_without_a_draft_adds_nothing() {
+    let w = World::new().await;
+    let f = &w.factory;
+    let root = plan(f).await;
+    let t = add_task(f, &root, "Build it", REPO).await;
+    execute(f, &root).await;
+    let r = w.reconciler("r1");
+    r.pass().await.unwrap();
+    let nodes = f.graph(&root).await.unwrap().graph.nodes.len();
+
+    let text_only = propose(f, &t, None).await;
+    // An item raised before `ProposalDetail`.
+    let old = f
+        .raise_attention(
+            wg::Attention {
+                kind: wg::AttentionKind::ATTENTION_KIND_PROPOSAL.into(),
+                node: t.clone(),
+                summary: "Split it".into(),
+                detail: pack(&wg::ReconcileNote {
+                    text: "Split it.".into(),
+                    ..Default::default()
+                })
+                .into(),
+                ..Default::default()
+            },
+            &who(),
+        )
+        .await
+        .unwrap()
+        .r#ref;
+    for p in [&text_only, &old] {
+        f.resolve_attention(p, "accept", "", &who()).await.unwrap();
+    }
+    r.pass().await.unwrap();
+    assert_eq!(f.graph(&root).await.unwrap().graph.nodes.len(), nodes);
+    for (p, text) in [(&text_only, "More work turned up."), (&old, "Split it.")] {
+        let resolved = item(f, &root, p).await;
+        assert!(resolved.applied);
+        let detail = factory_core::proposal::detail(&resolved).unwrap();
+        assert_eq!(detail.outcome, "nothing to add");
+        assert_eq!(detail.text, text, "the text is kept");
+        assert!(detail.added.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_declined_amendment_isnt_asked_again() {
+    let w = World::new().await;
+    let f = &w.factory;
+    let root = plan(f).await;
+    add_task(f, &root, "Build it", REPO).await;
+    execute(f, &root).await;
+    let r = w.reconciler("r1");
+    r.pass().await.unwrap();
+
+    add_task(f, &root, "Elsewhere", OTHER).await;
+    r.pass().await.unwrap();
+    let approvals = attention(f, &root, wg::AttentionKind::ATTENTION_KIND_APPROVAL).await;
+    assert_eq!(approvals.len(), 1);
+    f.resolve_attention(&approvals[0].r#ref, "decline", "Not that repo.", &who())
+        .await
+        .unwrap();
+    for _ in 0..3 {
+        r.pass().await.unwrap();
+    }
+    assert_eq!(
+        attention(f, &root, wg::AttentionKind::ATTENTION_KIND_APPROVAL)
+            .await
+            .len(),
+        1,
+        "declined stays declined"
+    );
+
+    // The plan changes again: the new revision is asked about.
+    add_task(f, &root, "Sibling", REPO).await;
+    r.pass().await.unwrap();
+    let approvals = attention(f, &root, wg::AttentionKind::ATTENTION_KIND_APPROVAL).await;
+    assert_eq!(approvals.len(), 2);
+    assert_eq!(approvals.iter().filter(|a| !a.resolved).count(), 1);
+}
+
+#[tokio::test]
+async fn the_planner_hears_how_proposals_went() {
+    let w = World::new().await;
+    let f = &w.factory;
+    let (root, tasks, r) = planned(&w, &["Build it"]).await;
+    assert!(reports(&w, "sess-1").is_empty());
+
+    let accepted = propose(f, &tasks[0], Some(draft("Follow up", REPO))).await;
+    let declined = propose(f, &tasks[0], None).await;
+    f.resolve_attention(&accepted, "accept", "Do it next.", &who())
+        .await
+        .unwrap();
+    f.resolve_attention(&declined, "decline", "Not now.", &who())
+        .await
+        .unwrap();
+    r.pass().await.unwrap();
+    r.pass().await.unwrap();
+    let added = added_by(f, &root, &accepted).await.unwrap();
+    let sent = reports(&w, "sess-1");
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    for want in [
+        format!("proposal accepted: added the task {}", added.r#ref),
+        "Do it next.".into(),
+        "proposal declined".into(),
+        "Not now.".into(),
+    ] {
+        assert!(sent[0].contains(&want), "{want} not in {}", sent[0]);
+    }
+
+    // Reported once.
+    r.pass().await.unwrap();
+    assert_eq!(reports(&w, "sess-1").len(), 1);
+}

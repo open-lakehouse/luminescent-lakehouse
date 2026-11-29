@@ -533,12 +533,53 @@ async fn an_agent_reads_and_amends_its_plan() {
         (run.node.as_str(), run.r#ref.as_str())
     );
     assert_eq!(raised.summary, "Split this task.");
-    let detail: wg::ReconcileNote = raised
+    let detail: wg::ProposalDetail = raised
         .detail
-        .unpack_if(factory_core::schema::RECONCILE_NOTE)
+        .unpack_if(factory_core::schema::PROPOSAL_DETAIL)
         .unwrap()
         .unwrap();
     assert!(detail.text.contains("\"split\": 2"), "{}", detail.text);
+    assert!(detail.draft.as_option().is_none(), "no draft given");
+
+    // A draft is kept for accepting; one without a title is refused.
+    let drafted = call(
+        &client,
+        "propose",
+        json!({
+            "node": run.node, "summary": "Docs are missing.",
+            "draft": { "title": "Document the store", "repo": "o/r", "body": "Write it." }
+        }),
+    )
+    .await;
+    let drafted_ref = drafted["attention"].as_str().unwrap().to_owned();
+    let with_draft = served
+        .factory
+        .attention(Some(root), false)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|a| a.r#ref == drafted_ref)
+        .unwrap();
+    let draft = factory_core::proposal::detail(&with_draft)
+        .unwrap()
+        .draft
+        .into_option()
+        .unwrap();
+    assert_eq!(
+        (
+            draft.title.as_str(),
+            draft.repo.as_str(),
+            draft.body.as_str()
+        ),
+        ("Document the store", "o/r", "Write it.")
+    );
+    let err = call_err(
+        &client,
+        "propose",
+        json!({ "node": run.node, "summary": "x", "draft": { "repo": "o/r" } }),
+    )
+    .await;
+    assert!(err.contains("needs a `title`"), "{err}");
     // Its outcome reaches the agent through the item.
     served
         .factory

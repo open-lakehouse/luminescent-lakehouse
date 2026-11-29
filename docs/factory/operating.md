@@ -1,7 +1,7 @@
 # Operating runs: asks, sessions and people stepping in
 
-Status: the session lifecycle, asks and paused runs ([Work](#work) 1–3)
-are built; accepted proposals and the control room are design. [execution.md](execution.md) covers how a plan
+Status: the session lifecycle, asks, paused runs and accepted proposals
+([Work](#work) 1–4) are built; the control room is design. [execution.md](execution.md) covers how a plan
 runs. This doc covers what a person does while it runs, and what the factory
 does around them:
 
@@ -195,22 +195,28 @@ touches them only to restart a holder whose last turn was cancelled.
 
 ## Accepted proposals
 
-An agent's `propose` today records text, and accepting it changes nothing
-(#266). The design:
+An agent's `propose` used to record only text, and accepting it changed
+nothing (#266). Now:
 
 - `propose` takes an optional **task draft**: title, repo, body and base
-  branch. The `proposal` item's detail becomes `ProposalDetail{text, draft}`. Old
-  items, which have only the text, still read.
+  branch. The `proposal` item's detail is `ProposalDetail{text, draft}`. Old
+  items, whose detail is a `ReconcileNote`, read as the text alone.
 - **Accepting a proposal with a draft adds the task.** The reconciler
-  creates a Task node from the draft, or from the edited draft in the
-  resolution's `content`, under the proposer's parent and after the proposer's
-  node. That moves the plan's revision, so the amendment policies assess it as
-  usual. The default accepts a Task on one of the plan's repos, and the reconciler
-  approves the revision and dispatches the task. Accepting is the approval. A
-  Task on a repo outside the plan still raises an `approval`.
+  creates a Task node from the draft, or from the draft with the
+  resolution's `content` over it (its `title`, `repo`, `body` and
+  `base_branch` keys), under the proposer's parent and after the proposer's
+  node: `blocked_by` it, and `discovered_from` it. The task is labelled
+  `factory.proposal=<item>`, so a pass that fails halfway finds it instead of
+  adding a second one, and the item's `added` names it. That moves the plan's
+  revision, so the amendment policies assess it as usual. The default accepts
+  a Task on one of the plan's repos, and the reconciler approves the revision
+  and dispatches the task once the proposer is done. Accepting is the
+  approval. A Task on a repo outside the plan still raises an `approval`.
 - The new node and any comment go into the planner's next stage report, if
-  the plan has a planner. A declined proposal's comment goes there too.
-- Accepting a proposal with no draft adds nothing. The item says so.
+  the plan has a planner, through a `ProposalOutcome` annotated on the
+  proposer's node. A declined proposal's comment goes there too.
+- Accepting a proposal with no draft adds nothing. The item's `outcome` says
+  so ("nothing to add"), as it says why when the graph refuses a draft.
 
 ## API changes
 
@@ -223,7 +229,9 @@ An agent's `propose` today records text, and accepting it changes nothing
 | `Run` | `pause` (`PauseInfo`); `retry_requested`, the reason `RetryRun` gave for a live run, until the reconciler has ended it and queued the next |
 | `AttentionKind` | `INTERVENTION`, with `PauseInfo` as its detail |
 | `OmnigentSession` | `children` (`SubSession`), `stopped`, `archived`, `factory_interrupt_at`; `items_cursor` (on `SubSession` too: how far the history has been read for a person stepping in, so a restart or a resume doesn't read it again) and `last_turn_cancelled` |
-| `proposal` detail | `ProposalDetail{text, draft: TaskDraft}` |
+| `proposal` detail | `ProposalDetail{text, draft: TaskDraft, added, outcome}` |
+| amendment `approval` detail | `AmendmentDetail{revision, reasons}` |
+| annotations | `ProposalOutcome{attention, accepted, added, comment}` |
 | `factory.v1` | `PauseRun(run, reason)`, `ResumeRun(run)` |
 | `OmnigentDriver` | `resolve_ask` sends content, `stop`, `archive`, `children`, and the human-authored items since a cursor |
 | workgraph-mcp | `propose` takes `task` |
@@ -326,5 +334,7 @@ sessions that is its App principal.
 1–3 build on each other and land as one stack. 4 and 5 are their own PRs, and
 5 follows the rest.
 
-Hosted's own gaps go to Omnigent: a cancelled turn's runner loses its tools,
-and a tool call can't outlast the 300 s proxy timeout.
+Hosted's own gaps go to Omnigent: a cancelled turn's runner loses its tools
+([#273](https://github.com/open-lakehouse/luminescent-lakehouse/issues/273)),
+and a tool call can't outlast the 300 s proxy timeout
+([#274](https://github.com/open-lakehouse/luminescent-lakehouse/issues/274)).

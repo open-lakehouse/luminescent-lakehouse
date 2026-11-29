@@ -17,6 +17,8 @@ pub const GATE: &str = wg::Gate::TYPE_URL;
 
 pub const LEARNING: &str = wg::Learning::TYPE_URL;
 pub const RECONCILE_NOTE: &str = wg::ReconcileNote::TYPE_URL;
+pub const PROPOSAL_DETAIL: &str = wg::ProposalDetail::TYPE_URL;
+pub const PROPOSAL_OUTCOME: &str = wg::ProposalOutcome::TYPE_URL;
 pub const DECISION_OUTCOME: &str = wg::DecisionOutcome::TYPE_URL;
 
 /// The hierarchy: the only TREE edge kind, and the shape of the Merkle tree.

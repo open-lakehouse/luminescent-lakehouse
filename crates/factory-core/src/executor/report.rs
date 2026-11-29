@@ -21,7 +21,7 @@ use crate::registry::Registry;
 pub struct StageEvent {
     /// Stable across passes: `{run}:implemented`, `{run}:verdict:{step}`,
     /// `{run}:fixed:{round}`, `{run}:escalated`, `{run}:failed`,
-    /// `{run}:merged`, `learning:{annotation}`.
+    /// `{run}:merged`, `learning:{annotation}`, `proposal:{annotation}`.
     pub key: String,
     /// The node it happened on.
     pub node: String,
@@ -52,6 +52,13 @@ pub enum What {
         lesson: String,
         evidence: Vec<String>,
     },
+    /// A proposal on the node was resolved (a `ProposalOutcome`): accepted,
+    /// with the task it added, or declined, with the comment.
+    Proposal {
+        accepted: bool,
+        added: String,
+        comment: String,
+    },
 }
 
 /// Whether the plan's planner session hears about finished stages: the
@@ -80,7 +87,11 @@ pub fn events(cx: &ExecContext<'_>) -> Vec<StageEvent> {
         })
         .collect();
     let mut out = Vec::new();
-    for node in cx.graph.nodes.iter().filter(|n| n.r#ref != root) {
+    for node in &cx.graph.nodes {
+        if node.r#ref == root {
+            proposal_events(cx, node, &mut out);
+            continue;
+        }
         let mut runs: Vec<&wg::Run> = cx
             .runs
             .iter()
@@ -112,8 +123,37 @@ pub fn events(cx: &ExecContext<'_>) -> Vec<StageEvent> {
                 },
             });
         }
+        proposal_events(cx, node, &mut out);
     }
     out
+}
+
+/// The resolved proposals on `node`, the plan root included: a proposal can
+/// be raised on any item.
+fn proposal_events(cx: &ExecContext<'_>, node: &wg::Node, out: &mut Vec<StageEvent>) {
+    for a in cx
+        .seen
+        .annotations
+        .iter()
+        .filter(|a| a.node == node.r#ref && a.kind == wg::ProposalOutcome::TYPE_URL)
+    {
+        let Some(p) = a
+            .payload
+            .as_option()
+            .and_then(|p| p.unpack_unchecked::<wg::ProposalOutcome>().ok())
+        else {
+            continue;
+        };
+        out.push(StageEvent {
+            key: format!("proposal:{}", a.r#ref),
+            node: node.r#ref.clone(),
+            what: What::Proposal {
+                accepted: p.accepted,
+                added: p.added,
+                comment: p.comment,
+            },
+        });
+    }
 }
 
 fn run_events(run: &wg::Run, verdicts: &[(&str, wg::ReviewVerdict)], out: &mut Vec<StageEvent>) {
@@ -202,14 +242,10 @@ pub fn digest(cx: &ExecContext<'_>, events: &[&StageEvent]) -> String {
         }
     }
     for node in nodes {
-        let title = cx
-            .graph
-            .nodes
-            .iter()
-            .find(|n| n.r#ref == node)
-            .map(|n| n.spec.title.clone())
-            .unwrap_or_default();
-        out += &format!("\n## Task {node}\n\nTitle:\n\n{}", quote(&title));
+        let found = cx.graph.nodes.iter().find(|n| n.r#ref == node);
+        let title = found.map(|n| n.spec.title.clone()).unwrap_or_default();
+        let kind = found.map_or("Task", |n| crate::schema::short_kind(&n.kind));
+        out += &format!("\n## {kind} {node}\n\nTitle:\n\n{}", quote(&title));
         for e in events.iter().filter(|e| e.node == node) {
             out += &format!("\n- {}\n", label(&e.what));
             match &e.what {
@@ -227,6 +263,9 @@ pub fn digest(cx: &ExecContext<'_>, events: &[&StageEvent]) -> String {
                     if !evidence.is_empty() {
                         out += &format!("\n  Evidence:\n\n{}", quote(&evidence.join("\n")));
                     }
+                }
+                What::Proposal { comment, .. } if !comment.is_empty() => {
+                    out += &format!("\n  Comment:\n\n{}", quote(comment));
                 }
                 _ => {}
             }
@@ -261,6 +300,13 @@ fn label(what: &What) -> String {
         What::Failed { attempt, .. } => format!("attempt {attempt} stalled or failed"),
         What::Merged { .. } => "merged: the task is done".into(),
         What::Learning { .. } => "learning".into(),
+        What::Proposal {
+            accepted: true,
+            added,
+            ..
+        } if !added.is_empty() => format!("proposal accepted: added the task {added}"),
+        What::Proposal { accepted: true, .. } => "proposal accepted: nothing to add".into(),
+        What::Proposal { .. } => "proposal declined".into(),
     }
 }
 
@@ -402,6 +448,69 @@ mod tests {
             assert!(text.contains(want), "{want} not in {text}");
         }
         assert!(text.find("## Task t1") < text.find("## Task t2"));
+    }
+
+    #[test]
+    fn resolved_proposals_are_reported() {
+        let mut root = node(PLAN, &wg::Plan::default());
+        root.r#ref = "p".into();
+        let graph = wg::Graph {
+            root: "p".into(),
+            nodes: vec![
+                root.clone(),
+                task_node("t1", "One"),
+                task_node("t9", "Found"),
+            ],
+            ..Default::default()
+        };
+        let mut seen = Observations::at(Utc::now());
+        seen.annotations = vec![
+            annotation(
+                "a1",
+                "t1",
+                pack(&wg::ProposalOutcome {
+                    attention: "i1".into(),
+                    accepted: true,
+                    added: "t9".into(),
+                    ..Default::default()
+                }),
+            ),
+            annotation(
+                "a2",
+                "p",
+                pack(&wg::ProposalOutcome {
+                    attention: "i2".into(),
+                    comment: "not this quarter".into(),
+                    ..Default::default()
+                }),
+            ),
+        ];
+        let reg = Registry::from_yaml("{}").unwrap();
+        let ext = crate::Extensions::builtin();
+        let r = run(1, stage::FOLLOWING, vec![], &[]);
+        let cx = ExecContext {
+            graph: &graph,
+            runs: &[],
+            node: &root,
+            run: &r,
+            seen: &seen,
+            extensions: &ext,
+            registry: &reg,
+        };
+        let got = events(&cx);
+        let keys: Vec<&str> = got.iter().map(|e| e.key.as_str()).collect();
+        assert_eq!(keys, ["proposal:a2", "proposal:a1"]);
+        let all: Vec<&StageEvent> = got.iter().collect();
+        let text = digest(&cx, &all);
+        for want in [
+            "## Plan p",
+            "proposal declined",
+            "not this quarter",
+            "## Task t1",
+            "proposal accepted: added the task t9",
+        ] {
+            assert!(text.contains(want), "{want} not in {text}");
+        }
     }
 
     #[test]
