@@ -809,7 +809,10 @@ mod tests {
 
         // An archived child drops out of the list.
         fake.archive(&b).await.unwrap();
-        assert_eq!(ids(fake.children(&root).await.unwrap()), std::slice::from_ref(&a));
+        assert_eq!(
+            ids(fake.children(&root).await.unwrap()),
+            std::slice::from_ref(&a)
+        );
     }
 
     #[tokio::test]
