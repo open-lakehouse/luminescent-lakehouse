@@ -202,6 +202,44 @@ impl SessionClient {
         })?)
     }
 
+    /// A session's sub-agent sessions; with `descendants`, the whole subtree. Children aren't in
+    /// `ListSessions`, and an archived child drops out of this list.
+    pub async fn list_child_sessions(
+        &self,
+        request: &ListChildSessionsRequest,
+    ) -> Result<ChildSessionList> {
+        let formatted_path = format!(
+            "v1/sessions/{}/child_sessions",
+            encode_path_value(&request.session_id, false)
+        );
+        let mut url = self.base_url.join(&formatted_path)?;
+        if let Some(ref value) = request.limit {
+            url.query_pairs_mut()
+                .append_pair("limit", &value.to_string());
+        }
+        if let Some(ref value) = request.after {
+            url.query_pairs_mut()
+                .append_pair("after", &value.to_string());
+        }
+        if let Some(ref value) = request.order {
+            url.query_pairs_mut()
+                .append_pair("order", &value.to_string());
+        }
+        if let Some(ref value) = request.descendants {
+            url.query_pairs_mut()
+                .append_pair("descendants", &value.to_string());
+        }
+        let response = self.client.get(url).send().await?;
+        if !response.status().is_success() {
+            return Err(crate::codegen::error::parse_error_response(response).await);
+        }
+        let result = response.bytes().await?;
+        let options = ::buffa::json::JsonParseOptions::new().ignore_unknown_enum_values(true);
+        Ok(::buffa::json::with_json_parse_options(&options, || {
+            serde_json::from_slice(&result)
+        })?)
+    }
+
     /// Grant a user or group access to the session, or change their level (an upsert; the
     /// grantee is created if new). Needs manage access, which the owner holds. Whether a
     /// group's members see the session depends on the server's permission store resolving

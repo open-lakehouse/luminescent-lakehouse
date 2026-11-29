@@ -19,9 +19,9 @@ use serde_json::{Map, Value};
 use url::Url;
 
 use super::{
-    AgentRef, Ask, AskAction, Created, DetectedPr, DetectedPrs, DriverEvent, HarnessState,
-    HostInfo, OmnigentDriver, SLICE_KEY_HEADER, SessionRequest, SessionSnapshot, SessionStatus,
-    SliceKeys, Target,
+    AgentRef, Ask, AskAction, ChildSession, Created, DetectedPr, DetectedPrs, DriverEvent,
+    HarnessState, HostInfo, OmnigentDriver, SLICE_KEY_HEADER, SessionRequest, SessionSnapshot,
+    SessionStatus, SliceKeys, Target,
 };
 use crate::token::{StaticToken, TokenSource};
 use crate::{Error, Result};
@@ -429,6 +429,36 @@ pub fn snapshot(s: &api::Session) -> SessionSnapshot {
         branch: s.git_branch.clone(),
         asks,
         turns: turns(s),
+        // Unset without `include_liveness`: read as online, so an unknown
+        // isn't taken for a stop.
+        runner_online: s.runner_online.unwrap_or(true),
+        archived: s.archived,
+    }
+}
+
+/// A sub-agent's session as the factory sees it: busy is running, else its
+/// latest task's outcome.
+pub fn child(c: &api::ChildSessionSummary) -> ChildSession {
+    let status = if c.busy {
+        SessionStatus::Running
+    } else {
+        match c.current_task_status.as_deref() {
+            Some("failed") => SessionStatus::Failed,
+            Some("queued" | "in_progress") => SessionStatus::Running,
+            _ => SessionStatus::Idle,
+        }
+    };
+    let name = c
+        .agent_name
+        .clone()
+        .or_else(|| c.tool.clone())
+        .or_else(|| c.title.clone())
+        .unwrap_or_default();
+    ChildSession {
+        id: c.id.clone(),
+        parent: c.parent_session_id.clone(),
+        name,
+        status,
     }
 }
 
@@ -612,6 +642,25 @@ impl OmnigentDriver for OmnigentAdapter {
         self.on_session(session, |c| async move { c.interrupt(session).await })
             .await
             .map(drop)
+    }
+
+    async fn stop(&self, session: &str) -> Result<()> {
+        self.on_session(session, |c| async move { c.stop_session(session).await })
+            .await
+            .map(drop)
+    }
+
+    async fn archive(&self, session: &str) -> Result<()> {
+        self.on_session(session, |c| async move { c.archive(session).await })
+            .await
+            .map(drop)
+    }
+
+    async fn children(&self, session: &str) -> Result<Vec<ChildSession>> {
+        let found = self
+            .on_session(session, |c| async move { c.child_sessions(session).await })
+            .await?;
+        Ok(found.iter().map(child).collect())
     }
 
     async fn resolve_ask(

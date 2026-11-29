@@ -449,6 +449,58 @@ impl IntoFuture for ResolveElicitationBuilder {
     }
 }
 
+/// Builder for child sessions
+pub struct ListChildSessionsBuilder {
+    client: SessionClient,
+    request: ListChildSessionsRequest,
+}
+
+impl ListChildSessionsBuilder {
+    /// Create a new builder instance.
+    /// Obtain via the corresponding method on `SessionClient`.
+    pub(crate) fn new(client: SessionClient, session_id: impl Into<String>) -> Self {
+        let request = ListChildSessionsRequest {
+            session_id: session_id.into(),
+            ..Default::default()
+        };
+        Self { client, request }
+    }
+
+    /// At most 1000.
+    pub fn with_limit(mut self, limit: impl Into<Option<i32>>) -> Self {
+        self.request.limit = limit.into();
+        self
+    }
+
+    /// The `last_id` of the previous page.
+    pub fn with_after(mut self, after: impl Into<Option<String>>) -> Self {
+        self.request.after = after.into();
+        self
+    }
+
+    /// `asc` or `desc` (the default), by `created_at`.
+    pub fn with_order(mut self, order: impl Into<Option<String>>) -> Self {
+        self.request.order = order.into();
+        self
+    }
+
+    /// The whole subtree, not only the direct children.
+    pub fn with_descendants(mut self, descendants: impl Into<Option<bool>>) -> Self {
+        self.request.descendants = descendants.into();
+        self
+    }
+}
+
+impl IntoFuture for ListChildSessionsBuilder {
+    type Output = Result<ChildSessionList>;
+    type IntoFuture = BoxFut<'static, Self::Output>;
+    fn into_future(self) -> Self::IntoFuture {
+        let client = self.client;
+        let request = self.request;
+        Box::pin(async move { client.list_child_sessions(&request).await })
+    }
+}
+
 /// Builder for permission
 pub struct GrantPermissionBuilder {
     client: SessionClient,

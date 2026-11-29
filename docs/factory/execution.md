@@ -330,6 +330,7 @@ enum Action {
     StartSession { step: String, role: String, profile: String, prompt: String },
     SendMessage { step: u32, text: String },          // a follow-up turn
     SetStep { step: u32, state: StepState },
+    StopSession { step: u32 },                        // end its runner; a later message restarts it
     Wait { observed: String },                        // a gate's GateWait step
     SetStage(String),
     RaiseAttention { kind: AttentionKind, summary: String, step: Option<u32> },
@@ -590,7 +591,9 @@ node, run and step, so the canvas can badge the node too.
 The run-driving RPCs only write records: `StartExecution` records the
 execution (after refusing a revision that isn't the approved one, or a plan it
 can't place), `StartPlanning` and `StartRun` queue a run, `CancelRun` marks
-one canceled, `RetryRun` queues the next attempt, `ReportArtifact` merges a
+one canceled, `RetryRun` queues the next attempt (on a live run it sets
+`retry_requested`, and the reconciler interrupts and archives that attempt's
+sessions before it queues the next), `ReportArtifact` merges a
 PR group or release into a run, and `ResolveAttention` records a resolution.
 The reconciler acts on them, so the API works without one, and nothing is
 dispatched until one runs (`factory-server --omnigent-url …`).

@@ -324,6 +324,21 @@ pub struct SessionSnapshot {
     /// first, which isn't "done", and a follow-up message is done only once
     /// the turn it started has ended.
     pub turns: u32,
+    /// Whether a runner serves the session. False once it's stopped, until the
+    /// next message starts one.
+    pub runner_online: bool,
+    pub archived: bool,
+}
+
+/// A sub-agent's session under a step's session.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ChildSession {
+    pub id: String,
+    /// The session it was spawned from: the step's or another child's.
+    pub parent: String,
+    /// The sub-agent's name, e.g. `explore`.
+    pub name: String,
+    pub status: SessionStatus,
 }
 
 impl SessionSnapshot {
@@ -410,6 +425,15 @@ pub trait OmnigentDriver: Send + Sync + 'static {
     /// A user message: starts a turn, or queues behind the running one.
     async fn send(&self, session: &str, text: &str) -> Result<()>;
     async fn interrupt(&self, session: &str) -> Result<()>;
+    /// End the session's runner and keep its transcript; the next message
+    /// starts a new one. A child runs in its parent's runner, so stopping a
+    /// child changes nothing.
+    async fn stop(&self, session: &str) -> Result<()>;
+    /// Archive the session. An archived child drops out of
+    /// [`Self::children`].
+    async fn archive(&self, session: &str) -> Result<()>;
+    /// The session's unarchived descendants, parents before their children.
+    async fn children(&self, session: &str) -> Result<Vec<ChildSession>>;
     async fn resolve_ask(
         &self,
         session: &str,

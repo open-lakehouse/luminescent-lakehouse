@@ -5048,6 +5048,46 @@ pub struct OmnigentSession {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
     )]
     pub follow_ups: u32,
+    /// Its sub-agents' sessions, the whole subtree, refreshed whenever the
+    /// session is followed. A child stays listed once it's archived.
+    ///
+    /// Field 9: `children`
+    #[serde(
+        rename = "children",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub children: ::buffa::alloc::vec::Vec<SubSession>,
+    /// Whether the factory stopped its runner (`stop_session`) and hasn't
+    /// messaged it since.
+    ///
+    /// Field 10: `stopped`
+    #[serde(
+        rename = "stopped",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub stopped: bool,
+    /// Whether the factory archived it.
+    ///
+    /// Field 11: `archived`
+    #[serde(
+        rename = "archived",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub archived: bool,
+    /// When the factory last interrupted it.
+    ///
+    /// Field 12: `factory_interrupt_at`
+    #[serde(
+        rename = "factoryInterruptAt",
+        alias = "factory_interrupt_at",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub factory_interrupt_at: ::buffa::MessageField<
+        ::buffa_types::google::protobuf::Timestamp,
+    >,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -5063,6 +5103,10 @@ impl ::core::fmt::Debug for OmnigentSession {
             .field("ui_url", &self.ui_url)
             .field("parent_session_id", &self.parent_session_id)
             .field("follow_ups", &self.follow_ups)
+            .field("children", &self.children)
+            .field("stopped", &self.stopped)
+            .field("archived", &self.archived)
+            .field("factory_interrupt_at", &self.factory_interrupt_at)
             .finish()
     }
 }
@@ -5126,6 +5170,28 @@ impl ::buffa::Message for OmnigentSession {
         }
         if self.follow_ups != 0u32 {
             size += 1u32 + ::buffa::types::uint32_encoded_len(self.follow_ups) as u32;
+        }
+        for v in &self.children {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
+        if self.stopped {
+            size += 1u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+        }
+        if self.archived {
+            size += 1u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+        }
+        if self.factory_interrupt_at.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.factory_interrupt_at.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
@@ -5195,6 +5261,34 @@ impl ::buffa::Message for OmnigentSession {
             ::buffa::encoding::Tag::new(8u32, ::buffa::encoding::WireType::Varint)
                 .encode(buf);
             ::buffa::types::encode_uint32(self.follow_ups, buf);
+        }
+        for v in &self.children {
+            ::buffa::encoding::Tag::new(
+                    9u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+            v.write_to(__cache, buf);
+        }
+        if self.stopped {
+            ::buffa::encoding::Tag::new(10u32, ::buffa::encoding::WireType::Varint)
+                .encode(buf);
+            ::buffa::types::encode_bool(self.stopped, buf);
+        }
+        if self.archived {
+            ::buffa::encoding::Tag::new(11u32, ::buffa::encoding::WireType::Varint)
+                .encode(buf);
+            ::buffa::types::encode_bool(self.archived, buf);
+        }
+        if self.factory_interrupt_at.is_set() {
+            ::buffa::encoding::Tag::new(
+                    12u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+            self.factory_interrupt_at.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -5293,6 +5387,52 @@ impl ::buffa::Message for OmnigentSession {
                 }
                 self.follow_ups = ::buffa::types::decode_uint32(buf)?;
             }
+            9u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 9u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                let mut elem = ::core::default::Default::default();
+                ::buffa::Message::merge_length_delimited(&mut elem, buf, depth)?;
+                self.children.push(elem);
+            }
+            10u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 10u32,
+                        expected: 0u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                self.stopped = ::buffa::types::decode_bool(buf)?;
+            }
+            11u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 11u32,
+                        expected: 0u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                self.archived = ::buffa::types::decode_bool(buf)?;
+            }
+            12u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 12u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::Message::merge_length_delimited(
+                    self.factory_interrupt_at.get_or_insert_default(),
+                    buf,
+                    depth,
+                )?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, depth)?);
@@ -5309,6 +5449,10 @@ impl ::buffa::Message for OmnigentSession {
         self.ui_url.clear();
         self.parent_session_id.clear();
         self.follow_ups = 0u32;
+        self.children.clear();
+        self.stopped = false;
+        self.archived = false;
+        self.factory_interrupt_at = ::buffa::MessageField::none();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -5339,6 +5483,333 @@ pub const __OMNIGENT_SESSION_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::
     type_url: "type.googleapis.com/factory.workgraph.v1.OmnigentSession",
     to_json: ::buffa::type_registry::any_to_json::<OmnigentSession>,
     from_json: ::buffa::type_registry::any_from_json::<OmnigentSession>,
+    is_wkt: false,
+};
+/// A sub-agent's session under a step's session.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct SubSession {
+    /// Field 1: `session_id`
+    #[serde(
+        rename = "sessionId",
+        alias = "session_id",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub session_id: ::buffa::alloc::string::String,
+    /// The session it was spawned from: the step's, or another child's.
+    ///
+    /// Field 2: `parent_session_id`
+    #[serde(
+        rename = "parentSessionId",
+        alias = "parent_session_id",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub parent_session_id: ::buffa::alloc::string::String,
+    /// The sub-agent's name (`explore`).
+    ///
+    /// Field 3: `name`
+    #[serde(
+        rename = "name",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub name: ::buffa::alloc::string::String,
+    /// The last status seen, as on `OmnigentSession`.
+    ///
+    /// Field 4: `status`
+    #[serde(
+        rename = "status",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub status: ::buffa::alloc::string::String,
+    /// A deep link into the Omnigent UI.
+    ///
+    /// Field 5: `ui_url`
+    #[serde(
+        rename = "uiUrl",
+        alias = "ui_url",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub ui_url: ::buffa::alloc::string::String,
+    /// A child runs in its parent's runner: it's stopped when its root is.
+    ///
+    /// Field 6: `stopped`
+    #[serde(
+        rename = "stopped",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub stopped: bool,
+    /// Field 7: `archived`
+    #[serde(
+        rename = "archived",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub archived: bool,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for SubSession {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("SubSession")
+            .field("session_id", &self.session_id)
+            .field("parent_session_id", &self.parent_session_id)
+            .field("name", &self.name)
+            .field("status", &self.status)
+            .field("ui_url", &self.ui_url)
+            .field("stopped", &self.stopped)
+            .field("archived", &self.archived)
+            .finish()
+    }
+}
+impl SubSession {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/factory.workgraph.v1.SubSession";
+}
+impl ::buffa::DefaultInstance for SubSession {
+    fn default_instance() -> &'static Self {
+        static VALUE: ::buffa::__private::OnceBox<SubSession> = ::buffa::__private::OnceBox::new();
+        VALUE.get_or_init(|| ::buffa::alloc::boxed::Box::new(Self::default()))
+    }
+}
+impl ::buffa::MessageName for SubSession {
+    const PACKAGE: &'static str = "factory.workgraph.v1";
+    const NAME: &'static str = "SubSession";
+    const FULL_NAME: &'static str = "factory.workgraph.v1.SubSession";
+    const TYPE_URL: &'static str = "type.googleapis.com/factory.workgraph.v1.SubSession";
+}
+impl ::buffa::Message for SubSession {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// The result is a `u32`; the protobuf specification requires all
+    /// messages to fit within 2 GiB (2,147,483,647 bytes), so a
+    /// compliant message will never overflow this type.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u32;
+        if !self.session_id.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.session_id) as u32;
+        }
+        if !self.parent_session_id.is_empty() {
+            size
+                += 1u32
+                    + ::buffa::types::string_encoded_len(&self.parent_session_id) as u32;
+        }
+        if !self.name.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.name) as u32;
+        }
+        if !self.status.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.status) as u32;
+        }
+        if !self.ui_url.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.ui_url) as u32;
+        }
+        if self.stopped {
+            size += 1u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+        }
+        if self.archived {
+            size += 1u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u32;
+        size
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::bytes::BufMut,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.session_id.is_empty() {
+            ::buffa::encoding::Tag::new(
+                    1u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(&self.session_id, buf);
+        }
+        if !self.parent_session_id.is_empty() {
+            ::buffa::encoding::Tag::new(
+                    2u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(&self.parent_session_id, buf);
+        }
+        if !self.name.is_empty() {
+            ::buffa::encoding::Tag::new(
+                    3u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(&self.name, buf);
+        }
+        if !self.status.is_empty() {
+            ::buffa::encoding::Tag::new(
+                    4u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(&self.status, buf);
+        }
+        if !self.ui_url.is_empty() {
+            ::buffa::encoding::Tag::new(
+                    5u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(&self.ui_url, buf);
+        }
+        if self.stopped {
+            ::buffa::encoding::Tag::new(6u32, ::buffa::encoding::WireType::Varint)
+                .encode(buf);
+            ::buffa::types::encode_bool(self.stopped, buf);
+        }
+        if self.archived {
+            ::buffa::encoding::Tag::new(7u32, ::buffa::encoding::WireType::Varint)
+                .encode(buf);
+            ::buffa::types::encode_bool(self.archived, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        depth: u32,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 1u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::types::merge_string(&mut self.session_id, buf)?;
+            }
+            2u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 2u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::types::merge_string(&mut self.parent_session_id, buf)?;
+            }
+            3u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 3u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::types::merge_string(&mut self.name, buf)?;
+            }
+            4u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 4u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::types::merge_string(&mut self.status, buf)?;
+            }
+            5u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 5u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::types::merge_string(&mut self.ui_url, buf)?;
+            }
+            6u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 6u32,
+                        expected: 0u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                self.stopped = ::buffa::types::decode_bool(buf)?;
+            }
+            7u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 7u32,
+                        expected: 0u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                self.archived = ::buffa::types::decode_bool(buf)?;
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, depth)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.session_id.clear();
+        self.parent_session_id.clear();
+        self.name.clear();
+        self.status.clear();
+        self.ui_url.clear();
+        self.stopped = false;
+        self.archived = false;
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for SubSession {
+    const PROTO_FQN: &'static str = "factory.workgraph.v1.SubSession";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for SubSession {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __SUB_SESSION_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/factory.workgraph.v1.SubSession",
+    to_json: ::buffa::type_registry::any_to_json::<SubSession>,
+    from_json: ::buffa::type_registry::any_from_json::<SubSession>,
     is_wkt: false,
 };
 /// A step waiting on a gate node or on the run's PRs.
@@ -14566,6 +15037,17 @@ pub struct Run {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub waiting: ::buffa::MessageField<PlaceWait>,
+    /// Set by `RetryRun` on a live run: the reconciler interrupts and archives
+    /// its sessions, fails it with this reason, and queues the next attempt.
+    ///
+    /// Field 24: `retry_requested`
+    #[serde(
+        rename = "retryRequested",
+        alias = "retry_requested",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub retry_requested: ::buffa::alloc::string::String,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -14596,6 +15078,7 @@ impl ::core::fmt::Debug for Run {
             .field("error", &self.error)
             .field("executor_state", &self.executor_state)
             .field("waiting", &self.waiting)
+            .field("retry_requested", &self.retry_requested)
             .finish()
     }
 }
@@ -14737,6 +15220,11 @@ impl ::buffa::Message for Run {
             size
                 += 2u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
                     + inner_size;
+        }
+        if !self.retry_requested.is_empty() {
+            size
+                += 2u32
+                    + ::buffa::types::string_encoded_len(&self.retry_requested) as u32;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
@@ -14932,6 +15420,14 @@ impl ::buffa::Message for Run {
                 .encode(buf);
             ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
             self.waiting.write_to(__cache, buf);
+        }
+        if !self.retry_requested.is_empty() {
+            ::buffa::encoding::Tag::new(
+                    24u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(&self.retry_requested, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -15202,6 +15698,16 @@ impl ::buffa::Message for Run {
                     depth,
                 )?;
             }
+            24u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 24u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::types::merge_string(&mut self.retry_requested, buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, depth)?);
@@ -15233,6 +15739,7 @@ impl ::buffa::Message for Run {
         self.error.clear();
         self.executor_state = ::buffa::MessageField::none();
         self.waiting = ::buffa::MessageField::none();
+        self.retry_requested.clear();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -22340,6 +22847,29 @@ pub mod __buffa {
             ///
             /// Field 8: `follow_ups`
             pub follow_ups: u32,
+            /// Its sub-agents' sessions, the whole subtree, refreshed whenever the
+            /// session is followed. A child stays listed once it's archived.
+            ///
+            /// Field 9: `children`
+            pub children: ::buffa::RepeatedView<
+                'a,
+                super::super::__buffa::view::SubSessionView<'a>,
+            >,
+            /// Whether the factory stopped its runner (`stop_session`) and hasn't
+            /// messaged it since.
+            ///
+            /// Field 10: `stopped`
+            pub stopped: bool,
+            /// Whether the factory archived it.
+            ///
+            /// Field 11: `archived`
+            pub archived: bool,
+            /// When the factory last interrupted it.
+            ///
+            /// Field 12: `factory_interrupt_at`
+            pub factory_interrupt_at: ::buffa::MessageFieldView<
+                ::buffa_types::google::protobuf::__buffa::view::TimestampView<'a>,
+            >,
             pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
         }
         impl<'a> OmnigentSessionView<'a> {
@@ -22488,6 +23018,74 @@ pub mod __buffa {
                             }
                             view.follow_ups = ::buffa::types::decode_uint32(&mut cur)?;
                         }
+                        10u32 => {
+                            if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 10u32,
+                                    expected: 0u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.stopped = ::buffa::types::decode_bool(&mut cur)?;
+                        }
+                        11u32 => {
+                            if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 11u32,
+                                    expected: 0u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.archived = ::buffa::types::decode_bool(&mut cur)?;
+                        }
+                        12u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 12u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            if depth == 0 {
+                                return Err(::buffa::DecodeError::RecursionLimitExceeded);
+                            }
+                            let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                            match view.factory_interrupt_at.as_mut() {
+                                Some(existing) => existing._merge_into_view(sub, depth - 1)?,
+                                None => {
+                                    view.factory_interrupt_at = ::buffa::MessageFieldView::set(
+                                        ::buffa_types::google::protobuf::__buffa::view::TimestampView::_decode_depth(
+                                            sub,
+                                            depth - 1,
+                                        )?,
+                                    );
+                                }
+                            }
+                        }
+                        9u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 9u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            if depth == 0 {
+                                return Err(::buffa::DecodeError::RecursionLimitExceeded);
+                            }
+                            let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                            view.children
+                                .push(
+                                    super::super::__buffa::view::SubSessionView::_decode_depth(
+                                        sub,
+                                        depth - 1,
+                                    )?,
+                                );
+                        }
                         _ => {
                             ::buffa::encoding::skip_field_depth(tag, &mut cur, depth)?;
                             let span_len = before_tag.len() - cur.len();
@@ -22539,6 +23137,21 @@ pub mod __buffa {
                     ui_url: self.ui_url.to_string(),
                     parent_session_id: self.parent_session_id.to_string(),
                     follow_ups: self.follow_ups,
+                    children: self
+                        .children
+                        .iter()
+                        .map(|v| v.to_owned_from_source(__buffa_src))
+                        .collect(),
+                    stopped: self.stopped,
+                    archived: self.archived,
+                    factory_interrupt_at: match self.factory_interrupt_at.as_option() {
+                        Some(v) => {
+                            ::buffa::MessageField::<
+                                ::buffa_types::google::protobuf::Timestamp,
+                            >::some(v.to_owned_from_source(__buffa_src))
+                        }
+                        None => ::buffa::MessageField::none(),
+                    },
                     __buffa_unknown_fields: self
                         .__buffa_unknown_fields
                         .to_owned()
@@ -22597,6 +23210,28 @@ pub mod __buffa {
                     size
                         += 1u32
                             + ::buffa::types::uint32_encoded_len(self.follow_ups) as u32;
+                }
+                for v in &self.children {
+                    let __slot = __cache.reserve();
+                    let inner_size = v.compute_size(__cache);
+                    __cache.set(__slot, inner_size);
+                    size
+                        += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                            + inner_size;
+                }
+                if self.stopped {
+                    size += 1u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+                }
+                if self.archived {
+                    size += 1u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+                }
+                if self.factory_interrupt_at.is_set() {
+                    let __slot = __cache.reserve();
+                    let inner_size = self.factory_interrupt_at.compute_size(__cache);
+                    __cache.set(__slot, inner_size);
+                    size
+                        += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                            + inner_size;
                 }
                 size += self.__buffa_unknown_fields.encoded_len() as u32;
                 size
@@ -22674,6 +23309,40 @@ pub mod __buffa {
                         .encode(buf);
                     ::buffa::types::encode_uint32(self.follow_ups, buf);
                 }
+                for v in &self.children {
+                    ::buffa::encoding::Tag::new(
+                            9u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+                    v.write_to(__cache, buf);
+                }
+                if self.stopped {
+                    ::buffa::encoding::Tag::new(
+                            10u32,
+                            ::buffa::encoding::WireType::Varint,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_bool(self.stopped, buf);
+                }
+                if self.archived {
+                    ::buffa::encoding::Tag::new(
+                            11u32,
+                            ::buffa::encoding::WireType::Varint,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_bool(self.archived, buf);
+                }
+                if self.factory_interrupt_at.is_set() {
+                    ::buffa::encoding::Tag::new(
+                            12u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+                    self.factory_interrupt_at.write_to(__cache, buf);
+                }
                 self.__buffa_unknown_fields.write_to(buf);
             }
         }
@@ -22740,6 +23409,23 @@ pub mod __buffa {
                         }
                     }
                     __map.serialize_entry("followUps", &_W(self.follow_ups))?;
+                }
+                if !self.children.is_empty() {
+                    __map.serialize_entry("children", &*self.children)?;
+                }
+                if self.stopped {
+                    __map.serialize_entry("stopped", &self.stopped)?;
+                }
+                if self.archived {
+                    __map.serialize_entry("archived", &self.archived)?;
+                }
+                {
+                    if let ::core::option::Option::Some(__v) = self
+                        .factory_interrupt_at
+                        .as_option()
+                    {
+                        __map.serialize_entry("factoryInterruptAt", __v)?;
+                    }
                 }
                 __map.end()
             }
@@ -22897,6 +23583,45 @@ pub mod __buffa {
             pub fn follow_ups(&self) -> u32 {
                 self.0.reborrow().follow_ups
             }
+            /// Its sub-agents' sessions, the whole subtree, refreshed whenever the
+            /// session is followed. A child stays listed once it's archived.
+            ///
+            /// Field 9: `children`
+            #[must_use]
+            pub fn children(
+                &self,
+            ) -> &::buffa::RepeatedView<
+                '_,
+                super::super::__buffa::view::SubSessionView<'_>,
+            > {
+                &self.0.reborrow().children
+            }
+            /// Whether the factory stopped its runner (`stop_session`) and hasn't
+            /// messaged it since.
+            ///
+            /// Field 10: `stopped`
+            #[must_use]
+            pub fn stopped(&self) -> bool {
+                self.0.reborrow().stopped
+            }
+            /// Whether the factory archived it.
+            ///
+            /// Field 11: `archived`
+            #[must_use]
+            pub fn archived(&self) -> bool {
+                self.0.reborrow().archived
+            }
+            /// When the factory last interrupted it.
+            ///
+            /// Field 12: `factory_interrupt_at`
+            #[must_use]
+            pub fn factory_interrupt_at(
+                &self,
+            ) -> &::buffa::MessageFieldView<
+                ::buffa_types::google::protobuf::__buffa::view::TimestampView<'_>,
+            > {
+                &self.0.reborrow().factory_interrupt_at
+            }
         }
         impl ::core::convert::From<::buffa::OwnedView<OmnigentSessionView<'static>>>
         for OmnigentSessionOwnedView {
@@ -22921,6 +23646,532 @@ pub mod __buffa {
             type ViewHandle = OmnigentSessionOwnedView;
         }
         impl ::serde::Serialize for OmnigentSessionOwnedView {
+            fn serialize<__S: ::serde::Serializer>(
+                &self,
+                __s: __S,
+            ) -> ::core::result::Result<__S::Ok, __S::Error> {
+                ::serde::Serialize::serialize(&self.0, __s)
+            }
+        }
+        /// A sub-agent's session under a step's session.
+        #[derive(Clone, Debug, Default)]
+        pub struct SubSessionView<'a> {
+            /// Field 1: `session_id`
+            pub session_id: &'a str,
+            /// The session it was spawned from: the step's, or another child's.
+            ///
+            /// Field 2: `parent_session_id`
+            pub parent_session_id: &'a str,
+            /// The sub-agent's name (`explore`).
+            ///
+            /// Field 3: `name`
+            pub name: &'a str,
+            /// The last status seen, as on `OmnigentSession`.
+            ///
+            /// Field 4: `status`
+            pub status: &'a str,
+            /// A deep link into the Omnigent UI.
+            ///
+            /// Field 5: `ui_url`
+            pub ui_url: &'a str,
+            /// A child runs in its parent's runner: it's stopped when its root is.
+            ///
+            /// Field 6: `stopped`
+            pub stopped: bool,
+            /// Field 7: `archived`
+            pub archived: bool,
+            pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+        }
+        impl<'a> SubSessionView<'a> {
+            /// Decode from `buf`, enforcing a recursion depth limit for nested messages.
+            ///
+            /// Called by [`::buffa::MessageView::decode_view`] with [`::buffa::RECURSION_LIMIT`]
+            /// and by generated sub-message decode arms with `depth - 1`.
+            ///
+            /// **Not part of the public API.** Named with a leading underscore to
+            /// signal that it is for generated-code use only.
+            #[doc(hidden)]
+            pub fn _decode_depth(
+                buf: &'a [u8],
+                depth: u32,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                let mut view = Self::default();
+                view._merge_into_view(buf, depth)?;
+                ::core::result::Result::Ok(view)
+            }
+            /// Merge fields from `buf` into this view (proto merge semantics).
+            ///
+            /// Repeated fields append; singular fields last-wins; singular
+            /// MESSAGE fields merge recursively. Used by sub-message decode
+            /// arms when the same field appears multiple times on the wire.
+            ///
+            /// **Not part of the public API.**
+            #[doc(hidden)]
+            pub fn _merge_into_view(
+                &mut self,
+                buf: &'a [u8],
+                depth: u32,
+            ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+                let _ = depth;
+                #[allow(unused_variables)]
+                let view = self;
+                let mut cur: &'a [u8] = buf;
+                while !cur.is_empty() {
+                    let before_tag = cur;
+                    let tag = ::buffa::encoding::Tag::decode(&mut cur)?;
+                    match tag.field_number() {
+                        1u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 1u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.session_id = ::buffa::types::borrow_str(&mut cur)?;
+                        }
+                        2u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 2u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.parent_session_id = ::buffa::types::borrow_str(
+                                &mut cur,
+                            )?;
+                        }
+                        3u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 3u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.name = ::buffa::types::borrow_str(&mut cur)?;
+                        }
+                        4u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 4u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.status = ::buffa::types::borrow_str(&mut cur)?;
+                        }
+                        5u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 5u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.ui_url = ::buffa::types::borrow_str(&mut cur)?;
+                        }
+                        6u32 => {
+                            if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 6u32,
+                                    expected: 0u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.stopped = ::buffa::types::decode_bool(&mut cur)?;
+                        }
+                        7u32 => {
+                            if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 7u32,
+                                    expected: 0u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.archived = ::buffa::types::decode_bool(&mut cur)?;
+                        }
+                        _ => {
+                            ::buffa::encoding::skip_field_depth(tag, &mut cur, depth)?;
+                            let span_len = before_tag.len() - cur.len();
+                            view.__buffa_unknown_fields
+                                .push_raw(&before_tag[..span_len]);
+                        }
+                    }
+                }
+                ::core::result::Result::Ok(())
+            }
+        }
+        impl<'a> ::buffa::MessageView<'a> for SubSessionView<'a> {
+            type Owned = super::super::SubSession;
+            fn decode_view(
+                buf: &'a [u8],
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                Self::_decode_depth(buf, ::buffa::RECURSION_LIMIT)
+            }
+            fn decode_view_with_limit(
+                buf: &'a [u8],
+                depth: u32,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                Self::_decode_depth(buf, depth)
+            }
+            fn to_owned_message(&self) -> super::super::SubSession {
+                self.to_owned_from_source(None)
+            }
+            #[allow(clippy::useless_conversion, clippy::needless_update)]
+            fn to_owned_from_source(
+                &self,
+                __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+            ) -> super::super::SubSession {
+                #[allow(unused_imports)]
+                use ::buffa::alloc::string::ToString as _;
+                let _ = __buffa_src;
+                super::super::SubSession {
+                    session_id: self.session_id.to_string(),
+                    parent_session_id: self.parent_session_id.to_string(),
+                    name: self.name.to_string(),
+                    status: self.status.to_string(),
+                    ui_url: self.ui_url.to_string(),
+                    stopped: self.stopped,
+                    archived: self.archived,
+                    __buffa_unknown_fields: self
+                        .__buffa_unknown_fields
+                        .to_owned()
+                        .unwrap_or_default()
+                        .into(),
+                    ..::core::default::Default::default()
+                }
+            }
+        }
+        impl<'a> ::buffa::ViewEncode<'a> for SubSessionView<'a> {
+            #[allow(clippy::needless_borrow, clippy::let_and_return)]
+            fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+                #[allow(unused_imports)]
+                use ::buffa::Enumeration as _;
+                let mut size = 0u32;
+                if !self.session_id.is_empty() {
+                    size
+                        += 1u32
+                            + ::buffa::types::string_encoded_len(&self.session_id)
+                                as u32;
+                }
+                if !self.parent_session_id.is_empty() {
+                    size
+                        += 1u32
+                            + ::buffa::types::string_encoded_len(&self.parent_session_id)
+                                as u32;
+                }
+                if !self.name.is_empty() {
+                    size += 1u32 + ::buffa::types::string_encoded_len(&self.name) as u32;
+                }
+                if !self.status.is_empty() {
+                    size
+                        += 1u32
+                            + ::buffa::types::string_encoded_len(&self.status) as u32;
+                }
+                if !self.ui_url.is_empty() {
+                    size
+                        += 1u32
+                            + ::buffa::types::string_encoded_len(&self.ui_url) as u32;
+                }
+                if self.stopped {
+                    size += 1u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+                }
+                if self.archived {
+                    size += 1u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+                }
+                size += self.__buffa_unknown_fields.encoded_len() as u32;
+                size
+            }
+            #[allow(clippy::needless_borrow)]
+            fn write_to(
+                &self,
+                _cache: &mut ::buffa::SizeCache,
+                buf: &mut impl ::buffa::bytes::BufMut,
+            ) {
+                #[allow(unused_imports)]
+                use ::buffa::Enumeration as _;
+                if !self.session_id.is_empty() {
+                    ::buffa::encoding::Tag::new(
+                            1u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(&self.session_id, buf);
+                }
+                if !self.parent_session_id.is_empty() {
+                    ::buffa::encoding::Tag::new(
+                            2u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(&self.parent_session_id, buf);
+                }
+                if !self.name.is_empty() {
+                    ::buffa::encoding::Tag::new(
+                            3u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(&self.name, buf);
+                }
+                if !self.status.is_empty() {
+                    ::buffa::encoding::Tag::new(
+                            4u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(&self.status, buf);
+                }
+                if !self.ui_url.is_empty() {
+                    ::buffa::encoding::Tag::new(
+                            5u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(&self.ui_url, buf);
+                }
+                if self.stopped {
+                    ::buffa::encoding::Tag::new(
+                            6u32,
+                            ::buffa::encoding::WireType::Varint,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_bool(self.stopped, buf);
+                }
+                if self.archived {
+                    ::buffa::encoding::Tag::new(
+                            7u32,
+                            ::buffa::encoding::WireType::Varint,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_bool(self.archived, buf);
+                }
+                self.__buffa_unknown_fields.write_to(buf);
+            }
+        }
+        /// Serializes this view as protobuf JSON.
+        ///
+        /// Implicit-presence fields with default values are omitted, `required`
+        /// fields are always emitted, explicit-presence (`optional`) fields are
+        /// emitted only when set, bytes fields are base64-encoded, and enum
+        /// values are their proto name strings.
+        ///
+        /// This impl uses `serialize_map(None)` because the number of emitted
+        /// fields depends on default-omission rules; serializers that require
+        /// known map lengths (e.g. `bincode`) will return a runtime error.
+        /// Use the owned message type for those formats.
+        impl<'__a> ::serde::Serialize for SubSessionView<'__a> {
+            fn serialize<__S: ::serde::Serializer>(
+                &self,
+                __s: __S,
+            ) -> ::core::result::Result<__S::Ok, __S::Error> {
+                use ::serde::ser::SerializeMap as _;
+                let mut __map = __s.serialize_map(::core::option::Option::None)?;
+                if !::buffa::json_helpers::skip_if::is_empty_str(self.session_id) {
+                    __map.serialize_entry("sessionId", self.session_id)?;
+                }
+                if !::buffa::json_helpers::skip_if::is_empty_str(
+                    self.parent_session_id,
+                ) {
+                    __map.serialize_entry("parentSessionId", self.parent_session_id)?;
+                }
+                if !::buffa::json_helpers::skip_if::is_empty_str(self.name) {
+                    __map.serialize_entry("name", self.name)?;
+                }
+                if !::buffa::json_helpers::skip_if::is_empty_str(self.status) {
+                    __map.serialize_entry("status", self.status)?;
+                }
+                if !::buffa::json_helpers::skip_if::is_empty_str(self.ui_url) {
+                    __map.serialize_entry("uiUrl", self.ui_url)?;
+                }
+                if self.stopped {
+                    __map.serialize_entry("stopped", &self.stopped)?;
+                }
+                if self.archived {
+                    __map.serialize_entry("archived", &self.archived)?;
+                }
+                __map.end()
+            }
+        }
+        impl<'a> ::buffa::MessageName for SubSessionView<'a> {
+            const PACKAGE: &'static str = "factory.workgraph.v1";
+            const NAME: &'static str = "SubSession";
+            const FULL_NAME: &'static str = "factory.workgraph.v1.SubSession";
+            const TYPE_URL: &'static str = "type.googleapis.com/factory.workgraph.v1.SubSession";
+        }
+        impl<'v> ::buffa::DefaultViewInstance for SubSessionView<'v> {
+            fn default_view_instance<'a>() -> &'a Self
+            where
+                Self: 'a,
+            {
+                static VALUE: ::buffa::__private::OnceBox<SubSessionView<'static>> = ::buffa::__private::OnceBox::new();
+                VALUE
+                    .get_or_init(|| ::buffa::alloc::boxed::Box::new(
+                        <SubSessionView<'static>>::default(),
+                    ))
+            }
+        }
+        impl ::buffa::ViewReborrow for SubSessionView<'static> {
+            type Reborrowed<'b> = SubSessionView<'b>;
+            fn reborrow<'b>(this: &'b Self) -> &'b Self::Reborrowed<'b> {
+                this
+            }
+        }
+        /** Self-contained, `'static` owned view of a `SubSession` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`SubSessionView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`SubSessionView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+        #[derive(Clone, Debug)]
+        pub struct SubSessionOwnedView(::buffa::OwnedView<SubSessionView<'static>>);
+        impl SubSessionOwnedView {
+            /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+            ///
+            /// The view borrows directly from the buffer's data; the buffer is
+            /// retained inside the returned handle.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+            /// protobuf data.
+            pub fn decode(
+                bytes: ::buffa::bytes::Bytes,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                ::core::result::Result::Ok(
+                    SubSessionOwnedView(::buffa::OwnedView::decode(bytes)?),
+                )
+            }
+            /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+            /// max message size).
+            ///
+            /// # Errors
+            ///
+            /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+            /// exceeds the configured limits.
+            pub fn decode_with_options(
+                bytes: ::buffa::bytes::Bytes,
+                opts: &::buffa::DecodeOptions,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                ::core::result::Result::Ok(
+                    SubSessionOwnedView(
+                        ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+                    ),
+                )
+            }
+            /// Build from an owned message via an encode → decode round-trip.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`::buffa::DecodeError`] if the re-encoded bytes are
+            /// somehow invalid (should not happen for well-formed messages).
+            pub fn from_owned(
+                msg: &super::super::SubSession,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                ::core::result::Result::Ok(
+                    SubSessionOwnedView(::buffa::OwnedView::from_owned(msg)?),
+                )
+            }
+            /// Borrow the full [`SubSessionView`] with its lifetime tied to `&self`.
+            #[must_use]
+            pub fn view(&self) -> &SubSessionView<'_> {
+                self.0.reborrow()
+            }
+            /// Convert to the owned message type.
+            #[must_use]
+            pub fn to_owned_message(&self) -> super::super::SubSession {
+                self.0.to_owned_message()
+            }
+            /// The underlying bytes buffer.
+            #[must_use]
+            pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+                self.0.bytes()
+            }
+            /// Consume the handle, returning the underlying bytes buffer.
+            #[must_use]
+            pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+                self.0.into_bytes()
+            }
+            /// Field 1: `session_id`
+            #[must_use]
+            pub fn session_id(&self) -> &'_ str {
+                self.0.reborrow().session_id
+            }
+            /// The session it was spawned from: the step's, or another child's.
+            ///
+            /// Field 2: `parent_session_id`
+            #[must_use]
+            pub fn parent_session_id(&self) -> &'_ str {
+                self.0.reborrow().parent_session_id
+            }
+            /// The sub-agent's name (`explore`).
+            ///
+            /// Field 3: `name`
+            #[must_use]
+            pub fn name(&self) -> &'_ str {
+                self.0.reborrow().name
+            }
+            /// The last status seen, as on `OmnigentSession`.
+            ///
+            /// Field 4: `status`
+            #[must_use]
+            pub fn status(&self) -> &'_ str {
+                self.0.reborrow().status
+            }
+            /// A deep link into the Omnigent UI.
+            ///
+            /// Field 5: `ui_url`
+            #[must_use]
+            pub fn ui_url(&self) -> &'_ str {
+                self.0.reborrow().ui_url
+            }
+            /// A child runs in its parent's runner: it's stopped when its root is.
+            ///
+            /// Field 6: `stopped`
+            #[must_use]
+            pub fn stopped(&self) -> bool {
+                self.0.reborrow().stopped
+            }
+            /// Field 7: `archived`
+            #[must_use]
+            pub fn archived(&self) -> bool {
+                self.0.reborrow().archived
+            }
+        }
+        impl ::core::convert::From<::buffa::OwnedView<SubSessionView<'static>>>
+        for SubSessionOwnedView {
+            fn from(inner: ::buffa::OwnedView<SubSessionView<'static>>) -> Self {
+                SubSessionOwnedView(inner)
+            }
+        }
+        impl ::core::convert::From<SubSessionOwnedView>
+        for ::buffa::OwnedView<SubSessionView<'static>> {
+            fn from(wrapper: SubSessionOwnedView) -> Self {
+                wrapper.0
+            }
+        }
+        impl ::core::convert::AsRef<::buffa::OwnedView<SubSessionView<'static>>>
+        for SubSessionOwnedView {
+            fn as_ref(&self) -> &::buffa::OwnedView<SubSessionView<'static>> {
+                &self.0
+            }
+        }
+        impl ::buffa::HasMessageView for super::super::SubSession {
+            type View<'a> = SubSessionView<'a>;
+            type ViewHandle = SubSessionOwnedView;
+        }
+        impl ::serde::Serialize for SubSessionOwnedView {
             fn serialize<__S: ::serde::Serializer>(
                 &self,
                 __s: __S,
@@ -37762,6 +39013,11 @@ pub mod __buffa {
             pub waiting: ::buffa::MessageFieldView<
                 super::super::__buffa::view::PlaceWaitView<'a>,
             >,
+            /// Set by `RetryRun` on a live run: the reconciler interrupts and archives
+            /// its sessions, fails it with this reason, and queues the next attempt.
+            ///
+            /// Field 24: `retry_requested`
+            pub retry_requested: &'a str,
             pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
         }
         impl<'a> RunView<'a> {
@@ -38120,6 +39376,18 @@ pub mod __buffa {
                                 }
                             }
                         }
+                        24u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 24u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.retry_requested = ::buffa::types::borrow_str(&mut cur)?;
+                        }
                         15u32 => {
                             if tag.wire_type()
                                 != ::buffa::encoding::WireType::LengthDelimited
@@ -38266,6 +39534,7 @@ pub mod __buffa {
                         }
                         None => ::buffa::MessageField::none(),
                     },
+                    retry_requested: self.retry_requested.to_string(),
                     __buffa_unknown_fields: self
                         .__buffa_unknown_fields
                         .to_owned()
@@ -38415,6 +39684,12 @@ pub mod __buffa {
                     size
                         += 2u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
                             + inner_size;
+                }
+                if !self.retry_requested.is_empty() {
+                    size
+                        += 2u32
+                            + ::buffa::types::string_encoded_len(&self.retry_requested)
+                                as u32;
                 }
                 size += self.__buffa_unknown_fields.encoded_len() as u32;
                 size
@@ -38621,6 +39896,14 @@ pub mod __buffa {
                     ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
                     self.waiting.write_to(__cache, buf);
                 }
+                if !self.retry_requested.is_empty() {
+                    ::buffa::encoding::Tag::new(
+                            24u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(&self.retry_requested, buf);
+                }
                 self.__buffa_unknown_fields.write_to(buf);
             }
         }
@@ -38750,6 +40033,9 @@ pub mod __buffa {
                     if let ::core::option::Option::Some(__v) = self.waiting.as_option() {
                         __map.serialize_entry("waiting", __v)?;
                     }
+                }
+                if !::buffa::json_helpers::skip_if::is_empty_str(self.retry_requested) {
+                    __map.serialize_entry("retryRequested", self.retry_requested)?;
                 }
                 __map.end()
             }
@@ -39019,6 +40305,14 @@ pub mod __buffa {
                 super::super::__buffa::view::PlaceWaitView<'_>,
             > {
                 &self.0.reborrow().waiting
+            }
+            /// Set by `RetryRun` on a live run: the reconciler interrupts and archives
+            /// its sessions, fails it with this reason, and queues the next attempt.
+            ///
+            /// Field 24: `retry_requested`
+            #[must_use]
+            pub fn retry_requested(&self) -> &'_ str {
+                self.0.reborrow().retry_requested
             }
         }
         impl ::core::convert::From<::buffa::OwnedView<RunView<'static>>>
@@ -40140,6 +41434,7 @@ pub mod __buffa {
         reg.register_json_any(super::__STEP_JSON_ANY);
         reg.register_json_any(super::__RESOLVED_SESSION_SPEC_JSON_ANY);
         reg.register_json_any(super::__OMNIGENT_SESSION_JSON_ANY);
+        reg.register_json_any(super::__SUB_SESSION_JSON_ANY);
         reg.register_json_any(super::__GATE_WAIT_JSON_ANY);
         reg.register_json_any(super::__DECISION_RECORD_JSON_ANY);
         reg.register_json_any(super::__ARTIFACT_JSON_ANY);
@@ -40233,6 +41528,10 @@ pub use self::__buffa::view::ResolvedSessionSpecOwnedView;
 pub use self::__buffa::view::OmnigentSessionView;
 #[doc(inline)]
 pub use self::__buffa::view::OmnigentSessionOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::SubSessionView;
+#[doc(inline)]
+pub use self::__buffa::view::SubSessionOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::GateWaitView;
 #[doc(inline)]

@@ -272,8 +272,11 @@ fn key(run: &str, since: &Timestamp) -> (i64, i32, String) {
     (since.seconds, since.nanos, run.into())
 }
 
-/// Retry `run`: end it (canceled if it was live, otherwise as it is) and
-/// queue the node's next attempt with the same executor and overrides.
+/// Retry `run`. A live run is handed to the reconciler, which ends it
+/// (interrupts and archives its sessions, fails it with `reason`) and then
+/// queues the next attempt: the run comes back with `retry_requested` set.
+/// An ended run's next attempt, with the same executor and overrides, is
+/// queued now and comes back.
 pub async fn retry(
     factory: &Factory,
     root: &str,
@@ -282,9 +285,11 @@ pub async fn retry(
     provenance: &Provenance,
 ) -> Result<wg::Run> {
     if is_live(run) {
-        let mut ended = run.clone();
-        finish(&mut ended, wg::RunState::RUN_STATE_FAILED, reason);
-        factory.put_run(&ended, provenance).await?;
+        let mut asked = run.clone();
+        reason.clone_into(&mut asked.retry_requested);
+        asked.updated_at = Timestamp::now().into();
+        factory.put_run(&asked, provenance).await?;
+        return Ok(asked);
     }
     queue_run(
         factory,

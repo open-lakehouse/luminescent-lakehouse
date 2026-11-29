@@ -106,6 +106,9 @@ message Run {
   // Set while the run waits for a place in an environment whose every place
   // is taken (`Environment.max_sessions`); cleared when its session starts.
   PlaceWait waiting = 23;
+  // Set by `RetryRun` on a live run: the reconciler interrupts and archives
+  // its sessions, fails it with this reason, and queues the next attempt.
+  string retry_requested = 24;
 }
 
 // A run waiting for a place in a capped environment. Waiting runs get places

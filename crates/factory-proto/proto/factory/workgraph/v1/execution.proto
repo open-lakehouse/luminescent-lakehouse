@@ -244,6 +244,32 @@ message OmnigentSession {
   string parent_session_id = 7;
   // Turns sent into this session after the first (fix rounds).
   uint32 follow_ups = 8;
+  // Its sub-agents' sessions, the whole subtree, refreshed whenever the
+  // session is followed. A child stays listed once it's archived.
+  repeated SubSession children = 9;
+  // Whether the factory stopped its runner (`stop_session`) and hasn't
+  // messaged it since.
+  bool stopped = 10;
+  // Whether the factory archived it.
+  bool archived = 11;
+  // When the factory last interrupted it.
+  google.protobuf.Timestamp factory_interrupt_at = 12;
+}
+
+// A sub-agent's session under a step's session.
+message SubSession {
+  string session_id = 1;
+  // The session it was spawned from: the step's, or another child's.
+  string parent_session_id = 2;
+  // The sub-agent's name (`explore`).
+  string name = 3;
+  // The last status seen, as on `OmnigentSession`.
+  string status = 4;
+  // A deep link into the Omnigent UI.
+  string ui_url = 5;
+  // A child runs in its parent's runner: it's stopped when its root is.
+  bool stopped = 6;
+  bool archived = 7;
 }
 
 // A step waiting on a gate node or on the run's PRs.

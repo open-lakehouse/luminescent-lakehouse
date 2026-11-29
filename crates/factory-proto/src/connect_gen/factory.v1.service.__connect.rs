@@ -1863,7 +1863,9 @@ pub trait FactoryService: Send + Sync + 'static {
             > + Send + use<'a, Self>,
         >,
     > + Send;
-    /// Handle the RetryRun RPC.
+    /// On a live run, the reconciler ends it first (its sessions interrupted
+    /// and archived), then queues the next attempt: the run comes back with
+    /// `retry_requested`. On an ended run, the next attempt comes back.
     ///
     /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
     ///

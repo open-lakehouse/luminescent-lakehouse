@@ -359,6 +359,50 @@ impl OmnigentClient {
         self.post_event(session_id, "interrupt", Map::new()).await
     }
 
+    /// Stop the session's runner (`stop_session`, owner only). The transcript stays, and the
+    /// next message starts a new runner. A sub-agent's session runs in its parent's runner,
+    /// so stopping a child leaves it running.
+    pub async fn stop_session(&self, session_id: &str) -> Result<api::EventAck> {
+        self.post_event(session_id, "stop_session", Map::new())
+            .await
+    }
+
+    /// Archive the session (`PATCH {archived: true}`, owner only). An archived child drops
+    /// out of its parent's [`Self::child_sessions`].
+    pub async fn archive(&self, session_id: &str) -> Result<api::Session> {
+        self.sessions
+            .update_session(&api::UpdateSessionRequest {
+                session_id: session_id.to_owned(),
+                archived: Some(true),
+                ..Default::default()
+            })
+            .await
+    }
+
+    /// The session's sub-agent sessions, the whole subtree (`descendants=true`), all pages.
+    pub async fn child_sessions(&self, session_id: &str) -> Result<Vec<api::ChildSessionSummary>> {
+        let mut found = Vec::new();
+        let mut after = None;
+        loop {
+            let page = self
+                .sessions
+                .list_child_sessions(&api::ListChildSessionsRequest {
+                    session_id: session_id.to_owned(),
+                    limit: Some(CHILDREN_LIMIT),
+                    after: after.take(),
+                    order: Some("asc".into()),
+                    descendants: Some(true),
+                    ..Default::default()
+                })
+                .await?;
+            found.extend(page.data);
+            match (page.has_more, page.last_id) {
+                (true, Some(last)) => after = Some(last),
+                _ => return Ok(found),
+            }
+        }
+    }
+
     /// Answer a client-side tool call (`runtime: client`) with its result.
     pub async fn send_function_call_output(
         &self,
@@ -400,6 +444,8 @@ impl OmnigentClient {
 
 /// The largest page `GET /v1/sessions` serves.
 const LIST_LIMIT: i32 = 1000;
+/// The largest page `GET /v1/sessions/{id}/child_sessions` serves.
+const CHILDREN_LIMIT: i32 = 1000;
 /// The largest page `GET /v1/sessions/{id}/pull-requests` serves.
 const PULL_REQUESTS_LIMIT: i32 = 100;
 
