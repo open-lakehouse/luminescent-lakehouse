@@ -13,7 +13,7 @@ use factory_proto::workgraph::v1 as wg;
 use rmcp::ServiceExt;
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, ContentBlock,
-    ExtensionCapabilities, Implementation, ReadResourceRequestParams, ResourceContents,
+    ErrorCode, ExtensionCapabilities, Implementation, ReadResourceRequestParams, ResourceContents,
 };
 use rmcp::service::{RoleClient, RunningService};
 use rmcp::transport::StreamableHttpClientTransport;
@@ -207,16 +207,17 @@ async fn call_text(client: &Client, name: &str, args: Value) -> (String, Value) 
     (text, result.structured_content.expect("structured content"))
 }
 
-/// A call that fails as a tool error; returns its text.
+/// A call that fails on a domain error (not found, invalid, precondition,
+/// conflict): a JSON-RPC `-32602`, whose message the AI Gateway keeps, unlike
+/// an `isError` result's text. Returns the message.
 async fn call_err(client: &Client, name: &str, args: Value) -> String {
-    let result = try_call(client, name, args).await.unwrap();
-    assert_eq!(result.is_error, Some(true), "{name} should fail");
-    result
-        .content
-        .iter()
-        .filter_map(ContentBlock::as_text)
-        .map(|t| t.text.clone())
-        .collect()
+    match try_call(client, name, args).await {
+        Err(rmcp::ServiceError::McpError(error)) => {
+            assert_eq!(error.code, ErrorCode::INVALID_PARAMS, "{name}: {error:?}");
+            error.message.into_owned()
+        }
+        other => panic!("{name} should fail with a JSON-RPC error: {other:?}"),
+    }
 }
 
 /// The built-in tools every policy-allowed client sees.

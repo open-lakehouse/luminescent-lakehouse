@@ -315,8 +315,11 @@ environments:
   user", without the resolution's comment (#264). The design that fixes both
   is [operating.md](operating.md#answering-an-agents-question).
 - **Tool errors through the AI Gateway.** The gateway in front of `/mcp`
-  reports any tool error as "The external MCP tool failed", so an agent
-  can't tell a bad argument from an outage (#265).
+  replaces an `isError` result's text with "The external MCP tool failed".
+  So workgraph-mcp sends the errors an agent can fix as JSON-RPC errors,
+  whose message the gateway keeps
+  ([workgraph-mcp.md](workgraph-mcp.md#errors), #265). An internal error
+  still arrives as the gateway's text.
 - **Signed commits.** lakehouse-data's implementer publishes its commits
   through GitHub's API, which GitHub signs as the App (mangrove's ruleset
   requires signed commits). A stack layer, pushed by `gh stack`, is still

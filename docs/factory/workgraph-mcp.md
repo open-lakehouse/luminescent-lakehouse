@@ -418,6 +418,24 @@ tool elicits: an elicitation isn't a gate (lakehouse-data's
 `omnigent/docs/control-plane.md`, "Human gates stay in our UI"). A tool sees which
 client it serves in `ToolCall::client` (`factory_core::tool::Client`).
 
+### Errors
+
+A call that fails on something the caller can fix (a ref that isn't there,
+an argument or payload that's invalid, a precondition, a stale etag) fails
+as a JSON-RPC error: `-32602`, with the error's text as its message
+(`not found: olai:…`, `invalid: …`, `precondition failed: …`, `conflict: …`).
+An internal error is an `isError` result with its text, and the server logs it
+(`workgraph_mcp::tool_error`). The same goes for an extension's tools, so a
+handler returns a fixable failure as its `Err(factory_core::Error)`, not as
+`Ok(ToolOutput::error(…))`, whose text a gateway would replace.
+
+The split comes from the AI Gateway MCP service in front of a hosted `/mcp`
+([on Databricks](#agents-never-hold-a-credential-the-gateway-injects-it)).
+It replaces an `isError` result's text with its own "The external MCP tool
+failed. Check the tool input…", and passes a JSON-RPC error's message and a
+successful result through unchanged. Tried on staging, 2026-11-29 (#265).
+So the agent still sees what to fix.
+
 ## An extension's tools
 
 An extension adds tools as `ToolSpec`s: a name, a JSON Schema, hints, and a

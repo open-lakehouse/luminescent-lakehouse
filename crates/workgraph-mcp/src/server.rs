@@ -242,6 +242,25 @@ pub fn tool_result(output: ToolOutput) -> CallToolResult {
     result
 }
 
+/// A tool's failure on the wire.
+///
+/// A domain error (not found, already exists, invalid, precondition,
+/// conflict) is a JSON-RPC error, `-32602` with the error's text, because the
+/// AI Gateway in front of a hosted `/mcp` replaces an `isError` result's text
+/// with its own "The external MCP tool failed" and keeps a JSON-RPC error's
+/// message. The caller can then fix its call. An internal error stays an
+/// `isError` result: the caller can't fix it, and the server logs it.
+pub fn tool_error(err: CoreError) -> Result<CallToolResult, McpError> {
+    match err {
+        CoreError::NotFound(_)
+        | CoreError::AlreadyExists(_)
+        | CoreError::InvalidArgument(_)
+        | CoreError::FailedPrecondition(_)
+        | CoreError::Conflict(_) => Err(McpError::invalid_params(err.to_string(), None)),
+        CoreError::Internal(_) => Ok(tool_result(ToolOutput::error(err.to_string()))),
+    }
+}
+
 /// Whether the client behind this request declared the MCP Apps extension:
 /// in the request's `_meta` (the stateless protocol), else in its session's
 /// `initialize`.
@@ -316,23 +335,23 @@ impl ServerHandler for WorkgraphMcp {
                 .map(Value::Object)
                 .unwrap_or_else(|| json!({})),
         };
-        let output = match spec.handler.call(call).await {
-            Ok(output) => output,
+        let result = match spec.handler.call(call).await {
+            Ok(output) => Ok(tool_result(output)),
             Err(err) => {
                 if matches!(err, CoreError::Internal(_)) {
                     tracing::warn!(tool = %spec.name, actor = %caller.actor, %err, "tool failed");
                 }
-                ToolOutput::error(err.to_string())
+                tool_error(err)
             }
         };
         tracing::debug!(
             tool = %spec.name,
             actor = %caller.actor,
             role = %caller.role,
-            error = output.is_error,
+            error = result.as_ref().map_or(true, |r| r.is_error == Some(true)),
             "tool called"
         );
-        Ok(tool_result(output).into())
+        result.map(Into::into)
     }
 
     async fn list_resources(
@@ -373,5 +392,44 @@ impl ServerHandler for WorkgraphMcp {
             }])
             .into(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rmcp::model::ErrorCode;
+
+    use super::*;
+
+    fn text(result: &CallToolResult) -> String {
+        result
+            .content
+            .iter()
+            .filter_map(ContentBlock::as_text)
+            .map(|t| t.text.clone())
+            .collect()
+    }
+
+    #[test]
+    fn domain_errors_are_json_rpc_errors_with_their_text() {
+        for err in [
+            CoreError::NotFound("olai:nope".into()),
+            CoreError::AlreadyExists("olai:x".into()),
+            CoreError::invalid("unknown kind `Nope`"),
+            CoreError::precondition("a second parent"),
+            CoreError::Conflict("the item changed".into()),
+        ] {
+            let message = err.to_string();
+            let error = tool_error(err).expect_err(&message);
+            assert_eq!(error.code, ErrorCode::INVALID_PARAMS, "{message}");
+            assert_eq!(error.message, message);
+        }
+    }
+
+    #[test]
+    fn internal_errors_stay_tool_errors() {
+        let result = tool_error(CoreError::Internal("the store is down".into())).unwrap();
+        assert_eq!(result.is_error, Some(true));
+        assert_eq!(text(&result), "internal: the store is down");
     }
 }
