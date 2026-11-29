@@ -397,6 +397,7 @@ everything is reported.
 | stalled or failed | `{run}:failed` | the attempt failed, with its error |
 | merged | `{run}:merged` | the run completed: every PR merged |
 | learning | `learning:{annotation}` | a `Learning` annotated on any task |
+| proposal | `proposal:{annotation}` | a resolved proposal that added a task or has a comment: the `ProposalOutcome` the reconciler annotates on the item proposed on, the plan root included |
 
 The keys come from what's recorded, so a pass after a restart derives the
 same ones (`factory_core::executor::report`).
@@ -543,7 +544,9 @@ If every change is accepted, the reconciler approves the new revision itself
 (recorded as an `amendment` event) and the plan carries on: discovered work
 is dispatched like any other. If one is escalated, one `approval` item asks a
 person; the changed nodes stay `Drifted` until it's accepted, and the rest of
-the plan keeps running.
+the plan keeps running. The item's detail (`AmendmentDetail`) names the
+revision it's about: a declined one holds that revision, and isn't asked
+again until the plan changes again.
 
 The UI needs no code for an extension. It decodes payloads from `GetSchema`'s
 descriptors and shows them as property lists, labelled by the display names
@@ -562,7 +565,7 @@ Everything a person has to act on is an **`Attention`** item:
 | `stalled` | a run that stalled twice | retry, or drop the node |
 | `review_escalation` | K review rounds without a pass | take over the PR, or retry |
 | `budget` | spend reaching the plan's cap | raise the cap, or stop |
-| `proposal` | an agent's `propose` ([workgraph-mcp](workgraph-mcp.md#tools)) | accepting or declining it, with a comment; accepting one with a task draft adds the task as an amendment ([operating.md](operating.md#accepted-proposals)) |
+| `proposal` | an agent's `propose` ([workgraph-mcp](workgraph-mcp.md#tools)) | accepting or declining it, with a comment. Accepting one with a task draft (or with an edited one in `content`) adds the task as an amendment; accepting one without adds nothing, and the item says so. The outcome and the comment go to the plan's planner ([operating.md](operating.md#accepted-proposals)) |
 | `intervention` | a person messaged or interrupted one of a run's sessions, or paused the run | resume, or cancel the run ([operating.md](operating.md#a-person-steps-in-the-paused-run)) |
 
 `ListAttention` and `ResolveAttention` serve the inbox. An item carries its

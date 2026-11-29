@@ -1021,8 +1021,9 @@ pub fn proposed(
     client: &Client,
 ) -> String {
     let mut out = format!(
-        "Proposed as {} against revision {}. A person accepts or declines it; `item_read` on \
-         {} shows the outcome under `attention`.",
+        "Proposed as {} against revision {}. A person accepts or declines it; accepting a \
+         proposal with a draft adds its task. `item_read` on {} shows the outcome under \
+         `attention`.",
         code(attention),
         code(revision),
         code(node)
@@ -1096,6 +1097,8 @@ fn any_json(any: &buffa_types::google::protobuf::Any) -> Option<Value> {
         schema::GATE => as_json::<wg::Gate>(any),
         schema::LEARNING => as_json::<wg::Learning>(any),
         schema::RECONCILE_NOTE => as_json::<wg::ReconcileNote>(any),
+        schema::PROPOSAL_DETAIL => as_json::<wg::ProposalDetail>(any),
+        schema::PROPOSAL_OUTCOME => as_json::<wg::ProposalOutcome>(any),
         schema::DECISION_OUTCOME => as_json::<wg::DecisionOutcome>(any),
         wg::ReviewVerdict::TYPE_URL => as_json::<wg::ReviewVerdict>(any),
         _ => None,
@@ -1357,6 +1360,22 @@ pub fn item(state: &GraphState, node: &wg::Node, records: &ItemRecords<'_>) -> S
                 code(&a.r#ref),
                 one_line(&a.summary)
             );
+            if let Some(p) = factory_core::proposal::detail(a) {
+                if let Some(d) = p.draft.as_option() {
+                    let repo = if d.repo.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" in {}", code(&d.repo))
+                    };
+                    let _ = writeln!(out, "  - draft: {}{repo}", one_line(&d.title));
+                }
+                if !p.added.is_empty() {
+                    let _ = writeln!(out, "  - added the task {}", code(&p.added));
+                }
+                if !p.outcome.is_empty() {
+                    let _ = writeln!(out, "  - {}", one_line(&p.outcome));
+                }
+            }
         }
     }
     while out.ends_with("\n\n") {
@@ -1909,6 +1928,18 @@ mod tests {
             kind: wg::AttentionKind::ATTENTION_KIND_PROPOSAL.into(),
             node: n.r#ref.clone(),
             summary: "Split the core into two tasks".into(),
+            detail: payload::pack(&wg::ProposalDetail {
+                text: "Split the core into two tasks".into(),
+                draft: wg::TaskDraft {
+                    title: "Split out the store".into(),
+                    repo: "open-lakehouse/luminescent-lakehouse".into(),
+                    ..Default::default()
+                }
+                .into(),
+                added: "olai:t-9".into(),
+                ..Default::default()
+            })
+            .into(),
             resolved: true,
             resolution: "accept".into(),
             resolved_by: "operator".into(),

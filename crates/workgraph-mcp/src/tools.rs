@@ -210,12 +210,26 @@ fn graph() -> Vec<ToolSpec> {
             "Propose a change",
             "Propose a change to the plan that someone else decides on, instead of making it: \
              what to change and why. A person is asked to accept or decline it; the outcome \
-             shows under `attention` in `item_read`. Changes nothing in the plan.",
+             shows under `attention` in `item_read`. Proposing changes nothing in the plan. \
+             With a `draft`, accepting adds that task (as the person may have edited it) under \
+             `node`'s parent, after `node`, and it runs once the plan's amendment rules let it; \
+             without one, accepting adds nothing.",
             object(
                 json!({
                     "node": { "type": "string", "description": "The item the change concerns." },
                     "summary": { "type": "string", "description": "What to change and why (Markdown)." },
-                    "changes": { "description": "The change itself, structured, if it helps (items to add, fields to edit)." }
+                    "changes": { "description": "The change itself, structured, if it helps (items to add, fields to edit)." },
+                    "draft": {
+                        "type": "object",
+                        "description": "A task to add if the proposal is accepted.",
+                        "properties": {
+                            "title": { "type": "string" },
+                            "repo": { "type": "string", "description": "`owner/name`; one of the plan's repos, or a person approves it." },
+                            "body": { "type": "string", "description": "Markdown: what to do. It's the task's prompt." },
+                            "base_branch": { "type": "string", "description": "Empty for the repo's default branch." }
+                        },
+                        "required": ["title"]
+                    }
                 }),
                 &["node", "summary"],
             ),
@@ -307,6 +321,17 @@ pub(crate) fn opt_str<'a>(args: &'a Value, name: &str) -> Option<&'a str> {
     args.get(name)
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
+}
+
+/// A `propose` draft's string field: empty when it's left out.
+fn draft_str(draft: &Value, name: &str) -> Result<String> {
+    match draft.get(name) {
+        None | Some(Value::Null) => Ok(String::new()),
+        Some(Value::String(s)) => Ok(s.trim().to_owned()),
+        Some(_) => Err(Error::invalid(format!(
+            "the draft's `{name}` must be a string"
+        ))),
+    }
 }
 
 pub(crate) fn to_json(value: &impl serde::Serialize) -> Result<Value> {
@@ -684,6 +709,22 @@ impl Builtin {
             let pretty = serde_json::to_string_pretty(changes)?;
             text.push_str(&format!("\n\n```json\n{pretty}\n```"));
         }
+        let draft = match args.get("draft").filter(|d| !d.is_null()) {
+            Some(d) => {
+                let draft = wg::TaskDraft {
+                    title: draft_str(d, "title")?,
+                    repo: draft_str(d, "repo")?,
+                    body: draft_str(d, "body")?,
+                    base_branch: draft_str(d, "base_branch")?,
+                    ..Default::default()
+                };
+                if draft.title.trim().is_empty() {
+                    return Err(Error::invalid("a `draft` needs a `title`"));
+                }
+                Some(draft)
+            }
+            None => None,
+        };
         // TODO(cedar): whether the caller could have made the change itself
         // is the PDP's call; a proposal is always allowed.
         let item = call
@@ -694,8 +735,9 @@ impl Builtin {
                     node: node.into(),
                     run: call.caller.run.clone().unwrap_or_default(),
                     summary: summary.lines().next().unwrap_or(summary).into(),
-                    detail: payload::pack(&wg::ReconcileNote {
+                    detail: payload::pack(&wg::ProposalDetail {
                         text,
+                        draft: draft.clone().into(),
                         ..Default::default()
                     })
                     .into(),

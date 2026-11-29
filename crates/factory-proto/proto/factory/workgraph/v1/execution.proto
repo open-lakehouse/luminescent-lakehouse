@@ -367,8 +367,10 @@ enum AttentionKind {
   ATTENTION_KIND_BUDGET = 6;
   // A change an agent proposes instead of making it (workgraph-mcp's
   // `propose`). A person accepts or declines it, and the outcome reaches the
-  // agent through the item. Accepting applies nothing by itself: unlike an
-  // `approval`, it approves no revision.
+  // agent through the item. Its detail is a `ProposalDetail` (a
+  // `ReconcileNote` on older items). Accepting one with a task draft adds the
+  // task, as an amendment the plan's amendment policies assess; accepting
+  // one without adds nothing.
   ATTENTION_KIND_PROPOSAL = 7;
   // A person stepped into a run's session, or paused the run: the run is
   // paused, and its detail is the `PauseInfo`. Resolved with `resume` or
@@ -449,4 +451,39 @@ message AskQuestion {
 message AskOption {
   string label = 1;
   string description = 2;
+}
+
+// A `proposal` item's detail: what an agent proposes, and what came of it.
+message ProposalDetail {
+  // Markdown: what to change and why.
+  string text = 1;
+  // The task to add if it's accepted. A resolution's `content` may edit it:
+  // its keys (`title`, `repo`, `body`, `base_branch`) replace the draft's.
+  TaskDraft draft = 2;
+  // Set by the reconciler once accepted: the ref of the task it added.
+  string added = 3;
+  // Set by the reconciler when accepting added nothing ("nothing to add",
+  // or why the draft couldn't be added).
+  string outcome = 4;
+}
+
+// A task an agent proposes adding, after the item it proposes on and under
+// that item's parent.
+message TaskDraft {
+  string title = 1;
+  // `owner/name`; one of the plan's repos, or a person approves it.
+  string repo = 2;
+  // Markdown: the task's body, and its prompt.
+  string body = 3;
+  // Empty for the repo's default branch.
+  string base_branch = 4;
+}
+
+// The detail of the `approval` the reconciler raises for an amendment: the
+// revision it's about. Declining it holds that revision; a later one asks
+// again.
+message AmendmentDetail {
+  string revision = 1;
+  // Why each escalated change needs a person.
+  repeated string reasons = 2;
 }

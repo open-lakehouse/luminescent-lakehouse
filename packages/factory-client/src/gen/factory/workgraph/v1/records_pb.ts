@@ -19,7 +19,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file factory/workgraph/v1/records.proto.
  */
 export const file_factory_workgraph_v1_records: GenFile = /*@__PURE__*/
-  fileDesc("CiJmYWN0b3J5L3dvcmtncmFwaC92MS9yZWNvcmRzLnByb3RvEhRmYWN0b3J5LndvcmtncmFwaC52MSLCAQoKQW5ub3RhdGlvbhILCgNyZWYYASABKAkSDAoEbm9kZRgCIAEoCRIMCgRraW5kGAMgASgJEiUKB3BheWxvYWQYBCABKAsyFC5nb29nbGUucHJvdG9idWYuQW55EjQKCnByb3ZlbmFuY2UYBSABKAsyIC5mYWN0b3J5LndvcmtncmFwaC52MS5Qcm92ZW5hbmNlEi4KCmNyZWF0ZWRfYXQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIiwKCExlYXJuaW5nEg4KBmxlc3NvbhgBIAEoCRIQCghldmlkZW5jZRgCIAMoCSIdCg1SZWNvbmNpbGVOb3RlEgwKBHRleHQYASABKAkiSgoNUmV2aWV3VmVyZGljdBILCgNydW4YASABKAkSDAoEc3RlcBgCIAEoDRIMCgRwYXNzGAMgASgIEhAKCGZpbmRpbmdzGAQgASgJIjQKD0RlY2lzaW9uT3V0Y29tZRIOCgZvcHRpb24YASABKAkSEQoJcmF0aW9uYWxlGAIgASgJItwFCgNSdW4SCwoDcmVmGAEgASgJEgwKBG5vZGUYAiABKAkSDwoHYXR0ZW1wdBgDIAEoDRItCgVzdGF0ZRgEIAEoDjIeLmZhY3Rvcnkud29ya2dyYXBoLnYxLlJ1blN0YXRlEhIKCnNlc3Npb25faWQYBSABKAkSMAoMbGVhc2VfZXhwaXJ5GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBITCgtwcm9tcHRfbmFtZRgHIAEoCRIWCg5wcm9tcHRfdmVyc2lvbhgIIAEoCRIQCgh0cmFjZV9pZBgJIAEoCRIuCgpjcmVhdGVkX2F0GAogASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgp1cGRhdGVkX2F0GAsgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIQCghleGVjdXRvchgMIAEoCRINCgVzdGFnZRgNIAEoCRIQCghyZXZpc2lvbhgOIAEoCRIpCgVzdGVwcxgPIAMoCzIaLmZhY3Rvcnkud29ya2dyYXBoLnYxLlN0ZXASMQoJYXJ0aWZhY3RzGBAgAygLMh4uZmFjdG9yeS53b3JrZ3JhcGgudjEuQXJ0aWZhY3QSEAoIY29zdF91c2QYESABKAESFAoMbGVhc2VfaG9sZGVyGBIgASgJEhMKC2Vudmlyb25tZW50GBMgASgJEg8KB3Byb2ZpbGUYFCABKAkSDQoFZXJyb3IYFSABKAkSLAoOZXhlY3V0b3Jfc3RhdGUYFiABKAsyFC5nb29nbGUucHJvdG9idWYuQW55EjAKB3dhaXRpbmcYFyABKAsyHy5mYWN0b3J5LndvcmtncmFwaC52MS5QbGFjZVdhaXQSFwoPcmV0cnlfcmVxdWVzdGVkGBggASgJEi4KBXBhdXNlGBkgASgLMh8uZmFjdG9yeS53b3JrZ3JhcGgudjEuUGF1c2VJbmZvInYKCVBhdXNlSW5mbxIOCgZzaWduYWwYASABKAkSDQoFYWN0b3IYAiABKAkSEgoKc2Vzc2lvbl9pZBgDIAEoCRImCgJhdBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDgoGZGV0YWlsGAUgASgJIksKCVBsYWNlV2FpdBITCgtlbnZpcm9ubWVudBgBIAEoCRIpCgVzaW5jZRgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAifAoOUGxhbm5lclJlcG9ydHMSEAoIcmVwb3J0ZWQYASADKAkSDwoHcGVuZGluZxgCIAMoCRIMCgRzdGVwGAMgASgNEgwKBHR1cm4YBCABKA0SKwoHc2VudF9hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAqzQEKCFJ1blN0YXRlEhkKFVJVTl9TVEFURV9VTlNQRUNJRklFRBAAEhQKEFJVTl9TVEFURV9RVUVVRUQQARIVChFSVU5fU1RBVEVfV09SS0lORxACEhwKGFJVTl9TVEFURV9JTlBVVF9SRVFVSVJFRBADEhcKE1JVTl9TVEFURV9DT01QTEVURUQQBBIUChBSVU5fU1RBVEVfRkFJTEVEEAUSFgoSUlVOX1NUQVRFX0NBTkNFTEVEEAYSFAoQUlVOX1NUQVRFX1BBVVNFRBAHYgZwcm90bzM", [file_factory_workgraph_v1_execution, file_factory_workgraph_v1_graph, file_google_protobuf_any, file_google_protobuf_timestamp]);
+  fileDesc("CiJmYWN0b3J5L3dvcmtncmFwaC92MS9yZWNvcmRzLnByb3RvEhRmYWN0b3J5LndvcmtncmFwaC52MSLCAQoKQW5ub3RhdGlvbhILCgNyZWYYASABKAkSDAoEbm9kZRgCIAEoCRIMCgRraW5kGAMgASgJEiUKB3BheWxvYWQYBCABKAsyFC5nb29nbGUucHJvdG9idWYuQW55EjQKCnByb3ZlbmFuY2UYBSABKAsyIC5mYWN0b3J5LndvcmtncmFwaC52MS5Qcm92ZW5hbmNlEi4KCmNyZWF0ZWRfYXQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIiwKCExlYXJuaW5nEg4KBmxlc3NvbhgBIAEoCRIQCghldmlkZW5jZRgCIAMoCSIdCg1SZWNvbmNpbGVOb3RlEgwKBHRleHQYASABKAkiSgoNUmV2aWV3VmVyZGljdBILCgNydW4YASABKAkSDAoEc3RlcBgCIAEoDRIMCgRwYXNzGAMgASgIEhAKCGZpbmRpbmdzGAQgASgJIlYKD1Byb3Bvc2FsT3V0Y29tZRIRCglhdHRlbnRpb24YASABKAkSEAoIYWNjZXB0ZWQYAiABKAgSDQoFYWRkZWQYAyABKAkSDwoHY29tbWVudBgEIAEoCSI0Cg9EZWNpc2lvbk91dGNvbWUSDgoGb3B0aW9uGAEgASgJEhEKCXJhdGlvbmFsZRgCIAEoCSLcBQoDUnVuEgsKA3JlZhgBIAEoCRIMCgRub2RlGAIgASgJEg8KB2F0dGVtcHQYAyABKA0SLQoFc3RhdGUYBCABKA4yHi5mYWN0b3J5LndvcmtncmFwaC52MS5SdW5TdGF0ZRISCgpzZXNzaW9uX2lkGAUgASgJEjAKDGxlYXNlX2V4cGlyeRgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEwoLcHJvbXB0X25hbWUYByABKAkSFgoOcHJvbXB0X3ZlcnNpb24YCCABKAkSEAoIdHJhY2VfaWQYCSABKAkSLgoKY3JlYXRlZF9hdBgKIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKdXBkYXRlZF9hdBgLIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEAoIZXhlY3V0b3IYDCABKAkSDQoFc3RhZ2UYDSABKAkSEAoIcmV2aXNpb24YDiABKAkSKQoFc3RlcHMYDyADKAsyGi5mYWN0b3J5LndvcmtncmFwaC52MS5TdGVwEjEKCWFydGlmYWN0cxgQIAMoCzIeLmZhY3Rvcnkud29ya2dyYXBoLnYxLkFydGlmYWN0EhAKCGNvc3RfdXNkGBEgASgBEhQKDGxlYXNlX2hvbGRlchgSIAEoCRITCgtlbnZpcm9ubWVudBgTIAEoCRIPCgdwcm9maWxlGBQgASgJEg0KBWVycm9yGBUgASgJEiwKDmV4ZWN1dG9yX3N0YXRlGBYgASgLMhQuZ29vZ2xlLnByb3RvYnVmLkFueRIwCgd3YWl0aW5nGBcgASgLMh8uZmFjdG9yeS53b3JrZ3JhcGgudjEuUGxhY2VXYWl0EhcKD3JldHJ5X3JlcXVlc3RlZBgYIAEoCRIuCgVwYXVzZRgZIAEoCzIfLmZhY3Rvcnkud29ya2dyYXBoLnYxLlBhdXNlSW5mbyJ2CglQYXVzZUluZm8SDgoGc2lnbmFsGAEgASgJEg0KBWFjdG9yGAIgASgJEhIKCnNlc3Npb25faWQYAyABKAkSJgoCYXQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg4KBmRldGFpbBgFIAEoCSJLCglQbGFjZVdhaXQSEwoLZW52aXJvbm1lbnQYASABKAkSKQoFc2luY2UYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wInwKDlBsYW5uZXJSZXBvcnRzEhAKCHJlcG9ydGVkGAEgAygJEg8KB3BlbmRpbmcYAiADKAkSDAoEc3RlcBgDIAEoDRIMCgR0dXJuGAQgASgNEisKB3NlbnRfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wKs0BCghSdW5TdGF0ZRIZChVSVU5fU1RBVEVfVU5TUEVDSUZJRUQQABIUChBSVU5fU1RBVEVfUVVFVUVEEAESFQoRUlVOX1NUQVRFX1dPUktJTkcQAhIcChhSVU5fU1RBVEVfSU5QVVRfUkVRVUlSRUQQAxIXChNSVU5fU1RBVEVfQ09NUExFVEVEEAQSFAoQUlVOX1NUQVRFX0ZBSUxFRBAFEhYKElJVTl9TVEFURV9DQU5DRUxFRBAGEhQKEFJVTl9TVEFURV9QQVVTRUQQB2IGcHJvdG8z", [file_factory_workgraph_v1_execution, file_factory_workgraph_v1_graph, file_google_protobuf_any, file_google_protobuf_timestamp]);
 
 /**
  * An append-only note on a node.
@@ -40,7 +40,8 @@ export type Annotation = Message<"factory.workgraph.v1.Annotation"> & {
   node: string;
 
   /**
-   * The type URL of `payload` (`Learning`, `ReconcileNote`, `DecisionOutcome`).
+   * The type URL of `payload` (`Learning`, `ReconcileNote`, `DecisionOutcome`,
+   * `ProposalOutcome`).
    *
    * @generated from field: string kind = 3;
    */
@@ -157,6 +158,48 @@ export const ReviewVerdictSchema: GenMessage<ReviewVerdict> = /*@__PURE__*/
   messageDesc(file_factory_workgraph_v1_records, 3);
 
 /**
+ * What came of a proposal: an annotation the reconciler writes on the item
+ * the proposal was raised on, once the proposal is resolved, so the plan's
+ * planner hears of it in its next stage report.
+ *
+ * @generated from message factory.workgraph.v1.ProposalOutcome
+ */
+export type ProposalOutcome = Message<"factory.workgraph.v1.ProposalOutcome"> & {
+  /**
+   * The `proposal` attention item.
+   *
+   * @generated from field: string attention = 1;
+   */
+  attention: string;
+
+  /**
+   * @generated from field: bool accepted = 2;
+   */
+  accepted: boolean;
+
+  /**
+   * The ref of the task it added, if it added one.
+   *
+   * @generated from field: string added = 3;
+   */
+  added: string;
+
+  /**
+   * The resolution's comment.
+   *
+   * @generated from field: string comment = 4;
+   */
+  comment: string;
+};
+
+/**
+ * Describes the message factory.workgraph.v1.ProposalOutcome.
+ * Use `create(ProposalOutcomeSchema)` to create a new message.
+ */
+export const ProposalOutcomeSchema: GenMessage<ProposalOutcome> = /*@__PURE__*/
+  messageDesc(file_factory_workgraph_v1_records, 4);
+
+/**
  * @generated from message factory.workgraph.v1.DecisionOutcome
  */
 export type DecisionOutcome = Message<"factory.workgraph.v1.DecisionOutcome"> & {
@@ -176,7 +219,7 @@ export type DecisionOutcome = Message<"factory.workgraph.v1.DecisionOutcome"> & 
  * Use `create(DecisionOutcomeSchema)` to create a new message.
  */
 export const DecisionOutcomeSchema: GenMessage<DecisionOutcome> = /*@__PURE__*/
-  messageDesc(file_factory_workgraph_v1_records, 4);
+  messageDesc(file_factory_workgraph_v1_records, 5);
 
 /**
  * One attempt at executing a node. The dispatch idempotency key is
@@ -349,7 +392,7 @@ export type Run = Message<"factory.workgraph.v1.Run"> & {
  * Use `create(RunSchema)` to create a new message.
  */
 export const RunSchema: GenMessage<Run> = /*@__PURE__*/
-  messageDesc(file_factory_workgraph_v1_records, 5);
+  messageDesc(file_factory_workgraph_v1_records, 6);
 
 /**
  * Why a run paused: what a person did, on which session, or `PauseRun`.
@@ -397,7 +440,7 @@ export type PauseInfo = Message<"factory.workgraph.v1.PauseInfo"> & {
  * Use `create(PauseInfoSchema)` to create a new message.
  */
 export const PauseInfoSchema: GenMessage<PauseInfo> = /*@__PURE__*/
-  messageDesc(file_factory_workgraph_v1_records, 6);
+  messageDesc(file_factory_workgraph_v1_records, 7);
 
 /**
  * A run waiting for a place in a capped environment. Waiting runs get places
@@ -422,7 +465,7 @@ export type PlaceWait = Message<"factory.workgraph.v1.PlaceWait"> & {
  * Use `create(PlaceWaitSchema)` to create a new message.
  */
 export const PlaceWaitSchema: GenMessage<PlaceWait> = /*@__PURE__*/
-  messageDesc(file_factory_workgraph_v1_records, 7);
+  messageDesc(file_factory_workgraph_v1_records, 8);
 
 /**
  * What a planning run (`plan.v1`) has reported to its planner session: the
@@ -472,7 +515,7 @@ export type PlannerReports = Message<"factory.workgraph.v1.PlannerReports"> & {
  * Use `create(PlannerReportsSchema)` to create a new message.
  */
 export const PlannerReportsSchema: GenMessage<PlannerReports> = /*@__PURE__*/
-  messageDesc(file_factory_workgraph_v1_records, 8);
+  messageDesc(file_factory_workgraph_v1_records, 9);
 
 /**
  * The run lifecycle, after A2A and MCP tasks.

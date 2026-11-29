@@ -371,11 +371,16 @@ impl Reconciler {
             }
             return Ok(());
         }
-        let open = self.factory.attention(Some(root), false).await?;
-        let asked = open.iter().any(|a| {
+        // One approval at a time; a declined one holds its revision until
+        // the plan changes again.
+        let items = self.factory.attention(Some(root), true).await?;
+        let asked = items.iter().any(|a| {
             a.node == root
                 && a.run.is_empty()
                 && a.kind.as_known() == Some(wg::AttentionKind::ATTENTION_KIND_APPROVAL)
+                && (!a.resolved
+                    || (a.resolution == "decline"
+                        && amendment_revision(a).as_deref() == Some(state.revision.as_str())))
         });
         if !asked {
             let reasons: Vec<String> = outcome
@@ -392,6 +397,12 @@ impl Reconciler {
                             "Changes to the plan need a review: {}",
                             reasons.join("; ")
                         ),
+                        detail: payload::pack(&wg::AmendmentDetail {
+                            revision: state.revision.clone(),
+                            reasons,
+                            ..Default::default()
+                        })
+                        .into(),
                         ..Default::default()
                     },
                     &self.who,
@@ -773,6 +784,7 @@ impl Reconciler {
                         .filter(|a| {
                             a.kind == wg::Learning::TYPE_URL
                                 || a.kind == wg::ReviewVerdict::TYPE_URL
+                                || a.kind == wg::ProposalOutcome::TYPE_URL
                         }),
                 );
             }
@@ -1745,6 +1757,14 @@ impl Reconciler {
                         self.interrupt_canceled(root, run).await?;
                     }
                 }
+                (Some(wg::AttentionKind::ATTENTION_KIND_PROPOSAL), "accept" | "decline") => {
+                    // Only a store failure is worth another pass: a draft the
+                    // graph refuses is recorded on the item.
+                    if let Err(e) = self.apply_proposal(root, &mut item).await {
+                        tracing::warn!(item = %item.r#ref, "applying the proposal: {e}");
+                        continue;
+                    }
+                }
                 (Some(wg::AttentionKind::ATTENTION_KIND_APPROVAL), "accept") => {
                     let state = self.factory.graph(root).await?;
                     if state.approved.as_deref() != Some(state.revision.as_str()) {
@@ -1763,6 +1783,146 @@ impl Reconciler {
                 .await?;
         }
         Ok(())
+    }
+
+    /// Act on a resolved proposal. Accepting one with a draft (or with a
+    /// draft in its `content`) adds the task, and the amendment policies
+    /// take it from there; accepting one without adds nothing, and the item
+    /// says so. The outcome goes on the proposer's node as a
+    /// `ProposalOutcome`, for the planner's next stage report, when it added
+    /// a task or has a comment.
+    async fn apply_proposal(&self, root: &str, item: &mut wg::Attention) -> Result<()> {
+        let mut detail = factory_core::proposal::detail(item).unwrap_or_default();
+        let accepted = item.resolution == "accept";
+        if accepted {
+            match factory_core::proposal::draft(detail.draft.as_option(), item.content.as_option())
+            {
+                None => detail.outcome = "nothing to add".into(),
+                Some(draft) => match self.add_proposed(root, item, &draft).await {
+                    Ok(added) => detail.added = added,
+                    Err(e @ Error::Internal(_)) => return Err(e),
+                    Err(e) => {
+                        tracing::warn!(item = %item.r#ref, "adding the proposed task: {e}");
+                        detail.outcome = format!("couldn't add the task: {e}");
+                    }
+                },
+            }
+            item.detail = payload::pack(&detail).into();
+        }
+        let comment = item.comment.trim();
+        if detail.added.is_empty() && comment.is_empty() {
+            return Ok(());
+        }
+        let recorded = self
+            .factory
+            .annotations(&item.node)
+            .await?
+            .iter()
+            .filter(|a| a.kind == wg::ProposalOutcome::TYPE_URL)
+            .filter_map(|a| {
+                a.payload
+                    .as_option()?
+                    .unpack_unchecked::<wg::ProposalOutcome>()
+                    .ok()
+            })
+            .any(|o| o.attention == item.r#ref);
+        if !recorded {
+            let outcome = wg::ProposalOutcome {
+                attention: item.r#ref.clone(),
+                accepted,
+                added: detail.added.clone(),
+                comment: comment.into(),
+                ..Default::default()
+            };
+            self.factory
+                .annotate(
+                    &item.node,
+                    wg::ProposalOutcome::TYPE_URL,
+                    Some(payload::pack(&outcome)),
+                    &self.who,
+                )
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Add an accepted proposal's task: under the proposer's parent (the
+    /// root's, under the root), after the proposer (`blocked_by` it, and
+    /// `discovered_from` it). Labelled with the item's ref, so a pass that
+    /// failed halfway finds the task instead of adding a second one.
+    async fn add_proposed(
+        &self,
+        root: &str,
+        item: &wg::Attention,
+        draft: &wg::TaskDraft,
+    ) -> Result<String> {
+        let state = self.factory.graph(root).await?;
+        let proposer = item.node.as_str();
+        let existing = state.graph.nodes.iter().find(|n| {
+            n.metadata
+                .as_option()
+                .and_then(|m| m.labels.get(factory_core::proposal::LABEL))
+                == Some(&item.r#ref)
+        });
+        let added = match existing {
+            Some(n) => n.r#ref.clone(),
+            None => {
+                let parent = if proposer == root {
+                    root.to_owned()
+                } else {
+                    state
+                        .graph
+                        .edges
+                        .iter()
+                        .find(|e| e.kind == schema::CHILD_OF && e.from == proposer)
+                        .map(|e| e.to.clone())
+                        .unwrap_or_else(|| root.to_owned())
+                };
+                let task = wg::Task {
+                    repo: draft.repo.clone(),
+                    base_branch: draft.base_branch.clone(),
+                    ..Default::default()
+                };
+                let by = if item.resolved_by.is_empty() {
+                    self.who.clone()
+                } else {
+                    Provenance::new(item.resolved_by.clone(), "proposal")
+                };
+                self.factory
+                    .create_node(
+                        Some(&parent),
+                        schema::TASK,
+                        payload::spec(&draft.title, &draft.body, &task),
+                        HashMap::from([(
+                            factory_core::proposal::LABEL.to_owned(),
+                            item.r#ref.clone(),
+                        )]),
+                        &by,
+                    )
+                    .await?
+                    .r#ref
+            }
+        };
+        if proposer != root {
+            for kind in [schema::BLOCKED_BY, schema::DISCOVERED_FROM] {
+                let has = state
+                    .graph
+                    .edges
+                    .iter()
+                    .any(|e| e.kind == kind && e.from == added && e.to == proposer);
+                if !has {
+                    let edge = wg::Edge {
+                        kind: kind.into(),
+                        from: added.clone(),
+                        to: proposer.into(),
+                        ..Default::default()
+                    };
+                    self.factory.add_edge(&edge, &self.who).await?;
+                }
+            }
+        }
+        tracing::info!(root, item = %item.r#ref, task = %added, "a proposal added a task");
+        Ok(added)
     }
 
     /// Send an ASK's resolution to the session that asked. A comment on an
@@ -1987,6 +2147,16 @@ const RESUMED: &str = "An operator resumed the run; carry on with the task";
 const ANSWERED_ELSEWHERE: &str = "answered_elsewhere";
 
 /// An ASK item's detail.
+/// The revision an amendment's `approval` is about; `None` for one raised
+/// before `AmendmentDetail`, or by a planning run.
+fn amendment_revision(item: &wg::Attention) -> Option<String> {
+    item.detail
+        .as_option()
+        .filter(|d| d.type_url == wg::AmendmentDetail::TYPE_URL)
+        .and_then(|d| d.unpack_unchecked::<wg::AmendmentDetail>().ok())
+        .map(|d| d.revision)
+}
+
 fn ask_detail(item: &wg::Attention) -> Option<wg::AskDetail> {
     if item.kind.as_known() != Some(wg::AttentionKind::ATTENTION_KIND_ASK) {
         return None;

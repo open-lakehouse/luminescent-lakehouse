@@ -327,7 +327,7 @@ the reads and the plan's writes put markdown in their text
 | `update_item` | | `ref`, `title?`, `body?`, `payload?`, `labels?`, `etag?` | `UpdateNode`: reads the item and changes only the fields given. A `payload` replaces the payload whole (its `@type` filled in from the item's kind, which can't change), and `labels` the labels. With `etag` (`metadata.etag`, from `item_read`), a stale read is refused. Returns the updated item as `item_read` does |
 | `add_edge` | | `kind`, `from`, `to` | `AddEdge` |
 | `annotate` | | `node`, `kind`, `payload?` | `Annotate`, with `kind` `Learning`, `ReconcileNote`, `DecisionOutcome`, `ReviewVerdict` (a reviewer's verdict, which `task.v1` waits on), or a type URL |
-| `propose` | | `node`, `summary`, `changes?` | Raises a `proposal` attention item on the item, with the change as its detail, and returns `status: "proposed"`. It changes nothing in the plan |
+| `propose` | | `node`, `summary`, `changes?`, `draft?` | Raises a `proposal` attention item on the item, its detail a `ProposalDetail` (the text, and the `draft`: `{title, repo?, body?, base_branch?}`), and returns `status: "proposed"`. Proposing changes nothing in the plan. Accepting a proposal with a draft adds the task, under the item's parent and after the item ([operating.md](operating.md#accepted-proposals)) |
 | `report_change` | | `run?`, `group?`, `prs[]`, `releases[]?` | `ReportArtifact`: the PRs as one group in landing order (`position` 1..n, `of` n, named `group` or after the run), merged by URL with what's already on the run. A session bound to a run reports only for that run |
 | `list_repos` | yes | | The registry's repositories |
 | `list_profiles` | yes | | The registry's session profiles |
@@ -347,9 +347,12 @@ lessons into the tasks that haven't run yet with `update_item`. While the plan e
 accept a change on their own, or escalate it to an `approval` item and hold
 the changed items ([execution.md](execution.md)). `propose` is for a change
 an agent shouldn't make itself. It raises a `proposal` item, which a person
-accepts or declines, with a comment. Accepting one approves no revision,
-unlike an `approval`. Whoever accepts it makes the change, or tells the agent
-to.
+accepts or declines, with a comment. A proposal with a task `draft` is work
+the agent found: accepting it (with the draft as is, or edited) adds the
+task, and the amendment policies assess it like any other change. Accepting
+one without a draft adds nothing, and approves no revision either, unlike an
+`approval`: whoever accepts it makes the change, or tells the agent to.
+The plan's planner hears of either outcome in its next stage report.
 
 **Asking for approval.** In a planning run (`plan.v1`), the executor raises
 the `approval` item once the planner's session goes idle, so `submit` doesn't

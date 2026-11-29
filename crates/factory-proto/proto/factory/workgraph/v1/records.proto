@@ -14,7 +14,8 @@ message Annotation {
   string ref = 1;
   // The node it's attached to.
   string node = 2;
-  // The type URL of `payload` (`Learning`, `ReconcileNote`, `DecisionOutcome`).
+  // The type URL of `payload` (`Learning`, `ReconcileNote`, `DecisionOutcome`,
+  // `ProposalOutcome`).
   string kind = 3;
   google.protobuf.Any payload = 4;
   Provenance provenance = 5;
@@ -44,6 +45,19 @@ message ReviewVerdict {
   bool pass = 3;
   // Markdown: what to fix, sent to the implementing session.
   string findings = 4;
+}
+
+// What came of a proposal: an annotation the reconciler writes on the item
+// the proposal was raised on, once the proposal is resolved, so the plan's
+// planner hears of it in its next stage report.
+message ProposalOutcome {
+  // The `proposal` attention item.
+  string attention = 1;
+  bool accepted = 2;
+  // The ref of the task it added, if it added one.
+  string added = 3;
+  // The resolution's comment.
+  string comment = 4;
 }
 
 message DecisionOutcome {

@@ -48,6 +48,7 @@ pub mod payload;
 #[cfg(feature = "postgres")]
 pub mod pg;
 pub mod placement;
+pub mod proposal;
 pub mod registry;
 pub mod schema;
 pub mod token;

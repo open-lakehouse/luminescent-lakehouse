@@ -35,3 +35,5 @@ Writes go through the schema.
 **Attention** (1)
 
 - proposal `olai:att-1` (accept by operator: Go ahead.): Split the core into two tasks
+  - draft: Split out the store in `open-lakehouse/luminescent-lakehouse`
+  - added the task `olai:t-9`
