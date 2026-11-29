@@ -258,12 +258,14 @@ impl OmnigentClient {
     }
 
     /// The session's snapshot with its history (`include_items`), what a reconnecting
-    /// stream resyncs from ([`Conversation::from_session`]).
+    /// stream resyncs from ([`Conversation::from_session`]), and whether a runner serves it
+    /// (`include_liveness`: `runner_online`).
     pub async fn snapshot(&self, session_id: &str) -> Result<api::Session> {
         self.sessions
             .get_session(&api::GetSessionRequest {
                 session_id: session_id.to_owned(),
                 include_items: Some(true),
+                include_liveness: Some(true),
                 ..Default::default()
             })
             .await

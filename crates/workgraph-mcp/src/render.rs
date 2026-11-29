@@ -1118,6 +1118,7 @@ fn run_state(run: &wg::Run) -> &'static str {
         Some(wg::RunState::RUN_STATE_COMPLETED) => "completed",
         Some(wg::RunState::RUN_STATE_FAILED) => "failed",
         Some(wg::RunState::RUN_STATE_CANCELED) => "canceled",
+        Some(wg::RunState::RUN_STATE_PAUSED) => "paused",
         _ => "unspecified",
     }
 }
@@ -1132,6 +1133,7 @@ fn attention_kind(a: &wg::Attention) -> &'static str {
         Some(K::ATTENTION_KIND_REVIEW_ESCALATION) => "review escalation",
         Some(K::ATTENTION_KIND_BUDGET) => "budget",
         Some(K::ATTENTION_KIND_PROPOSAL) => "proposal",
+        Some(K::ATTENTION_KIND_INTERVENTION) => "intervention",
         _ => "unspecified",
     }
 }

@@ -30,10 +30,15 @@ use serde_json::{Map, Value};
 
 use super::{
     AgentRef, Ask, AskAction, ChildSession, Created, DetectedPr, DetectedPrs, DriverEvent,
-    HarnessState, HostInfo, OmnigentDriver, SessionLabels, SessionRequest, SessionSnapshot,
-    SessionStatus, SliceKeys,
+    HarnessState, HostInfo, INTERRUPTED, OmnigentDriver, SessionItem, SessionLabels,
+    SessionRequest, SessionSnapshot, SessionStatus, SliceKeys,
 };
 use crate::{Error, Result};
+
+/// The principal the fake's factory acts as: the author of each session's
+/// initial input, of the factory's messages, and of a parent's message to
+/// its child.
+pub const FACTORY: &str = "factory-app";
 
 /// A call the driver received, in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,6 +107,10 @@ struct State {
     sessions: BTreeMap<String, FakeSession>,
     next: u32,
     next_child: u32,
+    next_item: u32,
+    /// The time new history items carry (epoch seconds); the wall clock
+    /// when unset.
+    now: Option<i64>,
     calls: Vec<Call>,
     routes: Vec<Routed>,
     watchers: BTreeMap<String, Vec<UnboundedSender<DriverEvent>>>,
@@ -269,6 +278,7 @@ impl FakeDriver {
         self.update(id, |s| {
             s.snapshot.turns += 1;
             s.snapshot.status = SessionStatus::Running;
+            s.snapshot.last_turn_cancelled = false;
         });
         self.emit(
             id,
@@ -372,6 +382,54 @@ impl FakeDriver {
         }
     }
 
+    /// New history items carry `seconds` (epoch) from now on.
+    pub fn at(&self, seconds: i64) {
+        self.with(|s| s.now = Some(seconds));
+    }
+
+    /// A person (`who`) messages the session in Omnigent: a user-authored
+    /// item, and a turn starts.
+    pub fn message_from(&self, id: &str, who: &str, text: &str) {
+        self.with(|s| s.push_item(id, who, true, text));
+        self.turn(id);
+    }
+
+    /// `who` interrupts the session: the turn is cancelled, a
+    /// `[System: interrupted]` notice (not user-authored) joins the
+    /// history, and the runner, its root's, loses its tools.
+    pub fn interrupt_by(&self, id: &str, who: &str) {
+        self.with(|s| {
+            let notice = format!(
+                "{INTERRUPTED}\nThe user interrupted and abandoned their previous request."
+            );
+            s.push_item(id, who, false, &notice);
+            let root = root_of(&s.sessions, id);
+            let x = s.sessions.get_mut(id).expect("no such fake session");
+            x.snapshot.status = SessionStatus::Idle;
+            x.snapshot.last_turn_cancelled = true;
+            s.sessions.get_mut(&root).expect("a root").broken = true;
+        });
+        self.emit(
+            id,
+            vec![
+                DriverEvent::Interrupted,
+                DriverEvent::TurnCancelled,
+                DriverEvent::Status(SessionStatus::Idle),
+            ],
+        );
+    }
+
+    /// Someone other than the factory stops the session's runner while it
+    /// runs.
+    pub fn stop_by_person(&self, id: &str) {
+        self.update(id, |x| x.snapshot.runner_online = false);
+    }
+
+    /// Someone other than the factory archives the session.
+    pub fn archive_by_person(&self, id: &str) {
+        self.update(id, |x| x.snapshot.archived = true);
+    }
+
     /// A person answers an ask in Omnigent's own UI: it leaves the
     /// pending list without the factory resolving it, and the session runs.
     pub fn answered_elsewhere(&self, holder: &str, elicitation_id: &str) {
@@ -432,6 +490,7 @@ impl FakeDriver {
                     ..Default::default()
                 },
             );
+            s.push_item(&id, FACTORY, true, &format!("Do the {name} part."));
             id
         })
     }
@@ -474,8 +533,9 @@ impl FakeDriver {
                 sent: vec![request.prompt.clone()],
                 ..Default::default()
             };
-            let snapshot = session.snapshot.clone();
             s.sessions.insert(id.clone(), session);
+            s.push_item(&id, FACTORY, true, &request.prompt);
+            let snapshot = s.sessions[&id].snapshot.clone();
             s.calls.push(Call::Create {
                 session: id,
                 request: Box::new(request.clone()),
@@ -512,6 +572,22 @@ fn parse_pr_url(url: &str) -> (String, u32) {
     match parts.as_slice() {
         [n, "pull", name, owner, ..] => (format!("{owner}/{name}"), n.parse().unwrap_or(0)),
         _ => (String::new(), 0),
+    }
+}
+
+impl State {
+    /// Append a user message to `id`'s history.
+    fn push_item(&mut self, id: &str, created_by: &str, user_authored: bool, text: &str) {
+        self.next_item += 1;
+        let item = SessionItem {
+            id: format!("item-{}", self.next_item),
+            created_by: created_by.into(),
+            user_authored,
+            text: text.into(),
+            created_at: self.now.unwrap_or_else(|| chrono::Utc::now().timestamp()),
+        };
+        let x = self.sessions.get_mut(id).expect("no such fake session");
+        x.snapshot.items.push(item);
     }
 }
 
@@ -605,6 +681,7 @@ impl OmnigentDriver for FakeDriver {
             x.sent.push(text.into());
             // A message to a stopped session starts a new runner.
             x.snapshot.runner_online = true;
+            s.push_item(session, FACTORY, true, text);
             s.calls.push(Call::Send {
                 session: session.into(),
                 text: text.into(),
@@ -755,11 +832,19 @@ impl OmnigentDriver for FakeDriver {
                 }
             }
             if declined {
-                s.sessions.get_mut(&root).expect("a root").broken = true;
+                let x = s.sessions.get_mut(&root).expect("a root");
+                x.broken = true;
+                x.snapshot.last_turn_cancelled = true;
             }
         });
         for id in idle {
-            self.emit(&id, vec![DriverEvent::Status(SessionStatus::Idle)]);
+            self.emit(
+                &id,
+                vec![
+                    DriverEvent::TurnCancelled,
+                    DriverEvent::Status(SessionStatus::Idle),
+                ],
+            );
         }
         Ok(())
     }

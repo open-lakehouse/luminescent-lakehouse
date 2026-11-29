@@ -270,7 +270,9 @@ on sandboxes tomorrow.
 All three are records next to the graph (see
 [Outside the graph](work-graph.md#outside-the-graph)), never node fields.
 
-- **`Run`**: one attempt at a node. It keeps its A2A-style `state` and adds:
+- **`Run`**: one attempt at a node. It keeps its A2A-style `state` (`queued`,
+  `working`, `input_required`, `paused`, `completed`, `failed`, `canceled`;
+  the first four are live) and adds:
   - `executor` (`task.v1`)
   - `stage`, an executor-defined label for the canvas (`implementing`,
     `in_review`, `fixing`, `awaiting_merge`)
@@ -279,12 +281,19 @@ All three are records next to the graph (see
   - `cost_usd`, the sum over its steps
   - `executor_state`, an `Any` its executor keeps across passes (`plan.v1`'s
     `PlannerReports`); the reconciler stores it and never reads it
+  - `pause` (`PauseInfo`: the signal, the actor, the session, when, a detail)
+    while it's `paused`. The reconciler follows a paused run's sessions and
+    raises their asks, but doesn't call its executor, and only `ResumeRun`
+    (or resolving its `intervention`) moves it on
+    ([operating.md](operating.md#a-person-steps-in-the-paused-run))
 - **`Step`**: one unit inside a run. Its kind is a session, a wait on a gate,
   or a decision. Its payload is typed:
   - **`OmnigentSession`**: the session id, the agent id and version, harness,
     model, host type and id, sandbox provider, workspace, branch, parent
     session, its last status and error, cost, a UI link, and the resolved
-    spec.
+    spec; its sub-agents' sessions (`children`), whether the factory stopped
+    or archived it, when it last interrupted it, and how far its history
+    has been read for a person stepping in (`items_cursor`).
   - **`GateWait`**: which gate, and the last observation.
   - **`DecisionRecord`**: a `Decider` answer.
 - **`Artifact`**: what a run produced.

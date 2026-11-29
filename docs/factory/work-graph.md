@@ -181,8 +181,10 @@ descriptors and shown as a property list. No extension needs code in the UI.
   the run that wrote it. They're not node fields and they're not hashed.
 - **Runs** are execution records in the factory store:
   `{ref, node, attempt, state, lease_expiry, executor, stage, revision, steps, artifacts, cost}`,
-  with `state` one of `queued`, `working`, `input_required`, `completed`,
-  `failed`, `canceled`. Steps carry the Omnigent sessions, and artifacts the
+  with `state` one of `queued`, `working`, `input_required`, `paused`,
+  `completed`, `failed`, `canceled` (`paused`: a person stepped into one of
+  its sessions, or `PauseRun`; it stays live and holds its place, see
+  [operating.md](operating.md#the-paused-state)). Steps carry the Omnigent sessions, and artifacts the
   PRs (with their place in a PR group) and releases. The dispatch idempotency key
   is the node ref plus the attempt. The graph sees runs only through the
   `Running`, `Stalled`, `InReview` and `AwaitingGate` conditions.

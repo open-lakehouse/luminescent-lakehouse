@@ -897,3 +897,115 @@ async fn list_places_orders_the_line_across_graphs() {
         "first come, first served, whichever graph"
     );
 }
+
+#[tokio::test]
+async fn pause_and_resume_a_run() {
+    let registry =
+        Registry::from_yaml(include_str!("../../factory-core/registry.example.yaml")).unwrap();
+    let (c, factory) = serve_with(registry).await;
+    let root = factory_core::demo::seed(&factory).await.unwrap();
+    let runs = c
+        .list_runs(v1::ListRunsRequest {
+            root: root.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_owned()
+        .runs;
+    let live = runs[0].r#ref.clone();
+
+    let err = c
+        .resume_run(v1::ResumeRunRequest {
+            run: live.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::FailedPrecondition, "not paused");
+
+    let paused = c
+        .pause_run(v1::PauseRunRequest {
+            run: live.clone(),
+            reason: "checking the plan".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_owned()
+        .run
+        .into_option()
+        .unwrap();
+    assert_eq!(
+        paused.state.as_known(),
+        Some(wg::RunState::RUN_STATE_PAUSED)
+    );
+    let pause = paused.pause.into_option().unwrap();
+    assert_eq!(
+        (pause.signal.as_str(), pause.detail.as_str()),
+        ("operator", "checking the plan")
+    );
+    // Pausing again changes nothing, and there's one intervention.
+    c.pause_run(v1::PauseRunRequest {
+        run: live.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let interventions = || async {
+        factory
+            .attention(Some(&root), true)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|a| a.kind.as_known() == Some(wg::AttentionKind::ATTENTION_KIND_INTERVENTION))
+            .collect::<Vec<_>>()
+    };
+    let items = interventions().await;
+    assert_eq!(items.len(), 1);
+    assert!(
+        items[0]
+            .summary
+            .contains("paused the run: checking the plan")
+    );
+
+    // Resuming resolves it; the reconciler acts on that.
+    c.resume_run(v1::ResumeRunRequest {
+        run: live.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let items = interventions().await;
+    assert_eq!(
+        (items[0].resolved, items[0].resolution.as_str()),
+        (true, "resume")
+    );
+
+    // An intervention resolves with resume or cancel.
+    let other = factory
+        .raise_attention(
+            wg::Attention {
+                kind: wg::AttentionKind::ATTENTION_KIND_INTERVENTION.into(),
+                node: root.clone(),
+                summary: "x".into(),
+                ..Default::default()
+            },
+            &Provenance::new("operator", "test"),
+        )
+        .await
+        .unwrap();
+    let item = c
+        .resolve_attention(v1::ResolveAttentionRequest {
+            r#ref: other.r#ref.clone(),
+            resolution: v1::Resolution::RESOLUTION_CANCEL.into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_owned()
+        .item
+        .into_option()
+        .unwrap();
+    assert_eq!(item.resolution, "cancel");
+}

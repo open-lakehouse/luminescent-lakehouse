@@ -70,6 +70,14 @@ service FactoryService {
   // `retry_requested`. On an ended run, the next attempt comes back.
   rpc RetryRun(RetryRunRequest) returns (RetryRunResponse);
   rpc GetRun(GetRunRequest) returns (GetRunResponse);
+  // Hold a live run (signal `operator`) without touching its sessions: its
+  // executor isn't asked what's next until it resumes. Raises an
+  // `intervention`.
+  rpc PauseRun(PauseRunRequest) returns (PauseRunResponse);
+  // Let a paused run carry on: resolves its `intervention` with `resume`.
+  // The reconciler restarts the step's session first if its last turn was
+  // cancelled.
+  rpc ResumeRun(ResumeRunRequest) returns (ResumeRunResponse);
   // A PR, a PR group or a release, reported by an executor through the
   // work-graph MCP.
   rpc ReportArtifact(ReportArtifactRequest) returns (ReportArtifactResponse);
@@ -444,6 +452,23 @@ message CancelRunResponse {
   factory.workgraph.v1.Run run = 1;
 }
 
+message PauseRunRequest {
+  string run = 1;
+  string reason = 2;
+}
+
+message PauseRunResponse {
+  factory.workgraph.v1.Run run = 1;
+}
+
+message ResumeRunRequest {
+  string run = 1;
+}
+
+message ResumeRunResponse {
+  factory.workgraph.v1.Run run = 1;
+}
+
 message RetryRunRequest {
   // The run to retry; the retry is the node's next attempt.
   string run = 1;
@@ -494,6 +519,10 @@ enum Resolution {
   RESOLUTION_RETRY = 3;
   // Dismiss without acting; the node stays as it is.
   RESOLUTION_DISMISS = 4;
+  // An intervention: let the paused run carry on.
+  RESOLUTION_RESUME = 5;
+  // An intervention: cancel the paused run.
+  RESOLUTION_CANCEL = 6;
 }
 
 message ResolveAttentionRequest {

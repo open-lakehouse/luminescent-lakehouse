@@ -73,8 +73,80 @@ pub fn is_live(run: &wg::Run) -> bool {
             wg::RunState::RUN_STATE_QUEUED
                 | wg::RunState::RUN_STATE_WORKING
                 | wg::RunState::RUN_STATE_INPUT_REQUIRED
+                | wg::RunState::RUN_STATE_PAUSED
         )
     )
+}
+
+/// Pause `run` for `info`: a person stepped into one of its sessions, or
+/// `PauseRun`. Raises its `intervention`, or, while one is open, updates it.
+/// The caller records the run.
+pub async fn intervene(
+    factory: &Factory,
+    root: &str,
+    run: &mut wg::Run,
+    info: wg::PauseInfo,
+    provenance: &Provenance,
+) -> Result<()> {
+    run.state = wg::RunState::RUN_STATE_PAUSED.into();
+    run.pause = info.clone().into();
+    let summary = describe(&info);
+    let detail = factory_core::payload::pack(&info);
+    let open = factory
+        .attention(Some(root), false)
+        .await?
+        .into_iter()
+        .find(|a| {
+            a.run == run.r#ref
+                && a.kind.as_known() == Some(wg::AttentionKind::ATTENTION_KIND_INTERVENTION)
+        });
+    match open {
+        Some(mut item) => {
+            item.summary = summary;
+            item.detail = detail.into();
+            factory.update_attention(root, &item, provenance).await?;
+        }
+        None => {
+            factory
+                .raise_attention(
+                    wg::Attention {
+                        kind: wg::AttentionKind::ATTENTION_KIND_INTERVENTION.into(),
+                        node: run.node.clone(),
+                        run: run.r#ref.clone(),
+                        summary,
+                        detail: detail.into(),
+                        ..Default::default()
+                    },
+                    provenance,
+                )
+                .await?;
+        }
+    }
+    Ok(())
+}
+
+/// An intervention's summary.
+fn describe(info: &wg::PauseInfo) -> String {
+    let who = if info.actor.is_empty() {
+        "Someone"
+    } else {
+        info.actor.as_str()
+    };
+    let what = match info.signal.as_str() {
+        "message" => format!("{who} messaged {}, so the run is paused", info.session_id),
+        "interrupt" => format!(
+            "{who} interrupted {}, so the run is paused",
+            info.session_id
+        ),
+        "stop" => format!("{who} stopped {}, so the run is paused", info.session_id),
+        "archive" => format!("{who} archived {}, so the run is paused", info.session_id),
+        _ => format!("{who} paused the run"),
+    };
+    if info.detail.is_empty() {
+        what
+    } else {
+        format!("{what}: {}", info.detail)
+    }
 }
 
 /// A new queued run of `node` by `executor`: the node's next attempt.

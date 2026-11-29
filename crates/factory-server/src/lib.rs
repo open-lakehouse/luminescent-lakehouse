@@ -779,6 +779,105 @@ impl FactoryService for FactoryApi {
         })
     }
 
+    async fn pause_run(
+        &self,
+        ctx: RequestContext,
+        req: ServiceRequest<'_, v1::PauseRunRequest>,
+    ) -> R<v1::PauseRunResponse> {
+        let req = req.to_owned_message();
+        let (root, mut run) = self
+            .factory
+            .find_run(required("run", &req.run)?)
+            .await
+            .map_err(error)?;
+        if !runs::is_live(&run) {
+            return Err(ConnectError::failed_precondition(format!(
+                "{} isn't live",
+                run.r#ref
+            )));
+        }
+        if run.state.as_known() != Some(wg::RunState::RUN_STATE_PAUSED) {
+            let who = provenance(&ctx);
+            let info = wg::PauseInfo {
+                signal: "operator".into(),
+                actor: who.actor.clone(),
+                at: buffa_types::google::protobuf::Timestamp::now().into(),
+                detail: req.reason.clone(),
+                ..Default::default()
+            };
+            runs::intervene(&self.factory, &root, &mut run, info, &who)
+                .await
+                .map_err(error)?;
+            run.updated_at = buffa_types::google::protobuf::Timestamp::now().into();
+            self.factory.put_run(&run, &who).await.map_err(error)?;
+        }
+        Response::ok(v1::PauseRunResponse {
+            run: run.into(),
+            ..Default::default()
+        })
+    }
+
+    async fn resume_run(
+        &self,
+        ctx: RequestContext,
+        req: ServiceRequest<'_, v1::ResumeRunRequest>,
+    ) -> R<v1::ResumeRunResponse> {
+        let req = req.to_owned_message();
+        let (root, run) = self
+            .factory
+            .find_run(required("run", &req.run)?)
+            .await
+            .map_err(error)?;
+        if run.state.as_known() != Some(wg::RunState::RUN_STATE_PAUSED) {
+            return Err(ConnectError::failed_precondition(format!(
+                "{} isn't paused",
+                run.r#ref
+            )));
+        }
+        // The reconciler resumes it, restarting its session first if a
+        // cancelled turn left it without tools.
+        let who = provenance(&ctx);
+        let open = self
+            .factory
+            .attention(Some(&root), false)
+            .await
+            .map_err(error)?
+            .into_iter()
+            .find(|a| {
+                a.run == run.r#ref
+                    && a.kind.as_known() == Some(wg::AttentionKind::ATTENTION_KIND_INTERVENTION)
+            });
+        let item = match open {
+            Some(item) => item,
+            None => {
+                let mut paused = run.clone();
+                let info = paused.pause.as_option().cloned().unwrap_or_default();
+                runs::intervene(&self.factory, &root, &mut paused, info, &who)
+                    .await
+                    .map_err(error)?;
+                self.factory
+                    .attention(Some(&root), false)
+                    .await
+                    .map_err(error)?
+                    .into_iter()
+                    .find(|a| {
+                        a.run == run.r#ref
+                            && a.kind.as_known()
+                                == Some(wg::AttentionKind::ATTENTION_KIND_INTERVENTION)
+                    })
+                    .ok_or_else(|| ConnectError::internal("no intervention to resolve"))?
+            }
+        };
+        self.factory
+            .resolve_attention(&item.r#ref, "resume", "", &who)
+            .await
+            .map_err(error)?;
+        Response::ok(v1::ResumeRunResponse {
+            run: run.into(),
+            ..Default::default()
+        })
+    }
+
     async fn retry_run(
         &self,
         ctx: RequestContext,
@@ -848,6 +947,8 @@ impl FactoryService for FactoryApi {
             Some(v1::Resolution::RESOLUTION_DECLINE) => "decline",
             Some(v1::Resolution::RESOLUTION_RETRY) => "retry",
             Some(v1::Resolution::RESOLUTION_DISMISS) => "dismiss",
+            Some(v1::Resolution::RESOLUTION_RESUME) => "resume",
+            Some(v1::Resolution::RESOLUTION_CANCEL) => "cancel",
             _ => return Err(ConnectError::invalid_argument("resolution is required")),
         };
         let item = self

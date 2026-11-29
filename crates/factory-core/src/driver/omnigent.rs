@@ -20,8 +20,8 @@ use url::Url;
 
 use super::{
     AgentRef, Ask, AskAction, AskQuestion, ChildSession, Created, DetectedPr, DetectedPrs,
-    DriverEvent, HarnessState, HostInfo, OmnigentDriver, SLICE_KEY_HEADER, SessionRequest,
-    SessionSnapshot, SessionStatus, SliceKeys, Target,
+    DriverEvent, HarnessState, HostInfo, INTERRUPTED, OmnigentDriver, SLICE_KEY_HEADER,
+    SessionItem, SessionRequest, SessionSnapshot, SessionStatus, SliceKeys, Target,
 };
 use crate::token::{StaticToken, TokenSource};
 use crate::{Error, Result};
@@ -467,6 +467,66 @@ pub fn snapshot(s: &api::Session) -> SessionSnapshot {
         // isn't taken for a stop.
         runner_online: s.runner_online.unwrap_or(true),
         archived: s.archived,
+        items: user_items(s),
+        last_turn_cancelled: last_turn_cancelled(s),
+    }
+}
+
+/// The session's user messages, oldest first.
+fn user_items(s: &api::Session) -> Vec<SessionItem> {
+    s.items
+        .iter()
+        .filter(|i| i.r#type == "message")
+        .filter_map(|i| {
+            let data = i.data.as_option().map(omnigent_client::from_struct)?;
+            (data.get("role").and_then(Value::as_str) == Some("user")).then(|| SessionItem {
+                id: i.id.clone(),
+                created_by: i.created_by.clone().unwrap_or_default(),
+                user_authored: data
+                    .get("user_authored")
+                    .and_then(Value::as_bool)
+                    .unwrap_or_default(),
+                text: text_of(&data),
+                created_at: i.created_at,
+            })
+        })
+        .collect()
+}
+
+/// A message's text: its content blocks' text, joined.
+fn text_of(data: &Map<String, Value>) -> String {
+    match data.get("content") {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Array(blocks)) => blocks
+            .iter()
+            .filter_map(|b| b.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
+}
+
+/// Whether the last turn was cancelled: an interrupt's notice is newer than
+/// every turn's items, and no turn runs.
+fn last_turn_cancelled(s: &api::Session) -> bool {
+    if s.active_response_id.is_some() {
+        return false;
+    }
+    let notice = s.items.iter().rposition(|i| {
+        i.r#type == "message"
+            && i.data
+                .as_option()
+                .map(omnigent_client::from_struct)
+                .is_some_and(|d| text_of(&d).starts_with(INTERRUPTED))
+    });
+    let turn = s
+        .items
+        .iter()
+        .rposition(|i| i.response_id.starts_with("resp_") && i.r#type != "function_call_output");
+    match (notice, turn) {
+        (Some(n), Some(t)) => n > t,
+        (Some(_), None) => true,
+        _ => false,
     }
 }
 
@@ -543,6 +603,13 @@ pub fn driver_event(event: &Event) -> Option<DriverEvent> {
             (Some(s), None) => s.clone(),
             (None, None) => "the turn failed".into(),
         })),
+        Event::Response {
+            status: ResponseStatus::Cancelled,
+            ..
+        } => Some(DriverEvent::TurnCancelled),
+        Event::Unknown { kind, .. } if kind == "session.interrupted" => {
+            Some(DriverEvent::Interrupted)
+        }
         Event::SessionStatus { status } => Some(DriverEvent::Status(SessionStatus::parse(status))),
         Event::ElicitationRequest(e) => Some(DriverEvent::Ask(Box::new(ask(e)))),
         _ => None,
@@ -841,6 +908,50 @@ mod tests {
         assert_eq!(snap.status, SessionStatus::parse(&session.status));
         assert_eq!(snap.turns, 2, "the recording has two turns");
         assert!(snap.last_error.is_empty());
+    }
+
+    #[test]
+    fn a_persons_interrupt_reads_from_the_history() {
+        let item = |id: &str, response: &str, kind: &str, by: Option<&str>, data: Value| {
+            serde_json::json!({"id": id, "type": kind, "status": "completed",
+                "response_id": response, "created_at": 1, "created_by": by, "data": data})
+        };
+        let user = |text: &str, authored: bool| {
+            serde_json::json!({"role": "user", "content": [{"type": "input_text", "text": text}],
+                "user_authored": authored})
+        };
+        let session = serde_json::json!({
+            "id": "conv_1", "agent_id": "ag", "status": "idle", "created_at": 1, "archived": false,
+            "runner_online": true,
+            "items": [
+                item("i1", "turn_1", "message", Some("factory-app"), user("Build it", true)),
+                item("i2", "resp_1", "function_call", None, serde_json::json!({"name": "bash"})),
+                item("i3", "resp_1", "function_call_output", None,
+                     serde_json::json!({"output": "[Cancelled — tool execution was interrupted.]"})),
+                item("i4", "turn_2", "message", Some("alice@example.com"),
+                     user("[System: interrupted]\nThe user interrupted", false)),
+            ]
+        });
+        let s: api::Session = serde_json::from_value(session).unwrap();
+        let snap = snapshot(&s);
+        assert_eq!(snap.initial_author(), "factory-app");
+        assert_eq!(snap.items.len(), 2, "user messages only");
+        assert_eq!(
+            (
+                snap.items[1].created_by.as_str(),
+                snap.items[1].user_authored
+            ),
+            ("alice@example.com", false)
+        );
+        assert!(snap.items[1].text.starts_with(INTERRUPTED));
+        assert!(snap.last_turn_cancelled);
+        assert_eq!(
+            driver_event(&Event::parse(
+                Some("session.interrupted"),
+                r#"{"data":{"requested_at":1,"response_id":null}}"#
+            )),
+            Some(DriverEvent::Interrupted)
+        );
     }
 
     #[test]

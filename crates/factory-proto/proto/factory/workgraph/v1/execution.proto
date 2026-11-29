@@ -255,6 +255,11 @@ message OmnigentSession {
   bool archived = 11;
   // When the factory last interrupted it.
   google.protobuf.Timestamp factory_interrupt_at = 12;
+  // The id of the last history item checked for a person stepping in.
+  string items_cursor = 13;
+  // Whether its last turn was cancelled (an interrupt, a declined ask),
+  // which leaves its runner without tools until it's stopped.
+  bool last_turn_cancelled = 14;
 }
 
 // A sub-agent's session under a step's session.
@@ -271,6 +276,8 @@ message SubSession {
   // A child runs in its parent's runner: it's stopped when its root is.
   bool stopped = 6;
   bool archived = 7;
+  // As on `OmnigentSession`.
+  string items_cursor = 8;
 }
 
 // A step waiting on a gate node or on the run's PRs.
@@ -363,6 +370,10 @@ enum AttentionKind {
   // agent through the item. Accepting applies nothing by itself: unlike an
   // `approval`, it approves no revision.
   ATTENTION_KIND_PROPOSAL = 7;
+  // A person stepped into a run's session, or paused the run: the run is
+  // paused, and its detail is the `PauseInfo`. Resolved with `resume` or
+  // `cancel`; another intervention while it's open updates it.
+  ATTENTION_KIND_INTERVENTION = 8;
 }
 
 // One item of the operator's inbox.

@@ -150,7 +150,7 @@ async fn routes() {
         (request.method.as_str(), request.target.as_str()),
         (
             "GET",
-            "/omnigent/v1/sessions/conv%201%2Fx?include_items=true"
+            "/omnigent/v1/sessions/conv%201%2Fx?include_items=true&include_liveness=true"
         )
     );
 
