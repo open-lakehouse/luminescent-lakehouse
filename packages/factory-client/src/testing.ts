@@ -621,10 +621,25 @@ export class FakeFactory {
         Code.InvalidArgument,
       );
     }
+    if (kind === KIND.task) this.checkRepo(g, spec);
     g.nodes.set(ref, node);
     g.edges.push(create(EdgeSchema, { kind: EDGE.childOf, from: ref, to: parent }));
     this.changed(g);
     return node;
+  }
+
+  /** As the core: a task needs a repo, its own or its plan's only one. */
+  private checkRepo(g: GraphState, spec: NodeSpec) {
+    const payload = unpackPayload(spec.payload);
+    const task = isMessage(payload, TaskSchema) ? payload : undefined;
+    if (task?.repo) return;
+    const unpacked = unpackPayload(g.nodes.get(g.root)?.spec?.payload);
+    const plan = isMessage(unpacked, PlanSchema) ? unpacked : undefined;
+    if (plan?.repos.length === 1 && plan.repos[0]?.slug) return;
+    throw new ConnectError(
+      `every task needs a repo, its own or its plan's only one; ${spec.title} has none`,
+      Code.InvalidArgument,
+    );
   }
 
   updateNode(ref: string, spec: NodeSpec | undefined, etag: string): Node {
@@ -633,6 +648,7 @@ export class FakeFactory {
     if (etag && node.metadata?.etag !== etag) {
       throw new ConnectError(`${ref} changed since etag ${etag}`, Code.Aborted);
     }
+    if (spec && node.kind === KIND.task) this.checkRepo(g, spec);
     const next = create(NodeSchema, {
       ...node,
       spec: spec ?? node.spec,
@@ -1520,6 +1536,89 @@ export function seedQueue(fake: FakeFactory, root: string): string[] {
     );
     return ref;
   });
+}
+
+/** Runs that wait or fail on the demo plan (after `seedDemo`), on two of
+ * its tasks without a run:
+ * - `starting`: queued, held by the reconciler, its first session failing to
+ *   start for ten minutes (Omnigent answers 503), so a `stalled` item says so;
+ * - `inbox`: its implementer idle, waiting on a proposal it made.
+ * Returns their refs and the proposal's. */
+export function seedRunWaits(
+  fake: FakeFactory,
+  root: string,
+): { starting: string; inbox: string; proposal: string } {
+  const g = fake.graphs.get(root);
+  if (!g) throw new Error(`no graph ${root}`);
+  const busy = new Set(g.runs.map((r) => r.node));
+  const [first, second] = [...g.nodes.values()].filter(
+    (n) => n.kind === KIND.task && !busy.has(n.ref),
+  );
+  if (!first || !second) throw new Error("the demo has no two idle tasks");
+  const message = "internal: omnigent: HTTP 503: upstream unavailable";
+  fake.putRun(
+    create(RunSchema, {
+      ref: "mem:run-starting",
+      node: first.ref,
+      attempt: 1,
+      state: RunState.QUEUED,
+      executor: "task.v1",
+      leaseHolder: "reconciler-1",
+      leaseExpiry: secs(30),
+      lastError: { message, count: 86, firstAt: secs(-610), at: secs(-5), raised: true },
+      createdAt: secs(-615),
+      updatedAt: secs(-5),
+    }),
+  );
+  fake.putAttention({
+    ref: "mem:att-starting",
+    kind: AttentionKind.STALLED,
+    node: first.ref,
+    run: "mem:run-starting",
+    summary: `driving it keeps failing: ${message}`,
+    createdAt: secs(-10),
+  });
+  const proposal = fake.putAttention({
+    ref: "mem:att-no-change",
+    kind: AttentionKind.PROPOSAL,
+    node: second.ref,
+    run: "mem:run-inbox",
+    summary: "This task names no repo change",
+    detail: packPayload(ProposalDetailSchema, {
+      text: "There's nothing to change for this task; drop it?",
+    }),
+    createdAt: secs(-180),
+  }).ref;
+  fake.putRun(
+    create(RunSchema, {
+      ref: "mem:run-inbox",
+      node: second.ref,
+      attempt: 1,
+      state: RunState.INPUT_REQUIRED,
+      executor: "task.v1",
+      stage: "implementing",
+      leaseHolder: "reconciler-1",
+      leaseExpiry: secs(30),
+      sessionId: "sess-inbox-1",
+      steps: [
+        {
+          index: 0,
+          kind: StepKind.SESSION,
+          state: StepState.ACTIVE,
+          name: "implement",
+          payload: packPayload(OmnigentSessionSchema, {
+            sessionId: "sess-inbox-1",
+            status: "idle",
+          }),
+          startedAt: secs(-400),
+        },
+      ],
+      inbox: { items: [proposal], since: secs(-180) },
+      createdAt: secs(-420),
+      updatedAt: secs(-180),
+    }),
+  );
+  return { starting: "mem:run-starting", inbox: "mem:run-inbox", proposal };
 }
 
 /** The registries: the demo's repo and one that needs the corporate

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { seedInbox, seedQueue } from "@open-lakehouse/factory-client/testing";
+import { seedInbox, seedQueue, seedRunWaits } from "@open-lakehouse/factory-client/testing";
 import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { renderWithFactory } from "../test-utils.js";
 import { RunView, type RunViewProps } from "./RunView.js";
@@ -106,6 +106,33 @@ describe("RunView", () => {
     });
     expect(waiting.textContent).toContain("Waiting for a place in sandbox");
     expect(waiting.textContent).toContain("1 of 1 places taken");
+  });
+
+  test("a run whose session can't start says it's starting, and why it keeps failing", async () => {
+    const r = setup((fake, root) => seedRunWaits(fake, root).starting);
+    await r.view();
+    await waitFor(() => expect(r.getByTestId("run-state").textContent).toBe("starting"));
+    const failing = r.getByTestId("run-last-error");
+    expect(failing.textContent).toContain("Driving this run failed 86 times since");
+    expect(failing.textContent).toContain("the inbox has it");
+    expect(failing.textContent).toContain("HTTP 503: upstream unavailable");
+    expect(r.queryByTestId("run-inbox-wait")).toBeNull();
+  });
+
+  test("a run waiting on the inbox says so, and opens it", async () => {
+    let opened = 0;
+    const r = setup((fake, root) => seedRunWaits(fake, root).inbox, {
+      onOpenInbox: () => {
+        opened += 1;
+      },
+    });
+    await r.view();
+    const wait = await waitFor(() => r.getByTestId("run-inbox-wait"));
+    expect(wait.textContent).toContain("Waiting on the inbox: 1 item");
+    expect(r.getByTestId("run-state").textContent).toBe("waiting on the inbox");
+    expect(r.queryByTestId("run-last-error")).toBeNull();
+    fireEvent.click(r.button("Open the inbox"));
+    expect(opened).toBe(1);
   });
 
   test("an unknown run says so", async () => {

@@ -3,9 +3,17 @@
 // diff) on the right. It is the one component a host mounts; it reaches the
 // factory through the host's `factory` binding (or a provided client).
 
-import type { DiffEntry, OmnigentSession } from "@open-lakehouse/factory-client";
+import {
+  type DiffEntry,
+  KIND,
+  type OmnigentSession,
+  packPayload,
+  TaskSchema,
+} from "@open-lakehouse/factory-client";
 import { useEnvironmentKey } from "@open-lakehouse/host/react";
 import {
+  Button,
+  Input,
   ResizeHandle,
   Switch,
   Tabs,
@@ -20,7 +28,7 @@ import { NodeDiffPanel } from "./diff/NodeDiffPanel.js";
 import { type DiffMode, PlanDiffView } from "./diff/PlanDiffView.js";
 import { GraphList } from "./GraphList.js";
 import { NodeInspector } from "./inspector/NodeInspector.js";
-import { displayName, latestRuns } from "./model.js";
+import { displayName, latestRuns, planRepos } from "./model.js";
 import {
   useDiff,
   useGraph,
@@ -104,17 +112,31 @@ function ControlRoom({
   const changes = useMemo(() => new Map(entries.map((e) => [e.key, e])), [entries]);
   const node = graph.data?.graph?.nodes.find((n) => n.ref === selected);
 
-  const onAddChild = useCallback(
-    async (parent: string, kind: string) => {
+  const create = useCallback(
+    async (parent: string, kind: string, repo?: string) => {
       const res = await m.createNode.mutateAsync({
         parent,
         kind,
-        spec: { title: `New ${displayName(schema.data, kind).toLowerCase()}` },
+        spec: {
+          title: `New ${displayName(schema.data, kind).toLowerCase()}`,
+          payload: repo ? packPayload(TaskSchema, { repo }) : undefined,
+        },
       });
       const ref = (res as { node?: { ref: string } }).node?.ref;
       if (ref) setSelected(ref);
     },
     [m.createNode, schema.data],
+  );
+  const repos = useMemo(() => planRepos(graph.data?.graph), [graph.data]);
+  // A task needs a repo: its plan's only one, or one a person names here.
+  const [taskUnder, setTaskUnder] = useState<string>();
+  const onAddChild = useCallback(
+    async (parent: string, kind: string) => {
+      if (kind !== KIND.task) return create(parent, kind);
+      if (repos.length === 1) return create(parent, kind, repos[0]);
+      setTaskUnder(parent);
+    },
+    [create, repos],
   );
 
   const [left, resizeLeft] = usePaneSize(280, { min: 200, max: 480 });
@@ -189,6 +211,16 @@ function ControlRoom({
             ) : null}
           </div>
         </div>
+        {taskUnder ? (
+          <TaskRepoPrompt
+            repos={repos}
+            onAdd={async (repo) => {
+              setTaskUnder(undefined);
+              await create(taskUnder, KIND.task, repo);
+            }}
+            onCancel={() => setTaskUnder(undefined)}
+          />
+        ) : null}
         <div className="min-h-0 flex-1">
           {!root ? null : view === "plan" ? (
             <PlanCanvas
@@ -276,4 +308,51 @@ function DiffEntriesLoader(props: {
   const { onEntries } = props;
   useEffect(() => onEntries(data ?? []), [data, onEntries]);
   return null;
+}
+
+/** Asks which repo a new task works in, when its plan doesn't name exactly
+ * one to inherit: one of the plan's, or any `owner/name`. */
+export function TaskRepoPrompt({
+  repos,
+  onAdd,
+  onCancel,
+}: {
+  repos: string[];
+  onAdd: (repo: string) => void;
+  onCancel: () => void;
+}) {
+  const [repo, setRepo] = useState(repos[0] ?? "");
+  const valid = /^[^/\s]+\/[^/\s]+$/.test(repo.trim());
+  return (
+    <form
+      aria-label="New task's repo"
+      className="flex flex-wrap items-center gap-2 border-b bg-muted/40 px-3 py-2 text-xs"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (valid) onAdd(repo.trim());
+      }}
+    >
+      <label htmlFor="new-task-repo">A task needs a repo:</label>
+      <Input
+        id="new-task-repo"
+        list="new-task-repos"
+        placeholder="owner/name"
+        className="h-8 w-64 font-mono"
+        value={repo}
+        onChange={(e) => setRepo(e.target.value)}
+        autoFocus
+      />
+      <datalist id="new-task-repos">
+        {repos.map((r) => (
+          <option key={r} value={r} />
+        ))}
+      </datalist>
+      <Button type="submit" size="xs" disabled={!valid}>
+        Add task
+      </Button>
+      <Button type="button" size="xs" variant="ghost" onClick={onCancel}>
+        Cancel
+      </Button>
+    </form>
+  );
 }

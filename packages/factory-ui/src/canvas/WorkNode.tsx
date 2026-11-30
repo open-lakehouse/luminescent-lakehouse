@@ -46,7 +46,10 @@ export type WorkFlowNode = RFNode<WorkNodeData, "work">;
 const CONDITION_TONE: Record<string, string> = {
   Ready: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
   Blocked: "bg-rose-500/15 text-rose-700 dark:text-rose-300",
+  Queued: "bg-slate-500/15 text-slate-700 dark:text-slate-300",
+  Starting: "bg-cyan-500/15 text-cyan-700 dark:text-cyan-300",
   Running: "bg-sky-500/15 text-sky-700 dark:text-sky-300",
+  WaitingOnInbox: "bg-fuchsia-500/15 text-fuchsia-700 dark:text-fuchsia-300",
   Stalled: "bg-orange-500/15 text-orange-700 dark:text-orange-300",
   Drifted: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
   InReview: "bg-violet-500/15 text-violet-700 dark:text-violet-300",

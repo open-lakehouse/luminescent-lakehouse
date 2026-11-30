@@ -140,6 +140,21 @@ graph, so the place comes from `ListPlaces` (`usePlaces`), not from one graph's
 runs. The control room fetches it only while a run on screen waits, and polls
 it then, since runs in other graphs move the line.
 
+### Starting, waiting on the inbox, failing
+
+A card takes its run's state, not just its stage. A queued run reads `queued`,
+or `starting` once the reconciler holds it and is creating its first session,
+and never `running`. A run whose session waits on an ask or a proposal
+(`Run.inbox`) reads `waiting on the inbox`. The condition chips say the same
+(`Queued`, `Starting`, `WaitingOnInbox`). The inspector's run section and
+`RunView` add the last error driving the run while it keeps failing
+(`Run.last_error`: how often, since when, whether the inbox has it) and the
+open items it waits on, and `RunView` links to the inbox.
+
+Adding a task from the canvas asks for its repo when the plan doesn't name
+exactly one for it to inherit, and the inspector edits a task's repo: the
+factory refuses a task with neither.
+
 ## The views
 
 Every view reaches the factory the same way, and each leaves navigation to the
@@ -149,7 +164,7 @@ host through callbacks. Ones the host doesn't pass don't show.
 |---|---|---|
 | `FactoryControlRoom` | The plans, the plan as a graph or a diff, and the node inspector | `onOpenSession(session)`, `onOpenRun(root, run)` |
 | `Inbox` | Every graph's attention items, a card per kind with its resolutions and a comment ([operating.md](operating.md#where-the-control-room-reads-it)) | `onOpenRun(root, run)`, `onOpenNode(root, node)`, `onOpenSession(sessionId)` |
-| `RunView` | One run (`root`, `run`): stage, state and pause, steps and sub-agents, PRs, its place in line, and pause, resume, retry and cancel | `onOpenSession(sessionId)`, `onOpenNode(root, node)` |
+| `RunView` | One run (`root`, `run`): stage, state and pause, the last error and the inbox items it waits on, steps and sub-agents, PRs, its place in line, and pause, resume, retry and cancel | `onOpenSession(sessionId)`, `onOpenNode(root, node)`, `onOpenInbox()` |
 | `SubmitTask` | A one-task plan: the form, a review of where each session runs, then approve and start | `onSubmitted(root, task)`, `onOpenPlan(root)` |
 
 [`apps/factory/src/App.tsx`](../../apps/factory/src/App.tsx) routes them by

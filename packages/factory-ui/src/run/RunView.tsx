@@ -1,4 +1,6 @@
-// One run: its stage and state (and, while paused, who paused it and how),
+// One run: its stage and state (and, while paused, who paused it and how;
+// while starting or waiting on the inbox, that; the error driving it keeps
+// failing with, while it does),
 // each step with its session's status, cost and Omnigent link and the
 // sub-agents' sessions under it, the PRs with their place in a PR group, its
 // place in line while it waits, and the controls: pause, resume, retry and
@@ -22,10 +24,13 @@ import { useState } from "react";
 import { ordinal, prLabel, pullRequests, queuePlace, stageLabel, usd } from "../model.js";
 import {
   date,
+  inboxWait,
+  lastError,
+  lastErrorLabel,
   pauseLabel,
-  RUN_STATE_LABEL,
   runActions,
   runSessions,
+  runStateLabel,
   type SessionNode,
 } from "../operate.js";
 import { useGraph, usePlaces, useRun, useRunMutations, useWatchGraph } from "../queries.js";
@@ -40,6 +45,8 @@ export interface RunViewProps {
   onOpenSession?: (sessionId: string) => void;
   /** Opens the run's node (its plan) in the host. */
   onOpenNode?: (root: string, node: string) => void;
+  /** Opens the inbox, from the note that the run waits on it. */
+  onOpenInbox?: () => void;
 }
 
 const STEP_STATE_LABEL: Record<StepState, string> = {
@@ -51,7 +58,7 @@ const STEP_STATE_LABEL: Record<StepState, string> = {
   [StepState.CANCELED]: "canceled",
 };
 
-export function RunView({ root, run: ref, onOpenSession, onOpenNode }: RunViewProps) {
+export function RunView({ root, run: ref, onOpenSession, onOpenNode, onOpenInbox }: RunViewProps) {
   const query = useRun(root, ref);
   useWatchGraph(root);
   const run = query.data;
@@ -78,6 +85,8 @@ export function RunView({ root, run: ref, onOpenSession, onOpenNode }: RunViewPr
     m.pause.isPending || m.resume.isPending || m.retry.isPending || m.cancel.isPending;
   const error = m.pause.error ?? m.resume.error ?? m.retry.error ?? m.cancel.error;
   const pausedAt = date(run.pause?.at);
+  const inbox = inboxWait(run);
+  const failing = lastError(run);
 
   return (
     <section
@@ -115,7 +124,7 @@ export function RunView({ root, run: ref, onOpenSession, onOpenNode }: RunViewPr
                   : "primary"
             }
           >
-            {RUN_STATE_LABEL[run.state]}
+            {runStateLabel(run)}
           </Badge>
           <span className="ml-auto" data-testid="run-cost">
             {usd(run.costUsd)}
@@ -141,6 +150,35 @@ export function RunView({ root, run: ref, onOpenSession, onOpenNode }: RunViewPr
         </p>
       ) : null}
       {run.error ? <p className="text-destructive">{run.error}</p> : null}
+      {failing ? (
+        <div
+          role="alert"
+          className="rounded-md border border-destructive/50 bg-destructive/10 p-2"
+          data-testid="run-last-error"
+        >
+          <p>
+            Driving this run {lastErrorLabel(failing)}
+            {failing.raised ? "; the inbox has it" : "; the factory keeps trying"}.
+          </p>
+          <p className="break-words font-mono text-xs">{failing.message}</p>
+        </div>
+      ) : null}
+      {inbox ? (
+        <div
+          className="flex flex-wrap items-center gap-2 rounded-md border border-sky-500/50 bg-sky-500/10 p-2"
+          data-testid="run-inbox-wait"
+        >
+          <span>
+            Waiting on the inbox: {inbox.items.length} item{inbox.items.length === 1 ? "" : "s"}
+            {inbox.since ? `, since ${inbox.since.toLocaleString()}` : ""}.
+          </span>
+          {onOpenInbox ? (
+            <Button size="xs" variant="outline" onClick={onOpenInbox}>
+              Open the inbox
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
       {queued ? (
         <p className="rounded-md border border-dashed p-2" data-testid="run-waiting">
           Waiting for a place in <span className="font-medium">{queued.environment}</span>

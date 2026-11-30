@@ -54,6 +54,7 @@ import {
   usd,
 } from "../model.js";
 import { MarkdownEditor } from "../monaco/index.js";
+import { inboxWait, lastError, lastErrorLabel, runStateLabel } from "../operate.js";
 import { useAnnotations, useGraphMutations } from "../queries.js";
 
 export interface NodeInspectorProps {
@@ -82,6 +83,7 @@ export interface Draft {
   title: string;
   body: string;
   /** Task. */
+  repo: string;
   acceptance: string;
   touchedPaths: string;
   /** Plan. */
@@ -107,6 +109,7 @@ export function draftOf(node: Node): Draft {
   return {
     title: node.spec?.title ?? "",
     body: node.spec?.body ?? "",
+    repo: str("repo"),
     acceptance: str("acceptance"),
     touchedPaths: list("touchedPaths"),
     goal: str("goal"),
@@ -122,11 +125,12 @@ export function draftOf(node: Node): Draft {
  * for tests. */
 export function payloadOf(kind: string, d: Draft, node: Node) {
   // The fields the form edits, over the payload as it is, so the rest
-  // (repo, profiles, extensions, …) survive a save.
+  // (profiles, extensions, …) survive a save.
   const current = unpackPayload(node.spec?.payload);
   switch (kind) {
     case KIND.task: {
       const t = isMessage(current, TaskSchema) ? clone(TaskSchema, current) : create(TaskSchema);
+      t.repo = d.repo.trim();
       t.acceptance = d.acceptance;
       t.touchedPaths = lines(d.touchedPaths);
       return packPayload(TaskSchema, t);
@@ -330,6 +334,16 @@ export function NodeInspector({
 
       {node.kind === KIND.task ? (
         <>
+          <Field label="Repo" htmlFor="node-repo">
+            <Input
+              id="node-repo"
+              value={draft.repo}
+              placeholder="owner/name, or the plan's only repo"
+              onChange={(e) => set("repo")(e.target.value)}
+              readOnly={readOnly}
+              className="font-mono text-xs"
+            />
+          </Field>
           <Field label="Acceptance">
             <Markdown
               value={draft.acceptance}
@@ -574,6 +588,8 @@ function RunSection({
 }) {
   const prs = pullRequests(run);
   const queued = queuePlace(run, places);
+  const inbox = inboxWait(run);
+  const failing = lastError(run);
   return (
     <section aria-label="Run" className="flex flex-col gap-2 border-t pt-3 text-xs">
       <h3 className="flex gap-2 font-medium text-muted-foreground">
@@ -582,6 +598,7 @@ function RunSection({
           {run.executor ? ` (${run.executor})` : ""}
         </span>
         <span className="text-foreground">{stageLabel(run.stage)}</span>
+        <span data-testid="run-state">{runStateLabel(run)}</span>
         {run.costUsd ? <span className="ml-auto">{usd(run.costUsd)}</span> : null}
         {onOpenRun ? (
           <button
@@ -601,6 +618,24 @@ function RunSection({
             ? `: ${ordinal(queued.position)} in line, ${queued.held} of ${queued.max} places taken`
             : ""}
           .
+        </p>
+      ) : null}
+      {failing ? (
+        <div
+          role="alert"
+          className="rounded-md border border-destructive/50 bg-destructive/10 p-2"
+          data-testid="run-last-error"
+        >
+          <p>
+            Driving it {lastErrorLabel(failing)}
+            {failing.raised ? "; the inbox has it" : ""}.
+          </p>
+          <p className="break-words font-mono">{failing.message}</p>
+        </div>
+      ) : null}
+      {inbox ? (
+        <p className="rounded-md border border-sky-500/50 p-2" data-testid="run-inbox-wait">
+          Waiting on the inbox: {inbox.items.length} item{inbox.items.length === 1 ? "" : "s"}.
         </p>
       ) : null}
       <ol className="flex flex-col gap-1">

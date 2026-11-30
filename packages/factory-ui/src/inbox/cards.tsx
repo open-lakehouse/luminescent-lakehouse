@@ -32,7 +32,7 @@ import {
   proposalOutcome,
   questionContent,
   questionsAnswered,
-  RUN_STATE_LABEL,
+  runStateLabel,
 } from "../operate.js";
 import { type InboxItem, useGraph, useRepos, useRun } from "../queries.js";
 import { type ItemAction, ItemCard, type ItemLinks } from "./ItemCard.js";
@@ -534,7 +534,7 @@ function RunTroubleCard({ entry, links }: { entry: InboxItem; links: ItemLinks }
     <ItemCard entry={entry} links={links} actions={actions}>
       {run ? (
         <p className="text-xs text-muted-foreground" data-testid="run-trouble">
-          Run {run.attempt}: {RUN_STATE_LABEL[run.state]}
+          Run {run.attempt}: {runStateLabel(run)}
           {run.stage ? `, ${stageLabel(run.stage)}` : ""}
           {run.error ? <span className="block text-destructive">{run.error}</span> : null}
         </p>

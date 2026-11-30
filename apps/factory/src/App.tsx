@@ -82,7 +82,12 @@ export function App() {
           <FactoryControlRoom key={route.plan ?? ""} initialRoot={route.plan} onOpenRun={openRun} />
         ) : null}
         {route.page === "run" ? (
-          <RunView root={route.plan} run={route.run} onOpenNode={(root) => openPlan(root)} />
+          <RunView
+            root={route.plan}
+            run={route.run}
+            onOpenNode={(root) => openPlan(root)}
+            onOpenInbox={() => go({ page: "inbox" })}
+          />
         ) : null}
         {route.page === "inbox" ? (
           <Inbox onOpenRun={openRun} onOpenNode={(root) => openPlan(root)} />

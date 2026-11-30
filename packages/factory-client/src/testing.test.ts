@@ -40,10 +40,17 @@ describe("the fake factory, through the client", () => {
       await client.createNode({
         parent: root,
         kind: KIND.task,
-        spec: { title: "A", payload: packPayload(TaskSchema, { acceptance: "works" }) },
+        spec: {
+          title: "A",
+          payload: packPayload(TaskSchema, { acceptance: "works", repo: "o/r" }),
+        },
       })
     ).node;
     expect(unpackPayload(a?.spec?.payload)).toMatchObject({ acceptance: "works" });
+    // A task needs a repo: this plan names none to inherit.
+    await expect(
+      client.createNode({ parent: root, kind: KIND.task, spec: { title: "No repo" } }),
+    ).rejects.toThrow("needs a repo");
     const before = await client.getGraph({ root });
     await client.approveRevision({ root, rootHash: before.revision });
     const after = await client.getGraph({ root });
