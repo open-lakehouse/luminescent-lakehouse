@@ -42,7 +42,7 @@ request and response shapes.
 | Idle sandboxes | `stop_session` doesn't free a managed sandbox: the host stays `online` with no runners. The sandbox suspends when idle. Two hours later, a message re-provisioned it in about 12 s (`session.sandbox_status`: provisioning, starting, connecting, ready), on the same host and with the disk intact: the clone, an untracked file and the old runner logs. Hosted's `keep_warm_s` isn't exposed: it isn't in the host's or session's payload or in the sandbox, and managed sandboxes aren't in the user's `GET /api/2.0/sandboxes`. | What was pushed survives. Uncommitted work survived a suspend, but nothing promises it does. |
 | A long tool call | The runner reaches hosted through `/v1/sessions/{id}/mcp`, which answers `504 Gateway Timeout` at 300 s. A `sleep 300` fails, and the tool's own timeout doesn't help. | A cold build takes about 3 minutes (hosts.md), close to the cap. |
 | Who did what | Every user item and `session.input.consumed` carry `created_by`, the principal the message was sent as. A person's message carries the person. The factory's, a parent's message to its child, and a sub-agent's `[System: sub-agent … finished]` notice all carry the tree's owner, the factory's principal, with `user_authored: true`. An interrupt adds a user item `[System: interrupted] …` whose `created_by` is whoever interrupted, with no `user_authored`. The `omnigent.turn_actor` label follows the same author. `session.interrupted` and `response.elicitation_resolved` carry no actor. | A person's message and interrupt both show who did them. |
-| Who may act | `PUT /v1/sessions/{id}/permissions`. The factory shares its sessions with the operators at `manage`, so a person can message, interrupt and answer, but not stop or archive. | |
+| Who may act | `PUT /v1/sessions/{id}/permissions`. Hosted Omnigent refuses shares above read ("Sharing is limited to read-only access on this Omnigent server"), so the factory shares its sessions with the operators read-only. A person can watch a session in Omnigent, but can't message, interrupt or answer it there, and only the owner can stop or archive it. | Operators act on runs from the control room. |
 
 ## Answering an agent's question
 
@@ -96,8 +96,9 @@ between two passes must not let the executor see the holder as done.
 
 Two more rules close the loops the first task left open:
 
-- **An ask answered elsewhere.** A person with `manage` can answer in
-  Omnigent's own UI. When an ask leaves the target's pending list without the
+- **An ask answered elsewhere.** A person who can edit the session can
+  answer in Omnigent's own UI. With read-only shares only the factory can, so
+  today every ask is answered from the inbox. When an ask leaves the target's pending list without the
   factory resolving it, its item is resolved with no `resolved_by`, marked
   applied, and nothing is forwarded.
 - **An ask on a finished run.** When a run finishes, its open asks are
@@ -139,9 +140,15 @@ The run view lists the children under their parent.
 
 ## A person steps in: the paused run
 
-Operators can message and interrupt a run's sessions in Omnigent. When they do,
-the reconciler must not retry, restart or move on as if the agent had
-finished. So the run **pauses**.
+A person who can edit a run's sessions can message and interrupt them in
+Omnigent. When they do, the reconciler must not retry, restart or move on as
+if the agent had finished. So the run **pauses**.
+
+On hosted Omnigent, sessions can only be shared read-only
+([Who may act](#what-omnigent-offers)), so operators can't step into a
+session there, and the detection below doesn't fire for them. `PauseRun` from
+the control room is how an operator pauses a run. The detection stays, for
+servers that allow edit shares and for the owner's own sessions.
 
 ### Detecting it
 
