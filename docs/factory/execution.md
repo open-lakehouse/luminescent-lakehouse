@@ -52,7 +52,7 @@ Checked against omnigent 0.22.0, the installed package, on 2026-11-16.
 | ASKs | `ElicitationRequestEvent` on the stream (a sub-agent's mirrored to its ancestors, naming its own session), resolved by `POST /v1/sessions/{id}/elicitations/{eid}/resolve` on that session | No list-pending route, so the factory keeps its own list from the stream and the snapshot ([operating.md](operating.md#answering-an-agents-question)) |
 | Budgets | the agent policy's `cost_budget` | Per-session limits stay in agent specs |
 | Push to us | none (no webhooks) | SSE plus polling |
-| Visibility | a session belongs to its creator; `PUT /v1/sessions/{id}/permissions` grants a user or group read, edit or manage (0.23) | The factory's sessions are its own, so it shares them with `--omnigent-share` |
+| Visibility | a session belongs to its creator; `PUT /v1/sessions/{id}/permissions` grants a user or group read, edit or manage (0.23), and hosted Omnigent allows read only | The factory's sessions are its own, so it shares them with `--omnigent-share` (read on hosted) |
 
 The factory talks to Omnigent through one trait,
 `factory_core::driver::OmnigentDriver`, so tests use a deterministic fake
@@ -559,7 +559,7 @@ Everything a person has to act on is an **`Attention`** item:
 
 | Kind | From | Resolved by |
 |---|---|---|
-| `ask` | an Omnigent elicitation of a step's session or one of its sub-agents', read from the step's session's snapshot every pass it runs or waits (and its stream). `AskDetail` names the `target_session_id` it's resolved on and the `holder_session_id` the run follows | accept (with an `AskUserQuestion`'s answers or a form, in `content`), decline or dismiss, forwarded to the target. An accept's comment follows as a message to the target. A decline stops the step's session and tells it, as a follow-up. One answered in Omnigent's own UI resolves with nobody named (`answered_elsewhere`), and a run that ends dismisses its open asks ([operating.md](operating.md#delivering-the-reply)) |
+| `ask` | an Omnigent elicitation of a step's session or one of its sub-agents', read from the step's session's snapshot every pass it runs or waits (and its stream). `AskDetail` names the `target_session_id` it's resolved on and the `holder_session_id` the run follows | accept (with an `AskUserQuestion`'s answers or a form, in `content`), decline or dismiss, forwarded to the target. An accept's comment follows as a message to the target. A decline stops the step's session and tells it, as a follow-up. One answered in Omnigent's own UI, by someone who can edit the session, resolves with nobody named (`answered_elsewhere`), and a run that ends dismisses its open asks ([operating.md](operating.md#delivering-the-reply)) |
 | `approval` | a submitted plan, or a change an amendment policy escalates | `ApproveRevision`, or accepting it |
 | `gate` | a `human` gate, or a long wait | confirming the gate |
 | `stalled` | a run that stalled twice | retry, or drop the node |
