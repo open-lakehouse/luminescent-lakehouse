@@ -64,7 +64,8 @@ pub trait AmendmentPolicy: Send + Sync {
 
 /// The built-in default, consulted last. It accepts every change except:
 ///
-/// - a Task on a repo that isn't one of the plan's `repos`;
+/// - a Task on a repo that isn't one of the plan's `repos`, or on none (it
+///   has no repo, and the plan doesn't name exactly one);
 /// - a change to the plan root's own content (its repos, its budget);
 /// - removing a node that has a run, which would orphan its work.
 pub struct DefaultAmendments;
@@ -98,7 +99,10 @@ impl AmendmentPolicy for DefaultAmendments {
                 let task: wg::Task = payload(node);
                 let plan: wg::Plan = cx.root().map(payload).unwrap_or_default();
                 let allowed: HashSet<&str> = plan.repos.iter().map(|r| r.slug.as_str()).collect();
-                if task.repo.is_empty()
+                if crate::repo::effective_repo(&task, Some(&plan)).is_none() {
+                    // Approving it would be refused: a person adds the repo.
+                    Assessment::Escalate(format!("{} names no repo", node.spec.title))
+                } else if task.repo.is_empty()
                     || allowed.is_empty()
                     || allowed.contains(task.repo.as_str())
                 {
@@ -293,7 +297,7 @@ mod tests {
                 vec![],
             ),
             (
-                "new work without a repo",
+                "new work inheriting the plan's repo",
                 vec![entry("norepo", Change::Added)],
                 vec![],
                 vec!["norepo"],
@@ -376,5 +380,34 @@ mod tests {
                 .collect();
             assert_eq!(esc, escalated, "{name}");
         }
+    }
+
+    /// A task with no repo, under a plan with two, has nothing to inherit:
+    /// approving it would be refused, so a person is asked.
+    #[test]
+    fn a_task_without_a_repo_escalates() {
+        let mut g = graph();
+        g.nodes[0].spec.get_or_insert_default().payload = pack(&wg::Plan {
+            repos: ["o/a", "o/b"]
+                .iter()
+                .map(|s| wg::Repo {
+                    slug: (*s).into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        })
+        .into();
+        let reg = Registry::default();
+        let cx = AmendmentContext {
+            graph: &g,
+            runs: &[],
+            registry: &reg,
+            provenance: &[],
+        };
+        let out = assess(&[], &[entry("norepo", Change::Added)], &cx);
+        assert!(out.accepted.is_empty());
+        assert_eq!(out.escalated.len(), 1);
+        assert!(out.escalated[0].2.contains("names no repo"), "{out:?}");
     }
 }

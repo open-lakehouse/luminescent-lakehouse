@@ -545,6 +545,30 @@ impl Factory {
             .await
     }
 
+    /// Refuse a task with no repository: none of its own, and its graph's
+    /// plan doesn't name exactly one ([`crate::repo`]).
+    async fn check_task_repo(&self, root: &str, kind: &str, spec: &wg::NodeSpec) -> Result<()> {
+        if kind != schema::TASK {
+            return Ok(());
+        }
+        let task: wg::Task = spec
+            .payload
+            .as_option()
+            .and_then(|a| a.unpack_unchecked().ok())
+            .unwrap_or_default();
+        if !task.repo.is_empty() {
+            return Ok(());
+        }
+        let root_node = self.backend.node(root).await?;
+        let plan: Option<wg::Plan> =
+            (root_node.kind == schema::PLAN).then(|| crate::executor::payload(&root_node));
+        if crate::repo::effective_repo(&task, plan.as_ref()).is_some() {
+            Ok(())
+        } else {
+            Err(Error::MissingRepo(vec![spec.title.clone()]))
+        }
+    }
+
     /// Check a spec against its kind, filling in an empty payload of the kind
     /// when there is none.
     fn checked_spec(&self, kind: &str, mut spec: wg::NodeSpec) -> Result<wg::NodeSpec> {
@@ -606,6 +630,9 @@ impl Factory {
                 Some(self.backend.root_of(p).await?)
             }
         };
+        if let Some(root) = &root {
+            self.check_task_repo(root, kind, &spec).await?;
+        }
         let node = self
             .backend
             .create_node(
@@ -639,6 +666,9 @@ impl Factory {
             .map(|s| self.checked_spec(&current.kind, s))
             .transpose()?;
         let root = self.backend.root_of(node_ref).await?;
+        if let Some(spec) = &spec {
+            self.check_task_repo(&root, &current.kind, spec).await?;
+        }
         let node = self
             .backend
             .update_node(
@@ -1206,6 +1236,7 @@ impl Factory {
             )));
         }
         let graph = self.backend.graph(root).await?;
+        crate::repo::check(&graph)?;
         for node in &graph.nodes {
             if phase_of(node) == wg::Phase::PHASE_PROPOSED {
                 self.backend

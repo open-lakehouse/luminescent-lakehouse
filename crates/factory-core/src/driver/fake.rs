@@ -50,6 +50,10 @@ pub enum Call {
     Found {
         session: String,
     },
+    /// A create answered with an error status (`refuse_creates`).
+    Refused {
+        status: u16,
+    },
     Send {
         session: String,
         text: String,
@@ -117,6 +121,8 @@ struct State {
     /// Fail the next create *after* the session exists: a crash between
     /// the create and its record.
     crash_after_create: bool,
+    /// Answer every create with this status and message, until cleared.
+    refuse_create: Option<(u16, String)>,
 }
 
 /// See the [module docs](self).
@@ -173,6 +179,14 @@ impl FakeDriver {
     /// Make the next create fail after creating the session.
     pub fn crash_after_next_create(&self) {
         self.with(|s| s.crash_after_create = true);
+    }
+
+    /// Answer every create (not a find) with `status` and `message`, as
+    /// Omnigent's API would, until cleared with `None`. A lasting 4xx maps
+    /// to the error the real driver returns ([`super::create_refused`]);
+    /// anything else is internal.
+    pub fn refuse_creates(&self, answer: Option<(u16, &str)>) {
+        self.with(|s| s.refuse_create = answer.map(|(c, m)| (c, m.to_owned())));
     }
 
     /// Add a session that exists already (a demo's, or one from before a
@@ -516,6 +530,12 @@ impl FakeDriver {
                     session: s.sessions[&id].snapshot.clone(),
                     created: false,
                 });
+            }
+            if let Some((status, message)) = &s.refuse_create {
+                s.calls.push(Call::Refused { status: *status });
+                let message = format!("HTTP {status}: {message}");
+                return Err(super::create_refused(*status, None, &message)
+                    .unwrap_or_else(|| Error::internal(format!("omnigent: {message}"))));
             }
             s.next += 1;
             let id = format!("sess-{}", s.next);

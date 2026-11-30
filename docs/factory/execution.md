@@ -443,8 +443,18 @@ same ones (`factory_core::executor::report`).
   annotations, oldest first, each quoted in a fence no line of it can close
   and introduced as data. A lesson the planner or an earlier attempt
   recorded on the task reaches the sessions that run it.
+- Every task works in a repo: its own `repo`, or its plan's when the plan
+  names exactly one (`factory_core::repo`). `CreateNode` and `UpdateNode`
+  refuse a task with neither, and `ApproveRevision` a graph that has one
+  (`invalid_argument`, "every task needs a repo"). An amendment that adds
+  one escalates, and accepting a proposal whose draft has none adds nothing.
 - A session that goes idle without a PR, fails, or loses its lease stalls the
   run. It retries once, then raises attention.
+- A session create Omnigent refuses for good (a 4xx other than 401, 404,
+  408, 409, 425 and 429, such as hosted's 422 for a workspace that isn't a
+  repository URL) fails the run once, with Omnigent's message as its error,
+  and raises a `stalled` item. Retrying the create can't succeed, so it
+  isn't retried on every pass; a person's `retry` starts the next attempt.
 - Review escalation after K rounds is an attention item, not a failure.
 - For a PR group, the run waits until every member is merged. For a gh stack
   (an extension's task hook), the lower layers merge first, as `gh stack`

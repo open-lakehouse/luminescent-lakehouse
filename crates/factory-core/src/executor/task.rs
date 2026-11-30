@@ -340,13 +340,13 @@ fn lessons(cx: &ExecContext<'_>) -> String {
 fn implement_prompt(cx: &ExecContext<'_>, task: &wg::Task) -> String {
     let mut out = task_prompt(cx, task);
     out += "\n## Delivery\n\n";
-    if !task.repo.is_empty() {
+    if let Some(repo) = crate::repo::node_repo(cx.graph, cx.node) {
         let base = if task.base_branch.is_empty() {
             "the default branch"
         } else {
             &task.base_branch
         };
-        out += &format!("Work in {} against {base}.\n", task.repo);
+        out += &format!("Work in {repo} against {base}.\n");
     }
     if !task.change_title.is_empty() {
         out += &format!("Title the PR `{}`.\n", task.change_title);

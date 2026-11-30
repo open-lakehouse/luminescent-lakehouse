@@ -17,6 +17,13 @@ pub enum Error {
     /// An optimistic update lost: the etag is stale.
     #[error("conflict: {0}")]
     Conflict(String),
+    /// Tasks that have no repository: none of their own, and their plan
+    /// doesn't name exactly one (`factory_core::repo`). Each is `title (ref)`.
+    #[error(
+        "every task needs a repo, its own or its plan's only one; {} has none",
+        .0.join(", ")
+    )]
+    MissingRepo(Vec<String>),
     #[error("internal: {0}")]
     Internal(String),
 }

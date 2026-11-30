@@ -62,6 +62,17 @@ async fn create(c: &Client, parent: &str, kind: &str, spec: wg::NodeSpec) -> Str
     .clone()
 }
 
+/// A plan on one repo: its tasks inherit it.
+fn on_repo() -> wg::Plan {
+    wg::Plan {
+        repos: vec![wg::Repo {
+            slug: "o/r".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }
+}
+
 fn edge(kind: &str, from: &str, to: &str) -> wg::Edge {
     wg::Edge {
         kind: kind.into(),
@@ -154,7 +165,7 @@ async fn plans_edits_and_revisions() {
         "Plan, Task, Decision, Gate"
     );
 
-    let root = create(&c, "", PLAN, payload::spec("P", "", &wg::Plan::default())).await;
+    let root = create(&c, "", PLAN, payload::spec("P", "", &on_repo())).await;
     let a = create(
         &c,
         &root,
@@ -182,6 +193,25 @@ async fn plans_edits_and_revisions() {
         .await
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::InvalidArgument);
+    // A task needs a repo: under a plan that names none, its own.
+    let bare = create(&c, "", PLAN, payload::spec("Q", "", &wg::Plan::default())).await;
+    let err = c
+        .create_node(v1::CreateNodeRequest {
+            parent: bare,
+            kind: TASK.into(),
+            spec: payload::spec("no repo", "", &task("x", &[])).into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidArgument);
+    assert!(
+        err.message
+            .as_deref()
+            .unwrap_or_default()
+            .contains("needs a repo"),
+        "{err:?}"
+    );
     c.add_edge(v1::AddEdgeRequest {
         edge: edge(BLOCKED_BY, &b, &a).into(),
         ..Default::default()
@@ -335,7 +365,7 @@ async fn plans_edits_and_revisions() {
 #[tokio::test]
 async fn watch_streams_changes() {
     let c = serve().await;
-    let root = create(&c, "", PLAN, payload::spec("P", "", &wg::Plan::default())).await;
+    let root = create(&c, "", PLAN, payload::spec("P", "", &on_repo())).await;
     let mut stream = c
         .watch_graph(v1::WatchGraphRequest {
             root: root.clone(),
@@ -853,8 +883,8 @@ async fn list_places_orders_the_line_across_graphs() {
     );
     assert!(envs[0].held.is_empty() && envs[0].waiting.is_empty());
 
-    let ga = create(&c, "", PLAN, payload::spec("A", "", &wg::Plan::default())).await;
-    let gb = create(&c, "", PLAN, payload::spec("B", "", &wg::Plan::default())).await;
+    let ga = create(&c, "", PLAN, payload::spec("A", "", &on_repo())).await;
+    let gb = create(&c, "", PLAN, payload::spec("B", "", &on_repo())).await;
     let a1 = create(&c, &ga, TASK, payload::spec("a1", "", &task("a1", &[]))).await;
     let a2 = create(&c, &ga, TASK, payload::spec("a2", "", &task("a2", &[]))).await;
     let b1 = create(&c, &gb, TASK, payload::spec("b1", "", &task("b1", &[]))).await;

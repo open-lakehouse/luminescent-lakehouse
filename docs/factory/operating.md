@@ -326,6 +326,20 @@ Created by: the factory's messages, a parent's message to its child and the
 `data.user_authored: true` and `created_by` the tree's owner. On the factory's
 sessions that is its App principal.
 
+A session create with an empty workspace on a managed host (a task with no
+repo, #278):
+
+```
+POST /sessions  {"host_type": "managed", "workspace": "", …}
+→ 422 host_type 'managed' takes git repository URLs (optionally '#<branch>') as workspace(s): not a supported repository URL
+```
+
+Before, the reconciler took it for a transient failure and created again on
+every pass (40 times in 4½ minutes), with the run `QUEUED` and nothing in the
+inbox. Now a task can't be written or approved without a repo, and a lasting
+4xx on create fails the run once with that message and raises a `stalled`
+item.
+
 ## Work
 
 1. **Session lifecycle**: stop, archive, children, `RetryRun` through the
