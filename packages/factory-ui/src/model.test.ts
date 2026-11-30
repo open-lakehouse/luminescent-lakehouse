@@ -1,17 +1,28 @@
 import { describe, expect, test } from "bun:test";
 import { create } from "@bufbuild/protobuf";
-import { EDGE, EnvironmentPlacesSchema, KIND, RunSchema } from "@open-lakehouse/factory-client";
+import {
+  EDGE,
+  EnvironmentPlacesSchema,
+  KIND,
+  NodeSchema,
+  PlanSchema,
+  packPayload,
+  RunSchema,
+  RunState,
+} from "@open-lakehouse/factory-client";
 import { builtinSchema, FakeFactory, seedDemo } from "@open-lakehouse/factory-client/testing";
 import {
   childKinds,
   drawableEdgeKinds,
   latestRuns,
   ordinal,
+  planRepos,
   prLabel,
   pullRequests,
   queuedLabel,
   queuePlace,
   runBadge,
+  runStatus,
   sectionAt,
   sectionText,
   sessions,
@@ -146,5 +157,46 @@ describe("a queued run's place in line", () => {
       "22nd",
       "101st",
     ]);
+  });
+});
+
+describe("a run's status on its card", () => {
+  const run = (init: Parameters<typeof create<typeof RunSchema>>[1]) =>
+    create(RunSchema, { ref: "r", node: "n", stage: "implementing", ...init });
+
+  test("queued, starting, waiting on the inbox, or its stage: never running while queued", () => {
+    expect(runStatus(run({ state: RunState.QUEUED }))).toBe("queued");
+    expect(runStatus(run({ state: RunState.QUEUED, leaseHolder: "reconciler-1" }))).toBe(
+      "starting",
+    );
+    const inbox = { items: ["att-1"] };
+    expect(runStatus(run({ state: RunState.INPUT_REQUIRED, inbox }))).toBe("waiting on the inbox");
+    expect(runStatus(run({ state: RunState.WORKING }))).toBeUndefined();
+    expect(runStatus(run({ state: RunState.FAILED, inbox }))).toBeUndefined();
+    expect(runBadge(run({ state: RunState.QUEUED, leaseHolder: "r1" }))?.stage).toBe("starting");
+    expect(runBadge(run({ state: RunState.WORKING }))?.stage).toBe("implementing");
+    // A place in line has its own label.
+    const waiting = run({ state: RunState.QUEUED, waiting: { environment: "sandbox" } });
+    expect(runStatus(waiting)).toBeUndefined();
+  });
+
+  test("a plan's repos, which a task with none of its own inherits when there's one", () => {
+    const graph = (repos: string[]) => ({
+      root: "p",
+      nodes: [
+        create(NodeSchema, {
+          ref: "p",
+          kind: KIND.plan,
+          spec: {
+            title: "P",
+            payload: packPayload(PlanSchema, { repos: repos.map((slug) => ({ slug })) }),
+          },
+        }),
+      ],
+      edges: [],
+    });
+    expect(planRepos(graph(["o/a"]) as never)).toEqual(["o/a"]);
+    expect(planRepos(graph(["o/a", "o/b"]) as never)).toEqual(["o/a", "o/b"]);
+    expect(planRepos(undefined)).toEqual([]);
   });
 });

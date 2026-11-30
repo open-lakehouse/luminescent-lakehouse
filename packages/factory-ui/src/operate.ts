@@ -317,6 +317,51 @@ export const RUN_STATE_LABEL: Record<RunState, string> = {
   [RunState.PAUSED]: "paused",
 };
 
+/** Whether a queued run's first session is being created: the reconciler
+ * holds it, and it isn't waiting for a place. */
+export function isStarting(run: Run): boolean {
+  return (
+    run.state === RunState.QUEUED && !run.waiting && run.steps.length === 0 && !!run.leaseHolder
+  );
+}
+
+/** A run's state for display: `starting` while its session is being
+ * created, `waiting on the inbox` while one of its sessions waits on an ask
+ * or a proposal, else its `RunState`'s label. */
+export function runStateLabel(run: Run): string {
+  if (isStarting(run)) return "starting";
+  if (run.inbox && isLive(run) && run.state !== RunState.PAUSED) return "waiting on the inbox";
+  return RUN_STATE_LABEL[run.state];
+}
+
+/** What a run waits on in the inbox, while it does. */
+export function inboxWait(run: Run): { items: string[]; since?: Date } | undefined {
+  if (!run.inbox || !isLive(run)) return undefined;
+  return { items: run.inbox.items, since: date(run.inbox.since) };
+}
+
+/** The error driving a run keeps failing with: the message, how often and
+ * since when, and whether a person was told (a `stalled` item). */
+export function lastError(
+  run: Run,
+): { message: string; count: number; since?: Date; at?: Date; raised: boolean } | undefined {
+  const e = run.lastError;
+  if (!e || !isLive(run)) return undefined;
+  return {
+    message: e.message,
+    count: e.count,
+    since: date(e.firstAt),
+    at: date(e.at),
+    raised: e.raised,
+  };
+}
+
+/** `failed 3 times since 10:52:01`, or `failed once`. */
+export function lastErrorLabel(e: { count: number; since?: Date }): string {
+  const times = e.count === 1 ? "once" : `${e.count} times`;
+  return `failed ${times}${e.since && e.count > 1 ? ` since ${e.since.toLocaleTimeString()}` : ""}`;
+}
+
 /** Which run controls apply, by the server's rules: pause a live run that
  * isn't paused, resume a paused one, cancel a live one, and retry any run
  * unless a retry is already ending this attempt. */

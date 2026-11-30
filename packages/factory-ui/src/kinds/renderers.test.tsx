@@ -35,6 +35,7 @@ function fixture(fake: FakeFactory) {
       title: "T",
       payload: packPayload(TaskSchema, {
         acceptance: "a",
+        repo: "o/r",
         extensions: [ext.pack("remember the milk", 3)],
       }),
     }),

@@ -1,4 +1,9 @@
-import { type FakeFactory, seedInbox, seedQueue } from "@open-lakehouse/factory-client/testing";
+import {
+  type FakeFactory,
+  seedInbox,
+  seedQueue,
+  seedRunWaits,
+} from "@open-lakehouse/factory-client/testing";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useGraphs } from "../queries.js";
 import { RunView } from "./RunView.js";
@@ -30,4 +35,17 @@ export const Paused: StoryObj<typeof OnDemo> = {
 export const Waiting: StoryObj<typeof OnDemo> = {
   args: { run: "mem:run-queued-2" },
   parameters: { factory: { setup: (fake: FakeFactory) => seedQueue(fake, first(fake)) } },
+};
+
+/** Its first session keeps failing to start (Omnigent answers 503): the run
+ * reads as starting, with the error and how long it has failed. */
+export const Starting: StoryObj<typeof OnDemo> = {
+  args: { run: "mem:run-starting" },
+  parameters: { factory: { setup: (fake: FakeFactory) => seedRunWaits(fake, first(fake)) } },
+};
+
+/** Its implementer proposed something and waits for the operator. */
+export const WaitingOnInbox: StoryObj<typeof OnDemo> = {
+  args: { run: "mem:run-inbox" },
+  parameters: { factory: { setup: (fake: FakeFactory) => seedRunWaits(fake, first(fake)) } },
 };

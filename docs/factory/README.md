@@ -17,7 +17,7 @@ adds its extensions on top.
 
 | Package | What it is |
 |---|---|
-| [`@open-lakehouse/factory-client`](../../packages/factory-client) | The generated factory.v1 client (protobuf-es + connect-es), bound through `@open-lakehouse/host`, and an in-memory fake service (`/testing`): the graph and its revisions, runs and places, attention, the registries, placements and run control, with demo seeds (`seedDemo`, `seedQueue`, `seedInbox`). |
+| [`@open-lakehouse/factory-client`](../../packages/factory-client) | The generated factory.v1 client (protobuf-es + connect-es), bound through `@open-lakehouse/host`, and an in-memory fake service (`/testing`): the graph and its revisions, runs and places, attention, the registries, placements and run control, with demo seeds (`seedDemo`, `seedQueue`, `seedInbox`, `seedRunWaits`). |
 | [`@open-lakehouse/factory-ui`](../../packages/factory-ui) | React components: `FactoryControlRoom` and its parts (`PlanCanvas`, `NodeInspector`, `RevisionTimeline`, `PlanDiffView`, `NodeDiffPanel`), plus the operating views `Inbox`, `RunView` and `SubmitTask` ([packages.md](packages.md#the-views)). |
 | [`@open-lakehouse/factory-plan-review`](../../packages/factory-plan-review) | Plan review's MCP App view: `PlanCanvas` and `PlanDiffView` as one inline HTML document with no network, built into `crates/workgraph-mcp/assets/plan-review.html` (`just factory-review-build`). [workgraph-mcp.md](workgraph-mcp.md#plan-review) covers it. |
 | [`@open-lakehouse/factory-app`](../../apps/factory) | The control room, inbox, run view and task form as a standalone Vite app against factory-server, and the Storybook. |

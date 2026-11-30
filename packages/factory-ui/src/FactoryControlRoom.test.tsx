@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { seedQueue } from "@open-lakehouse/factory-client/testing";
+import { seedQueue, seedRunWaits } from "@open-lakehouse/factory-client/testing";
 import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
-import { FactoryControlRoom } from "./FactoryControlRoom.js";
+import { FactoryControlRoom, TaskRepoPrompt } from "./FactoryControlRoom.js";
 import { renderWithFactory } from "./test-utils.js";
 
 afterEach(cleanup);
@@ -84,6 +84,65 @@ describe("FactoryControlRoom under a host's factory binding", () => {
     // The inspector's markdown fields are plain text areas until edited:
     // reading a node doesn't load Monaco.
     expect(r.getAllByRole("textbox").some((t) => t.tagName === "TEXTAREA")).toBe(true);
+  });
+
+  test("a run that can't start reads as starting, not running, on its card and in the inspector", async () => {
+    let starting = "";
+    const r = renderWithFactory(
+      () => <FactoryControlRoom />,
+      "demo",
+      ({ fake }) => {
+        starting = seedRunWaits(fake, [...fake.graphs.keys()][0] as string).starting;
+      },
+    );
+    const node = await waitFor(() => {
+      const run = [...r.fake.graphs.values()][0]?.runs.find((x) => x.ref === starting);
+      return r.getByTestId(`work-node-${run?.node}`);
+    });
+    await waitFor(() => expect(within(node).getByTestId("run").textContent).toContain("starting"));
+    expect(node.textContent).toContain("Starting");
+    expect(node.textContent).not.toContain("Running");
+    fireEvent.click(node);
+    const section = await waitFor(() => r.getByRole("region", { name: "Run" }));
+    expect(within(section).getByTestId("run-state").textContent).toBe("starting");
+    expect(within(section).getByTestId("run-last-error").textContent).toContain("HTTP 503");
+  });
+
+  test("a run waiting on the inbox says so on its card and in the inspector", async () => {
+    let waiting = "";
+    const r = renderWithFactory(
+      () => <FactoryControlRoom />,
+      "demo",
+      ({ fake }) => {
+        waiting = seedRunWaits(fake, [...fake.graphs.keys()][0] as string).inbox;
+      },
+    );
+    const node = await waitFor(() => {
+      const run = [...r.fake.graphs.values()][0]?.runs.find((x) => x.ref === waiting);
+      return r.getByTestId(`work-node-${run?.node}`);
+    });
+    await waitFor(() =>
+      expect(within(node).getByTestId("run").textContent).toContain("waiting on the inbox"),
+    );
+    expect(node.textContent).toContain("WaitingOnInbox");
+    fireEvent.click(node);
+    const section = await waitFor(() => r.getByRole("region", { name: "Run" }));
+    expect(within(section).getByTestId("run-inbox-wait").textContent).toContain("1 item");
+  });
+
+  test("a new task asks for its repo when the plan has none to inherit", () => {
+    const added: string[] = [];
+    const r = renderWithFactory(() => (
+      <TaskRepoPrompt repos={[]} onAdd={(repo) => added.push(repo)} onCancel={() => {}} />
+    ));
+    const add = r.getByRole("button", { name: "Add task" }) as HTMLButtonElement;
+    expect(add.disabled).toBe(true);
+    const input = r.getByLabelText("A task needs a repo:") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "not a repo" } });
+    expect(add.disabled).toBe(true);
+    fireEvent.change(input, { target: { value: "o/r" } });
+    fireEvent.click(add);
+    expect(added).toEqual(["o/r"]);
   });
 
   test("a node's run opens in the host's run view", async () => {

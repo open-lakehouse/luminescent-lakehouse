@@ -1,5 +1,6 @@
 // Helpers over the normalized graph and the Merkle diff, shared by the views.
 
+import { isMessage } from "@bufbuild/protobuf";
 import { anyIs, anyUnpack, type Timestamp, timestampDate } from "@bufbuild/protobuf/wkt";
 import {
   ChangeKind,
@@ -9,17 +10,21 @@ import {
   type EdgeKind,
   type EnvironmentPlaces,
   type Graph,
+  KIND,
   type MerkleNode,
   type Node,
   type OmnigentSession,
   OmnigentSessionSchema,
   Phase,
   PlacementSource,
+  PlanSchema,
   type PullRequest,
   type Run,
+  RunState,
   type Schema,
   shortKind,
   Topology,
+  unpackPayload,
 } from "@open-lakehouse/factory-client";
 
 /** The graph indexed by ref, with its `child_of` hierarchy. */
@@ -355,12 +360,26 @@ export function queuedLabel(q: NonNullable<RunBadge["queued"]>): string {
   return `queued · ${q.environment}${place}`;
 }
 
+/** What a run's card says instead of its stage: `starting` while its first
+ * session is being created, `queued` before that, `waiting on the inbox`
+ * while one of its sessions waits on a person. A place in line has its own
+ * label (`queuedLabel`). */
+export function runStatus(run: Run): string | undefined {
+  const live = [RunState.QUEUED, RunState.WORKING, RunState.INPUT_REQUIRED].includes(run.state);
+  if (!live) return undefined;
+  if (run.state === RunState.QUEUED && !run.waiting) {
+    return run.steps.length === 0 && run.leaseHolder ? "starting" : "queued";
+  }
+  if (run.inbox) return "waiting on the inbox";
+  return undefined;
+}
+
 export function runBadge(run: Run | undefined, places?: EnvironmentPlaces[]): RunBadge | undefined {
   if (!run) return undefined;
   const q = queuePlace(run, places);
   return {
     queued: q ? { environment: q.environment, position: q.position, of: q.waiting } : undefined,
-    stage: stageLabel(run.stage) || "run",
+    stage: runStatus(run) ?? (stageLabel(run.stage) || "run"),
     costUsd: run.costUsd,
     prs: pullRequests(run).map((pr) => ({
       url: pr.url,
@@ -387,3 +406,12 @@ export const PLACEMENT_SOURCE_LABEL: Record<PlacementSource, string> = {
   [PlacementSource.ELIGIBLE]: "first that fits",
   [PlacementSource.DECIDE]: "decided",
 };
+
+/** The repos a graph's root plan names (`Plan.repos`), as slugs. A task with
+ * no repo of its own inherits the plan's when it names exactly one. */
+export function planRepos(graph: Graph | undefined): string[] {
+  const root = graph?.nodes.find((n) => n.ref === graph.root);
+  if (!root || root.kind !== KIND.plan) return [];
+  const plan = unpackPayload(root.spec?.payload);
+  return isMessage(plan, PlanSchema) ? plan.repos.map((r) => r.slug).filter(Boolean) : [];
+}
