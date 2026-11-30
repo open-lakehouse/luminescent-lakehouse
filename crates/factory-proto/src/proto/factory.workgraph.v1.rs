@@ -16841,6 +16841,16 @@ pub struct Run {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub pause: ::buffa::MessageField<PauseInfo>,
+    /// Set while one of its sessions waits on the inbox: an ask, or a proposal
+    /// it (or a sub-agent) made, that nobody has resolved yet. The run reads
+    /// `RUN_STATE_INPUT_REQUIRED` meanwhile, and no idle session stalls it.
+    ///
+    /// Field 26: `inbox`
+    #[serde(
+        rename = "inbox",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub inbox: ::buffa::MessageField<InboxWait>,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -16873,6 +16883,7 @@ impl ::core::fmt::Debug for Run {
             .field("waiting", &self.waiting)
             .field("retry_requested", &self.retry_requested)
             .field("pause", &self.pause)
+            .field("inbox", &self.inbox)
             .finish()
     }
 }
@@ -17023,6 +17034,14 @@ impl ::buffa::Message for Run {
         if self.pause.is_set() {
             let __slot = __cache.reserve();
             let inner_size = self.pause.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 2u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
+        if self.inbox.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.inbox.compute_size(__cache);
             __cache.set(__slot, inner_size);
             size
                 += 2u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
@@ -17239,6 +17258,15 @@ impl ::buffa::Message for Run {
                 .encode(buf);
             ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
             self.pause.write_to(__cache, buf);
+        }
+        if self.inbox.is_set() {
+            ::buffa::encoding::Tag::new(
+                    26u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+            self.inbox.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -17533,6 +17561,20 @@ impl ::buffa::Message for Run {
                     depth,
                 )?;
             }
+            26u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 26u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::Message::merge_length_delimited(
+                    self.inbox.get_or_insert_default(),
+                    buf,
+                    depth,
+                )?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, depth)?);
@@ -17566,6 +17608,7 @@ impl ::buffa::Message for Run {
         self.waiting = ::buffa::MessageField::none();
         self.retry_requested.clear();
         self.pause = ::buffa::MessageField::none();
+        self.inbox = ::buffa::MessageField::none();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -17596,6 +17639,187 @@ pub const __RUN_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_r
     type_url: "type.googleapis.com/factory.workgraph.v1.Run",
     to_json: ::buffa::type_registry::any_to_json::<Run>,
     from_json: ::buffa::type_registry::any_from_json::<Run>,
+    is_wkt: false,
+};
+/// The inbox items a run waits on.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct InboxWait {
+    /// The open items' refs, oldest first.
+    ///
+    /// Field 1: `items`
+    #[serde(
+        rename = "items",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub items: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    /// When it started waiting.
+    ///
+    /// Field 2: `since`
+    #[serde(
+        rename = "since",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub since: ::buffa::MessageField<::buffa_types::google::protobuf::Timestamp>,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for InboxWait {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("InboxWait")
+            .field("items", &self.items)
+            .field("since", &self.since)
+            .finish()
+    }
+}
+impl InboxWait {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/factory.workgraph.v1.InboxWait";
+}
+impl ::buffa::DefaultInstance for InboxWait {
+    fn default_instance() -> &'static Self {
+        static VALUE: ::buffa::__private::OnceBox<InboxWait> = ::buffa::__private::OnceBox::new();
+        VALUE.get_or_init(|| ::buffa::alloc::boxed::Box::new(Self::default()))
+    }
+}
+impl ::buffa::MessageName for InboxWait {
+    const PACKAGE: &'static str = "factory.workgraph.v1";
+    const NAME: &'static str = "InboxWait";
+    const FULL_NAME: &'static str = "factory.workgraph.v1.InboxWait";
+    const TYPE_URL: &'static str = "type.googleapis.com/factory.workgraph.v1.InboxWait";
+}
+impl ::buffa::Message for InboxWait {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// The result is a `u32`; the protobuf specification requires all
+    /// messages to fit within 2 GiB (2,147,483,647 bytes), so a
+    /// compliant message will never overflow this type.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u32;
+        for v in &self.items {
+            size += 1u32 + ::buffa::types::string_encoded_len(v) as u32;
+        }
+        if self.since.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.since.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u32;
+        size
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::bytes::BufMut,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        for v in &self.items {
+            ::buffa::encoding::Tag::new(
+                    1u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(v, buf);
+        }
+        if self.since.is_set() {
+            ::buffa::encoding::Tag::new(
+                    2u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+            self.since.write_to(__cache, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        depth: u32,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 1u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                self.items.push(::buffa::types::decode_string(buf)?);
+            }
+            2u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 2u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::Message::merge_length_delimited(
+                    self.since.get_or_insert_default(),
+                    buf,
+                    depth,
+                )?;
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, depth)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.items.clear();
+        self.since = ::buffa::MessageField::none();
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for InboxWait {
+    const PROTO_FQN: &'static str = "factory.workgraph.v1.InboxWait";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for InboxWait {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __INBOX_WAIT_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/factory.workgraph.v1.InboxWait",
+    to_json: ::buffa::type_registry::any_to_json::<InboxWait>,
+    from_json: ::buffa::type_registry::any_from_json::<InboxWait>,
     is_wkt: false,
 };
 /// Why a run paused: what a person did, on which session, or `PauseRun`.
@@ -44157,6 +44381,14 @@ pub mod __buffa {
             pub pause: ::buffa::MessageFieldView<
                 super::super::__buffa::view::PauseInfoView<'a>,
             >,
+            /// Set while one of its sessions waits on the inbox: an ask, or a proposal
+            /// it (or a sub-agent) made, that nobody has resolved yet. The run reads
+            /// `RUN_STATE_INPUT_REQUIRED` meanwhile, and no idle session stalls it.
+            ///
+            /// Field 26: `inbox`
+            pub inbox: ::buffa::MessageFieldView<
+                super::super::__buffa::view::InboxWaitView<'a>,
+            >,
             pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
         }
         impl<'a> RunView<'a> {
@@ -44553,6 +44785,32 @@ pub mod __buffa {
                                 }
                             }
                         }
+                        26u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 26u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            if depth == 0 {
+                                return Err(::buffa::DecodeError::RecursionLimitExceeded);
+                            }
+                            let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                            match view.inbox.as_mut() {
+                                Some(existing) => existing._merge_into_view(sub, depth - 1)?,
+                                None => {
+                                    view.inbox = ::buffa::MessageFieldView::set(
+                                        super::super::__buffa::view::InboxWaitView::_decode_depth(
+                                            sub,
+                                            depth - 1,
+                                        )?,
+                                    );
+                                }
+                            }
+                        }
                         15u32 => {
                             if tag.wire_type()
                                 != ::buffa::encoding::WireType::LengthDelimited
@@ -44704,6 +44962,14 @@ pub mod __buffa {
                         Some(v) => {
                             ::buffa::MessageField::<
                                 super::super::PauseInfo,
+                            >::some(v.to_owned_from_source(__buffa_src))
+                        }
+                        None => ::buffa::MessageField::none(),
+                    },
+                    inbox: match self.inbox.as_option() {
+                        Some(v) => {
+                            ::buffa::MessageField::<
+                                super::super::InboxWait,
                             >::some(v.to_owned_from_source(__buffa_src))
                         }
                         None => ::buffa::MessageField::none(),
@@ -44867,6 +45133,14 @@ pub mod __buffa {
                 if self.pause.is_set() {
                     let __slot = __cache.reserve();
                     let inner_size = self.pause.compute_size(__cache);
+                    __cache.set(__slot, inner_size);
+                    size
+                        += 2u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                            + inner_size;
+                }
+                if self.inbox.is_set() {
+                    let __slot = __cache.reserve();
+                    let inner_size = self.inbox.compute_size(__cache);
                     __cache.set(__slot, inner_size);
                     size
                         += 2u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
@@ -45094,6 +45368,15 @@ pub mod __buffa {
                     ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
                     self.pause.write_to(__cache, buf);
                 }
+                if self.inbox.is_set() {
+                    ::buffa::encoding::Tag::new(
+                            26u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+                    self.inbox.write_to(__cache, buf);
+                }
                 self.__buffa_unknown_fields.write_to(buf);
             }
         }
@@ -45230,6 +45513,11 @@ pub mod __buffa {
                 {
                     if let ::core::option::Option::Some(__v) = self.pause.as_option() {
                         __map.serialize_entry("pause", __v)?;
+                    }
+                }
+                {
+                    if let ::core::option::Option::Some(__v) = self.inbox.as_option() {
+                        __map.serialize_entry("inbox", __v)?;
                     }
                 }
                 __map.end()
@@ -45520,6 +45808,19 @@ pub mod __buffa {
             > {
                 &self.0.reborrow().pause
             }
+            /// Set while one of its sessions waits on the inbox: an ask, or a proposal
+            /// it (or a sub-agent) made, that nobody has resolved yet. The run reads
+            /// `RUN_STATE_INPUT_REQUIRED` meanwhile, and no idle session stalls it.
+            ///
+            /// Field 26: `inbox`
+            #[must_use]
+            pub fn inbox(
+                &self,
+            ) -> &::buffa::MessageFieldView<
+                super::super::__buffa::view::InboxWaitView<'_>,
+            > {
+                &self.0.reborrow().inbox
+            }
         }
         impl ::core::convert::From<::buffa::OwnedView<RunView<'static>>>
         for RunOwnedView {
@@ -45544,6 +45845,375 @@ pub mod __buffa {
             type ViewHandle = RunOwnedView;
         }
         impl ::serde::Serialize for RunOwnedView {
+            fn serialize<__S: ::serde::Serializer>(
+                &self,
+                __s: __S,
+            ) -> ::core::result::Result<__S::Ok, __S::Error> {
+                ::serde::Serialize::serialize(&self.0, __s)
+            }
+        }
+        /// The inbox items a run waits on.
+        #[derive(Clone, Debug, Default)]
+        pub struct InboxWaitView<'a> {
+            /// The open items' refs, oldest first.
+            ///
+            /// Field 1: `items`
+            pub items: ::buffa::RepeatedView<'a, &'a str>,
+            /// When it started waiting.
+            ///
+            /// Field 2: `since`
+            pub since: ::buffa::MessageFieldView<
+                ::buffa_types::google::protobuf::__buffa::view::TimestampView<'a>,
+            >,
+            pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+        }
+        impl<'a> InboxWaitView<'a> {
+            /// Decode from `buf`, enforcing a recursion depth limit for nested messages.
+            ///
+            /// Called by [`::buffa::MessageView::decode_view`] with [`::buffa::RECURSION_LIMIT`]
+            /// and by generated sub-message decode arms with `depth - 1`.
+            ///
+            /// **Not part of the public API.** Named with a leading underscore to
+            /// signal that it is for generated-code use only.
+            #[doc(hidden)]
+            pub fn _decode_depth(
+                buf: &'a [u8],
+                depth: u32,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                let mut view = Self::default();
+                view._merge_into_view(buf, depth)?;
+                ::core::result::Result::Ok(view)
+            }
+            /// Merge fields from `buf` into this view (proto merge semantics).
+            ///
+            /// Repeated fields append; singular fields last-wins; singular
+            /// MESSAGE fields merge recursively. Used by sub-message decode
+            /// arms when the same field appears multiple times on the wire.
+            ///
+            /// **Not part of the public API.**
+            #[doc(hidden)]
+            pub fn _merge_into_view(
+                &mut self,
+                buf: &'a [u8],
+                depth: u32,
+            ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+                let _ = depth;
+                #[allow(unused_variables)]
+                let view = self;
+                let mut cur: &'a [u8] = buf;
+                while !cur.is_empty() {
+                    let before_tag = cur;
+                    let tag = ::buffa::encoding::Tag::decode(&mut cur)?;
+                    match tag.field_number() {
+                        2u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 2u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            if depth == 0 {
+                                return Err(::buffa::DecodeError::RecursionLimitExceeded);
+                            }
+                            let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                            match view.since.as_mut() {
+                                Some(existing) => existing._merge_into_view(sub, depth - 1)?,
+                                None => {
+                                    view.since = ::buffa::MessageFieldView::set(
+                                        ::buffa_types::google::protobuf::__buffa::view::TimestampView::_decode_depth(
+                                            sub,
+                                            depth - 1,
+                                        )?,
+                                    );
+                                }
+                            }
+                        }
+                        1u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 1u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.items.push(::buffa::types::borrow_str(&mut cur)?);
+                        }
+                        _ => {
+                            ::buffa::encoding::skip_field_depth(tag, &mut cur, depth)?;
+                            let span_len = before_tag.len() - cur.len();
+                            view.__buffa_unknown_fields
+                                .push_raw(&before_tag[..span_len]);
+                        }
+                    }
+                }
+                ::core::result::Result::Ok(())
+            }
+        }
+        impl<'a> ::buffa::MessageView<'a> for InboxWaitView<'a> {
+            type Owned = super::super::InboxWait;
+            fn decode_view(
+                buf: &'a [u8],
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                Self::_decode_depth(buf, ::buffa::RECURSION_LIMIT)
+            }
+            fn decode_view_with_limit(
+                buf: &'a [u8],
+                depth: u32,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                Self::_decode_depth(buf, depth)
+            }
+            fn to_owned_message(&self) -> super::super::InboxWait {
+                self.to_owned_from_source(None)
+            }
+            #[allow(clippy::useless_conversion, clippy::needless_update)]
+            fn to_owned_from_source(
+                &self,
+                __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+            ) -> super::super::InboxWait {
+                #[allow(unused_imports)]
+                use ::buffa::alloc::string::ToString as _;
+                let _ = __buffa_src;
+                super::super::InboxWait {
+                    items: self.items.iter().map(|s| s.to_string()).collect(),
+                    since: match self.since.as_option() {
+                        Some(v) => {
+                            ::buffa::MessageField::<
+                                ::buffa_types::google::protobuf::Timestamp,
+                            >::some(v.to_owned_from_source(__buffa_src))
+                        }
+                        None => ::buffa::MessageField::none(),
+                    },
+                    __buffa_unknown_fields: self
+                        .__buffa_unknown_fields
+                        .to_owned()
+                        .unwrap_or_default()
+                        .into(),
+                    ..::core::default::Default::default()
+                }
+            }
+        }
+        impl<'a> ::buffa::ViewEncode<'a> for InboxWaitView<'a> {
+            #[allow(clippy::needless_borrow, clippy::let_and_return)]
+            fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+                #[allow(unused_imports)]
+                use ::buffa::Enumeration as _;
+                let mut size = 0u32;
+                for v in &self.items {
+                    size += 1u32 + ::buffa::types::string_encoded_len(v) as u32;
+                }
+                if self.since.is_set() {
+                    let __slot = __cache.reserve();
+                    let inner_size = self.since.compute_size(__cache);
+                    __cache.set(__slot, inner_size);
+                    size
+                        += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                            + inner_size;
+                }
+                size += self.__buffa_unknown_fields.encoded_len() as u32;
+                size
+            }
+            #[allow(clippy::needless_borrow)]
+            fn write_to(
+                &self,
+                __cache: &mut ::buffa::SizeCache,
+                buf: &mut impl ::buffa::bytes::BufMut,
+            ) {
+                #[allow(unused_imports)]
+                use ::buffa::Enumeration as _;
+                for v in &self.items {
+                    ::buffa::encoding::Tag::new(
+                            1u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(v, buf);
+                }
+                if self.since.is_set() {
+                    ::buffa::encoding::Tag::new(
+                            2u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+                    self.since.write_to(__cache, buf);
+                }
+                self.__buffa_unknown_fields.write_to(buf);
+            }
+        }
+        /// Serializes this view as protobuf JSON.
+        ///
+        /// Implicit-presence fields with default values are omitted, `required`
+        /// fields are always emitted, explicit-presence (`optional`) fields are
+        /// emitted only when set, bytes fields are base64-encoded, and enum
+        /// values are their proto name strings.
+        ///
+        /// This impl uses `serialize_map(None)` because the number of emitted
+        /// fields depends on default-omission rules; serializers that require
+        /// known map lengths (e.g. `bincode`) will return a runtime error.
+        /// Use the owned message type for those formats.
+        impl<'__a> ::serde::Serialize for InboxWaitView<'__a> {
+            fn serialize<__S: ::serde::Serializer>(
+                &self,
+                __s: __S,
+            ) -> ::core::result::Result<__S::Ok, __S::Error> {
+                use ::serde::ser::SerializeMap as _;
+                let mut __map = __s.serialize_map(::core::option::Option::None)?;
+                if !self.items.is_empty() {
+                    __map.serialize_entry("items", &*self.items)?;
+                }
+                {
+                    if let ::core::option::Option::Some(__v) = self.since.as_option() {
+                        __map.serialize_entry("since", __v)?;
+                    }
+                }
+                __map.end()
+            }
+        }
+        impl<'a> ::buffa::MessageName for InboxWaitView<'a> {
+            const PACKAGE: &'static str = "factory.workgraph.v1";
+            const NAME: &'static str = "InboxWait";
+            const FULL_NAME: &'static str = "factory.workgraph.v1.InboxWait";
+            const TYPE_URL: &'static str = "type.googleapis.com/factory.workgraph.v1.InboxWait";
+        }
+        impl<'v> ::buffa::DefaultViewInstance for InboxWaitView<'v> {
+            fn default_view_instance<'a>() -> &'a Self
+            where
+                Self: 'a,
+            {
+                static VALUE: ::buffa::__private::OnceBox<InboxWaitView<'static>> = ::buffa::__private::OnceBox::new();
+                VALUE
+                    .get_or_init(|| ::buffa::alloc::boxed::Box::new(
+                        <InboxWaitView<'static>>::default(),
+                    ))
+            }
+        }
+        impl ::buffa::ViewReborrow for InboxWaitView<'static> {
+            type Reborrowed<'b> = InboxWaitView<'b>;
+            fn reborrow<'b>(this: &'b Self) -> &'b Self::Reborrowed<'b> {
+                this
+            }
+        }
+        /** Self-contained, `'static` owned view of a `InboxWait` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`InboxWaitView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`InboxWaitView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+        #[derive(Clone, Debug)]
+        pub struct InboxWaitOwnedView(::buffa::OwnedView<InboxWaitView<'static>>);
+        impl InboxWaitOwnedView {
+            /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+            ///
+            /// The view borrows directly from the buffer's data; the buffer is
+            /// retained inside the returned handle.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+            /// protobuf data.
+            pub fn decode(
+                bytes: ::buffa::bytes::Bytes,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                ::core::result::Result::Ok(
+                    InboxWaitOwnedView(::buffa::OwnedView::decode(bytes)?),
+                )
+            }
+            /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+            /// max message size).
+            ///
+            /// # Errors
+            ///
+            /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+            /// exceeds the configured limits.
+            pub fn decode_with_options(
+                bytes: ::buffa::bytes::Bytes,
+                opts: &::buffa::DecodeOptions,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                ::core::result::Result::Ok(
+                    InboxWaitOwnedView(
+                        ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+                    ),
+                )
+            }
+            /// Build from an owned message via an encode → decode round-trip.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`::buffa::DecodeError`] if the re-encoded bytes are
+            /// somehow invalid (should not happen for well-formed messages).
+            pub fn from_owned(
+                msg: &super::super::InboxWait,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                ::core::result::Result::Ok(
+                    InboxWaitOwnedView(::buffa::OwnedView::from_owned(msg)?),
+                )
+            }
+            /// Borrow the full [`InboxWaitView`] with its lifetime tied to `&self`.
+            #[must_use]
+            pub fn view(&self) -> &InboxWaitView<'_> {
+                self.0.reborrow()
+            }
+            /// Convert to the owned message type.
+            #[must_use]
+            pub fn to_owned_message(&self) -> super::super::InboxWait {
+                self.0.to_owned_message()
+            }
+            /// The underlying bytes buffer.
+            #[must_use]
+            pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+                self.0.bytes()
+            }
+            /// Consume the handle, returning the underlying bytes buffer.
+            #[must_use]
+            pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+                self.0.into_bytes()
+            }
+            /// The open items' refs, oldest first.
+            ///
+            /// Field 1: `items`
+            #[must_use]
+            pub fn items(&self) -> &::buffa::RepeatedView<'_, &'_ str> {
+                &self.0.reborrow().items
+            }
+            /// When it started waiting.
+            ///
+            /// Field 2: `since`
+            #[must_use]
+            pub fn since(
+                &self,
+            ) -> &::buffa::MessageFieldView<
+                ::buffa_types::google::protobuf::__buffa::view::TimestampView<'_>,
+            > {
+                &self.0.reborrow().since
+            }
+        }
+        impl ::core::convert::From<::buffa::OwnedView<InboxWaitView<'static>>>
+        for InboxWaitOwnedView {
+            fn from(inner: ::buffa::OwnedView<InboxWaitView<'static>>) -> Self {
+                InboxWaitOwnedView(inner)
+            }
+        }
+        impl ::core::convert::From<InboxWaitOwnedView>
+        for ::buffa::OwnedView<InboxWaitView<'static>> {
+            fn from(wrapper: InboxWaitOwnedView) -> Self {
+                wrapper.0
+            }
+        }
+        impl ::core::convert::AsRef<::buffa::OwnedView<InboxWaitView<'static>>>
+        for InboxWaitOwnedView {
+            fn as_ref(&self) -> &::buffa::OwnedView<InboxWaitView<'static>> {
+                &self.0
+            }
+        }
+        impl ::buffa::HasMessageView for super::super::InboxWait {
+            type View<'a> = InboxWaitView<'a>;
+            type ViewHandle = InboxWaitOwnedView;
+        }
+        impl ::serde::Serialize for InboxWaitOwnedView {
             fn serialize<__S: ::serde::Serializer>(
                 &self,
                 __s: __S,
@@ -47169,6 +47839,7 @@ pub mod __buffa {
         reg.register_json_any(super::__PROPOSAL_OUTCOME_JSON_ANY);
         reg.register_json_any(super::__DECISION_OUTCOME_JSON_ANY);
         reg.register_json_any(super::__RUN_JSON_ANY);
+        reg.register_json_any(super::__INBOX_WAIT_JSON_ANY);
         reg.register_json_any(super::__PAUSE_INFO_JSON_ANY);
         reg.register_json_any(super::__PLACE_WAIT_JSON_ANY);
         reg.register_json_any(super::__PLANNER_REPORTS_JSON_ANY);
@@ -47390,6 +48061,10 @@ pub use self::__buffa::view::DecisionOutcomeOwnedView;
 pub use self::__buffa::view::RunView;
 #[doc(inline)]
 pub use self::__buffa::view::RunOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::InboxWaitView;
+#[doc(inline)]
+pub use self::__buffa::view::InboxWaitOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::PauseInfoView;
 #[doc(inline)]

@@ -286,6 +286,9 @@ All three are records next to the graph (see
     raises their asks, but doesn't call its executor, and only `ResumeRun`
     (or resolving its `intervention`) moves it on
     ([operating.md](operating.md#a-person-steps-in-the-paused-run))
+  - `inbox` (`InboxWait`: the open items' refs, since when) while one of its
+    sessions waits on an ask or a proposal; the run reads `input_required`
+    meanwhile ([operating.md](operating.md#waiting-on-the-inbox))
 - **`Step`**: one unit inside a run. Its kind is a session, a wait on a gate,
   or a decision. Its payload is typed:
   - **`OmnigentSession`**: the session id, the agent id and version, harness,
@@ -449,7 +452,11 @@ same ones (`factory_core::executor::report`).
   (`invalid_argument`, "every task needs a repo"). An amendment that adds
   one escalates, and accepting a proposal whose draft has none adds nothing.
 - A session that goes idle without a PR, fails, or loses its lease stalls the
-  run. It retries once, then raises attention.
+  run. It retries once, then raises attention. A session waiting on the
+  inbox isn't idle: while the run has an open ask or proposal, and for
+  `PR_SYNC_GRACE` after one is resolved unless the session has gone idle
+  again since, neither "idle without a PR" nor "ended without a verdict"
+  fires.
 - A session create Omnigent refuses for good (a 4xx other than 401, 404,
   408, 409, 425 and 429, such as hosted's 422 for a workspace that isn't a
   repository URL) fails the run once, with Omnigent's message as its error,

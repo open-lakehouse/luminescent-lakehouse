@@ -110,6 +110,9 @@ pub struct Observations {
     pub verdicts: Vec<wg::ReviewVerdict>,
     /// The node's attention items, resolved or not.
     pub attention: Vec<wg::Attention>,
+    /// The run's asks and proposals, on any node, resolved or not: what its
+    /// sessions (and their sub-agents) wait on a person for ([`held`]).
+    pub inbox: Vec<wg::Attention>,
     /// For a plan root: the `Learning` and `ReviewVerdict` annotations of
     /// every node of its graph, oldest first. For a Task: its own
     /// `Learning`s, oldest first, which its prompts quote. Empty for other
@@ -124,6 +127,7 @@ impl Observations {
             sessions: BTreeMap::new(),
             verdicts: Vec::new(),
             attention: Vec::new(),
+            inbox: Vec::new(),
             annotations: Vec::new(),
         }
     }
@@ -294,6 +298,49 @@ pub fn stall(run: &wg::Run, max_attempts: u32, reason: impl Into<String>) -> Vec
                 step: None,
             },
         ]
+    }
+}
+
+/// Whether an inbox item is one a run's session waits on: an ask, or a
+/// proposal. A proposal names its run (from the proposing session's grant)
+/// but not its step, so it holds every session of the run.
+pub fn waits_on(item: &wg::Attention) -> bool {
+    matches!(
+        item.kind.as_known(),
+        Some(wg::AttentionKind::ATTENTION_KIND_ASK | wg::AttentionKind::ATTENTION_KIND_PROPOSAL)
+    )
+}
+
+/// The run's inbox items nobody has resolved yet, oldest first.
+pub fn open_inbox<'a>(seen: &'a Observations, run: &wg::Run) -> Vec<&'a wg::Attention> {
+    seen.inbox
+        .iter()
+        .filter(|a| a.run == run.r#ref && waits_on(a) && !a.resolved)
+        .collect()
+}
+
+/// Whether `session` waits on the inbox rather than being idle: the run
+/// has an open ask or proposal, or one was resolved and the session hasn't
+/// gone idle since. A resolution that starts no turn (an accept without a
+/// comment) leaves the session as idle as it was, so it gets
+/// [`PR_SYNC_GRACE`] from the resolution to act on it.
+pub fn held(seen: &Observations, run: &wg::Run, session: &SessionView) -> bool {
+    if !open_inbox(seen, run).is_empty() {
+        return true;
+    }
+    let last_resolved = seen
+        .inbox
+        .iter()
+        .filter(|a| a.run == run.r#ref && waits_on(a) && a.resolved)
+        .filter_map(|a| a.resolved_at.as_option())
+        .filter_map(|t| DateTime::<Utc>::from_timestamp(t.seconds, 0))
+        .max();
+    match last_resolved {
+        Some(at) => {
+            let idle_since_then = session.idle_since.is_some_and(|i| i > at);
+            !idle_since_then && seen.now - at < PR_SYNC_GRACE
+        }
+        None => false,
     }
 }
 

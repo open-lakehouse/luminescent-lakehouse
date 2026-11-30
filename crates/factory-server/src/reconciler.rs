@@ -539,6 +539,7 @@ impl Reconciler {
                 }
             }
         }
+        record_inbox(&mut run, &seen);
         // A paused run's state stays: only resuming changes it.
         if paused || !runs::is_live(&run) {
         } else if run.waiting.as_option().is_some() {
@@ -547,7 +548,8 @@ impl Reconciler {
             let waiting = seen
                 .sessions
                 .values()
-                .any(|v| v.status == SessionStatus::Waiting);
+                .any(|v| v.status == SessionStatus::Waiting)
+                || run.inbox.as_option().is_some();
             run.state = if waiting {
                 wg::RunState::RUN_STATE_INPUT_REQUIRED
             } else {
@@ -767,13 +769,14 @@ impl Reconciler {
                 .filter(|a| a.kind == wg::Learning::TYPE_URL)
                 .collect();
         }
-        seen.attention = self
-            .factory
-            .attention(Some(root), true)
-            .await?
-            .into_iter()
-            .filter(|a| a.node == node.r#ref)
+        let items = self.factory.attention(Some(root), true).await?;
+        // The run's asks and proposals, on whichever node they were raised.
+        seen.inbox = items
+            .iter()
+            .filter(|a| a.run == run.r#ref && executor::waits_on(a))
+            .cloned()
             .collect();
+        seen.attention = items.into_iter().filter(|a| a.node == node.r#ref).collect();
         if node.kind == schema::PLAN && run.stage == executor::stage::FOLLOWING {
             for n in &self.factory.graph(root).await?.graph.nodes {
                 seen.annotations.extend(
@@ -2183,6 +2186,34 @@ fn amendment_revision(item: &wg::Attention) -> Option<String> {
         .filter(|d| d.type_url == wg::AmendmentDetail::TYPE_URL)
         .and_then(|d| d.unpack_unchecked::<wg::AmendmentDetail>().ok())
         .map(|d| d.revision)
+}
+
+/// Record what the run waits on in the inbox (`Run.inbox`), or clear it.
+/// A run that has ended waits on nothing.
+fn record_inbox(run: &mut wg::Run, seen: &Observations) {
+    let open: Vec<String> = if runs::is_live(run) {
+        executor::open_inbox(seen, run)
+            .iter()
+            .map(|a| a.r#ref.clone())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if open.is_empty() {
+        run.inbox = Default::default();
+        return;
+    }
+    let since = run
+        .inbox
+        .as_option()
+        .and_then(|w| w.since.as_option().cloned())
+        .unwrap_or_else(|| timestamp(seen.now));
+    run.inbox = wg::InboxWait {
+        items: open,
+        since: since.into(),
+        ..Default::default()
+    }
+    .into();
 }
 
 /// Whether accepting the approval item couldn't approve its revision.

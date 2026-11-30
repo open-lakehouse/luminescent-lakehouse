@@ -130,6 +130,18 @@ message Run {
   string retry_requested = 24;
   // Why the run is paused, while it is.
   PauseInfo pause = 25;
+  // Set while one of its sessions waits on the inbox: an ask, or a proposal
+  // it (or a sub-agent) made, that nobody has resolved yet. The run reads
+  // `RUN_STATE_INPUT_REQUIRED` meanwhile, and no idle session stalls it.
+  InboxWait inbox = 26;
+}
+
+// The inbox items a run waits on.
+message InboxWait {
+  // The open items' refs, oldest first.
+  repeated string items = 1;
+  // When it started waiting.
+  google.protobuf.Timestamp since = 2;
 }
 
 // Why a run paused: what a person did, on which session, or `PauseRun`.

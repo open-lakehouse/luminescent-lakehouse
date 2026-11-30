@@ -7,6 +7,10 @@
 //! | `fixing` | the findings sent into the implementing session | it's idle again: back to `in_review` |
 //! | `awaiting_merge` | none | every PR is merged: the node is done |
 //!
+//! A session waiting on the inbox (an open ask or proposal of its run, or
+//! one resolved since it last went idle) isn't idle: it doesn't stall as
+//! "idle without a PR" or "ended without a verdict" ([`super::held`]).
+//!
 //! After `max_review_rounds` reviews without a pass, the run raises a
 //! `review_escalation` item and waits (`escalated`) instead of failing: a
 //! person takes the PRs over, and the run completes when they merge.
@@ -15,8 +19,8 @@ use buffa_types::google::protobuf::Any;
 use factory_proto::workgraph::v1 as wg;
 
 use super::{
-    Action, ExecContext, PR_SYNC_GRACE, follow_ups, last_step, profile_or_default, pull_requests,
-    role, session_of, stage, stall, step,
+    Action, ExecContext, PR_SYNC_GRACE, follow_ups, held, last_step, profile_or_default,
+    pull_requests, role, session_of, stage, stall, step,
 };
 use crate::executor::report::quote;
 use crate::extension::NodeExecutor;
@@ -135,6 +139,10 @@ impl TaskExecutor {
             return Vec::new();
         }
         if pull_requests(cx.run).is_empty() {
+            // Waiting on a person isn't being done without a PR.
+            if held(cx.seen, cx.run, seen) {
+                return Vec::new();
+            }
             let waited = seen
                 .idle_since
                 .is_some_and(|t| cx.seen.now - t >= PR_SYNC_GRACE);
@@ -231,7 +239,7 @@ impl TaskExecutor {
                 };
                 if seen.failed() {
                     self.stall(cx, session_failure("review", seen))
-                } else if seen.done(follow_ups(review)) {
+                } else if seen.done(follow_ups(review)) && !held(cx.seen, cx.run, seen) {
                     self.stall(cx, "the review session ended without a verdict")
                 } else {
                     Vec::new()
@@ -770,6 +778,140 @@ mod tests {
             &crate::Extensions::builtin(),
             &task,
             cases,
+        );
+    }
+
+    /// A session waiting on the inbox (an open ask or proposal of its run)
+    /// isn't idle without a PR; after the item is resolved it gets the
+    /// grace again, counted from the resolution (#279).
+    #[test]
+    fn the_inbox_holds_the_idle_stall() {
+        let reg = registry();
+        let task = wg::Task {
+            repo: "o/r".into(),
+            ..Default::default()
+        };
+        let n = node(TASK, &task);
+        let graph = wg::Graph {
+            nodes: vec![n.clone()],
+            ..Default::default()
+        };
+        let now = Utc.timestamp_opt(10_000, 0).unwrap();
+        let ts = |secs: i64| buffa_types::google::protobuf::Timestamp::from_unix_secs(secs);
+        let item = |run: &str, kind: wg::AttentionKind, resolved_at: Option<i64>| wg::Attention {
+            r#ref: format!("att-{run}"),
+            kind: kind.into(),
+            node: "elsewhere".into(),
+            run: run.into(),
+            resolved: resolved_at.is_some(),
+            resolved_at: resolved_at.map(ts).unwrap_or_default().into(),
+            ..Default::default()
+        };
+        // Idle for an hour, PRs synced: without the inbox, it stalls.
+        let idle = SessionView {
+            idle_since: Some(Utc.timestamp_opt(10_000 - 3600, 0).unwrap()),
+            ..view(Idle, 1)
+        };
+        let stalled = vec!["retry the implementing session went idle without a PR"];
+        let proposal = wg::AttentionKind::ATTENTION_KIND_PROPOSAL;
+        let ask = wg::AttentionKind::ATTENTION_KIND_ASK;
+        let cases: Vec<(&str, Vec<wg::Attention>, SessionView, Vec<&str>)> = vec![
+            ("nothing open stalls", vec![], idle.clone(), stalled.clone()),
+            (
+                "an open proposal holds",
+                vec![item("run", proposal, None)],
+                idle.clone(),
+                vec![],
+            ),
+            (
+                "an open ask holds",
+                vec![item("run", ask, None)],
+                idle.clone(),
+                vec![],
+            ),
+            (
+                "another run's item doesn't",
+                vec![item("other", proposal, None)],
+                idle.clone(),
+                stalled.clone(),
+            ),
+            (
+                "an item of another kind doesn't",
+                vec![item("run", wg::AttentionKind::ATTENTION_KIND_STALLED, None)],
+                idle.clone(),
+                stalled.clone(),
+            ),
+            (
+                "just resolved, the session hasn't moved: the grace again",
+                vec![item("run", proposal, Some(10_000 - 60))],
+                idle.clone(),
+                vec![],
+            ),
+            (
+                "resolved past the grace: it stalls",
+                vec![item("run", proposal, Some(10_000 - 601))],
+                idle.clone(),
+                stalled.clone(),
+            ),
+            (
+                "idle again after the resolution: it stalls",
+                vec![item("run", ask, Some(10_000 - 120))],
+                SessionView {
+                    idle_since: Some(Utc.timestamp_opt(10_000 - 60, 0).unwrap()),
+                    ..view(Idle, 2)
+                },
+                stalled.clone(),
+            ),
+        ];
+        let ext = crate::Extensions::builtin();
+        for (name, inbox, session, want) in cases {
+            let r = run(
+                1,
+                stage::IMPLEMENTING,
+                vec![session_step(0, step::IMPLEMENT, 0)],
+                &[],
+            );
+            let mut seen = Observations::at(now);
+            seen.sessions = [(0, session)].into_iter().collect();
+            seen.inbox = inbox;
+            let cx = ExecContext {
+                graph: &graph,
+                runs: std::slice::from_ref(&r),
+                node: &n,
+                run: &r,
+                seen: &seen,
+                extensions: &ext,
+                registry: &reg,
+            };
+            assert_eq!(shape(&TaskExecutor::default().next(&cx)), want, "{name}");
+        }
+
+        // A reviewer that proposes instead of posting its verdict waits too.
+        let pr = [("u1", "open")];
+        let r = run(
+            1,
+            stage::IN_REVIEW,
+            vec![
+                session_step(0, step::IMPLEMENT, 0),
+                session_step(1, step::REVIEW, 0),
+            ],
+            &pr,
+        );
+        let mut seen = Observations::at(now);
+        seen.sessions = [(1, view(Idle, 1))].into_iter().collect();
+        seen.inbox = vec![item("run", proposal, None)];
+        let cx = ExecContext {
+            graph: &graph,
+            runs: std::slice::from_ref(&r),
+            node: &n,
+            run: &r,
+            seen: &seen,
+            extensions: &ext,
+            registry: &reg,
+        };
+        assert_eq!(
+            shape(&TaskExecutor::default().next(&cx)),
+            Vec::<String>::new()
         );
     }
 
