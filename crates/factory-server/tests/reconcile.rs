@@ -1583,6 +1583,11 @@ async fn an_open_proposal_holds_the_idle_stall() {
         );
         assert_eq!(run.inbox.items, vec![item.clone()], "+{later}s");
     }
+    w.at(start);
+    assert_eq!(
+        holds(f, &root, &t).await,
+        vec!["Running/LiveRun", "WaitingOnInbox/OpenItems"]
+    );
 }
 
 /// Once the proposal is resolved, the session gets the grace again from the
@@ -1692,4 +1697,101 @@ async fn propose_from(f: &Factory, node: &str, run: &str) -> String {
     .await
     .unwrap()
     .r#ref
+}
+
+/// The conditions of `node` that hold, as `type/reason`.
+async fn holds(f: &Factory, root: &str, node: &str) -> Vec<String> {
+    f.graph(root)
+        .await
+        .unwrap()
+        .graph
+        .nodes
+        .iter()
+        .find(|n| n.r#ref == node)
+        .unwrap()
+        .status
+        .conditions
+        .iter()
+        .filter(|c| c.status)
+        .map(|c| format!("{}/{}", c.r#type, c.reason))
+        .collect()
+}
+
+/// A run whose session can't be created yet (Omnigent down) keeps the
+/// error on the run, reads as starting rather than running, and asks a
+/// person after ten minutes; it recovers when Omnigent does (#281).
+#[tokio::test]
+async fn a_failing_start_keeps_its_error_and_reads_as_starting() {
+    let w = World::new().await;
+    let f = &w.factory;
+    let root = plan(f).await;
+    let t = add_task(f, &root, "Build it", REPO).await;
+    execute(f, &root).await;
+    w.driver.refuse_creates(Some((503, "upstream unavailable")));
+    let r = w.reconciler("r1");
+    let start = w.clock.load(std::sync::atomic::Ordering::SeqCst);
+    r.pass().await.unwrap();
+    r.pass().await.unwrap();
+    let run = run_of(f, &root, &t).await;
+    assert_eq!(run.state.as_known(), Some(wg::RunState::RUN_STATE_QUEUED));
+    let last = run.last_error.as_option().expect("the error is kept");
+    assert_eq!(last.count, 2);
+    assert!(last.message.contains("HTTP 503"), "{}", last.message);
+    assert!(!last.raised);
+    assert_eq!(holds(f, &root, &t).await, vec!["Starting/CreatingSession"]);
+    let starting = f.graph(&root).await.unwrap().graph.nodes;
+    let message = &starting
+        .iter()
+        .find(|n| n.r#ref == t)
+        .unwrap()
+        .status
+        .conditions
+        .iter()
+        .find(|c| c.r#type == "Starting")
+        .unwrap()
+        .message;
+    assert!(message.contains("HTTP 503"), "{message}");
+    assert!(
+        attention(f, &root, wg::AttentionKind::ATTENTION_KIND_STALLED)
+            .await
+            .is_empty()
+    );
+
+    // Ten minutes on, a person hears about it once; the run stays live.
+    for later in [600, 610] {
+        w.at(start + later);
+        r.pass().await.unwrap();
+    }
+    let stalled = attention(f, &root, wg::AttentionKind::ATTENTION_KIND_STALLED).await;
+    assert_eq!(stalled.len(), 1);
+    assert!(
+        stalled[0].summary.contains("HTTP 503"),
+        "{}",
+        stalled[0].summary
+    );
+    let run = run_of(f, &root, &t).await;
+    assert_eq!(run.state.as_known(), Some(wg::RunState::RUN_STATE_QUEUED));
+    assert!(run.last_error.raised);
+    assert_eq!(run.last_error.count, 4);
+
+    // Omnigent is back: the session starts and the error goes.
+    w.driver.refuse_creates(None);
+    r.pass().await.unwrap();
+    let run = run_of(f, &root, &t).await;
+    assert_eq!(run.state.as_known(), Some(wg::RunState::RUN_STATE_WORKING));
+    assert!(run.last_error.as_option().is_none());
+    assert_eq!(holds(f, &root, &t).await, vec!["Running/LiveRun"]);
+}
+
+/// A run waiting for a place reads as queued, not running.
+#[tokio::test]
+async fn a_run_waiting_for_a_place_reads_as_queued() {
+    let w = World::with_registry(&one_place()).await;
+    let f = &w.factory;
+    let r = w.reconciler("r1");
+    let (_, _) = graph_with_task(f, "First").await;
+    r.pass().await.unwrap();
+    let (gb, b) = graph_with_task(f, "Second").await;
+    r.pass().await.unwrap();
+    assert_eq!(holds(f, &gb, &b).await, vec!["Queued/WaitingForPlace"]);
 }

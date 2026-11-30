@@ -54,11 +54,67 @@ pub struct GraphSummary {
     pub drifted_count: usize,
 }
 
+/// The conditions a node's live run (with its lease) gives it: the state
+/// the run is in, so a queued run never reads as running.
+fn run_conditions(run: &wg::Run) -> Vec<wg::Condition> {
+    let mut cs = Vec::new();
+    match run.state.as_known() {
+        Some(wg::RunState::RUN_STATE_QUEUED) => {
+            if let Some(w) = run.waiting.as_option() {
+                cs.push(cond(
+                    condition::QUEUED,
+                    true,
+                    "WaitingForPlace",
+                    format!("waiting for a place in {}", w.environment),
+                ));
+            } else if run.steps.is_empty() && !run.lease_holder.is_empty() {
+                let message = run.last_error.as_option().map_or_else(
+                    || "its session is being created".to_owned(),
+                    |e| e.message.clone(),
+                );
+                cs.push(cond(condition::STARTING, true, "CreatingSession", message));
+            } else {
+                cs.push(cond(
+                    condition::QUEUED,
+                    true,
+                    "RunQueued",
+                    "the run waits for the reconciler".into(),
+                ));
+            }
+        }
+        _ => cs.push(cond(
+            condition::RUNNING,
+            true,
+            "LiveRun",
+            "a run holds the lease".into(),
+        )),
+    }
+    if let Some(inbox) = run.inbox.as_option() {
+        cs.push(cond(
+            condition::WAITING_ON_INBOX,
+            true,
+            "OpenItems",
+            format!("{} item(s) wait on a person", inbox.items.len()),
+        ));
+    }
+    cs
+}
+
 /// The condition types the core derives.
 pub mod condition {
     pub const READY: &str = "Ready";
     pub const BLOCKED: &str = "Blocked";
+    /// A live run is working: its sessions run (or wait on a person, or it
+    /// is paused).
     pub const RUNNING: &str = "Running";
+    /// A live run is queued: for the reconciler, or for a place in its
+    /// environment (`WaitingForPlace`).
+    pub const QUEUED: &str = "Queued";
+    /// A queued run's first session is being created; its message is the
+    /// last error doing so, while that keeps failing.
+    pub const STARTING: &str = "Starting";
+    /// A live run's session waits on an ask or a proposal (`Run.inbox`).
+    pub const WAITING_ON_INBOX: &str = "WaitingOnInbox";
     pub const STALLED: &str = "Stalled";
     pub const DRIFTED: &str = "Drifted";
     /// A live run is in review (its stage is `in_review` or `fixing`).
@@ -287,6 +343,7 @@ impl Factory {
         let now = Utc::now().timestamp();
         let mut live: HashMap<&str, bool> = HashMap::new();
         let mut stages: HashMap<&str, &str> = HashMap::new();
+        let mut live_runs: HashMap<&str, &wg::Run> = HashMap::new();
         for run in runs {
             let state = run.state.as_known().unwrap_or_default();
             if matches!(
@@ -302,6 +359,7 @@ impl Factory {
                     .is_some_and(|t| t.seconds < now);
                 live.insert(run.node.as_str(), !expired);
                 stages.insert(run.node.as_str(), run.stage.as_str());
+                live_runs.insert(run.node.as_str(), run);
             }
         }
         let drifted: HashSet<&str> = drifted.iter().map(String::as_str).collect();
@@ -336,13 +394,10 @@ impl Factory {
                     ));
                 }
                 let running = live.get(node_ref).copied();
-                if running == Some(true) {
-                    cs.push(cond(
-                        condition::RUNNING,
-                        true,
-                        "LiveRun",
-                        "a run holds the lease".into(),
-                    ));
+                if running == Some(true)
+                    && let Some(run) = live_runs.get(node_ref)
+                {
+                    cs.extend(run_conditions(run));
                 }
                 if running == Some(true) {
                     match stages.get(node_ref).copied() {

@@ -257,6 +257,53 @@ function bytesKey(spec: NodeSpec | undefined): string {
   return Array.from(spec.payload.value, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** The conditions a node's live run gives it, as the core derives them:
+ * the run's state, so a queued run never reads as running. */
+function runConditions(run: Run): Condition[] {
+  const out: Condition[] = [];
+  if (run.state === RunState.QUEUED) {
+    if (run.waiting)
+      out.push(
+        create(ConditionSchema, {
+          type: "Queued",
+          status: true,
+          reason: "WaitingForPlace",
+          message: `waiting for a place in ${run.waiting.environment}`,
+        }),
+      );
+    else if (run.steps.length === 0 && run.leaseHolder)
+      out.push(
+        create(ConditionSchema, {
+          type: "Starting",
+          status: true,
+          reason: "CreatingSession",
+          message: run.lastError?.message ?? "its session is being created",
+        }),
+      );
+    else
+      out.push(
+        create(ConditionSchema, {
+          type: "Queued",
+          status: true,
+          reason: "RunQueued",
+          message: "the run waits for the reconciler",
+        }),
+      );
+  } else {
+    out.push(create(ConditionSchema, { type: "Running", status: true, reason: "LiveRun" }));
+  }
+  if (run.inbox)
+    out.push(
+      create(ConditionSchema, {
+        type: "WaitingOnInbox",
+        status: true,
+        reason: "OpenItems",
+        message: `${run.inbox.items.length} item(s) wait on a person`,
+      }),
+    );
+  return out;
+}
+
 /** What the fake service holds. Exposed for tests that assert on it. */
 export class FakeFactory {
   readonly schema = builtinSchema();
@@ -488,9 +535,13 @@ export class FakeFactory {
             r.state,
           ),
       );
-      const live = run ? Number(run.leaseExpiry?.seconds ?? 0n) > now : undefined;
-      if (live === true) {
-        conds.push(create(ConditionSchema, { type: "Running", status: true, reason: "LiveRun" }));
+      // As the core: a run without a lease yet is live; one whose lease
+      // ran out has stalled.
+      const live = run
+        ? run.leaseExpiry === undefined || Number(run.leaseExpiry.seconds) >= now
+        : undefined;
+      if (live === true && run) {
+        conds.push(...runConditions(run));
         if (run?.stage === "in_review" || run?.stage === "fixing")
           conds.push(
             create(ConditionSchema, { type: "InReview", status: true, reason: "RunInReview" }),

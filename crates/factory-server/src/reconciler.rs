@@ -24,6 +24,12 @@
 //!    starts the next attempt, an accepted `approval` approves the current
 //!    revision.
 //!
+//! A pass that fails to drive a run (Omnigent unreachable, a 5xx) leaves
+//! the run as it was, to try again next pass, and keeps the error on it
+//! (`Run.last_error`); after [`DRIVE_ERROR_GRACE`] a `stalled` item tells a
+//! person. A refusal that can't go away (a lasting 4xx on create) fails the
+//! run at once instead.
+//!
 //! An environment with `max_sessions` caps how many runs work in it at once.
 //! A run takes a place with its first session there and holds it until it
 //! ends or waits for a merge (`runs::places`). A run that finds every place
@@ -66,6 +72,10 @@ use futures::stream::BoxStream;
 use tokio::sync::Mutex;
 
 use crate::runs::{self, Execution};
+
+/// How long driving a run may keep failing (Omnigent unreachable, a 5xx)
+/// before a person is told, with a `stalled` item.
+pub const DRIVE_ERROR_GRACE: chrono::Duration = chrono::Duration::minutes(10);
 
 /// How the reconciler runs.
 #[derive(Clone)]
@@ -293,6 +303,9 @@ impl Reconciler {
             if runs::is_live(&run) {
                 if let Err(e) = self.drive(root, run.clone(), &choice, pass).await {
                     tracing::warn!(root, run = %run.r#ref, "driving: {e}");
+                    if let Err(e) = self.record_error(root, &run.r#ref, &e).await {
+                        tracing::warn!(root, run = %run.r#ref, "recording the error: {e}");
+                    }
                 }
             } else if run.state.as_known() == Some(wg::RunState::RUN_STATE_CANCELED)
                 && has_active(&run)
@@ -311,6 +324,43 @@ impl Reconciler {
             }
         }
         self.apply_resolutions(root).await
+    }
+
+    /// Keep the error driving a run failed with on the run
+    /// (`Run.last_error`), counting the passes in a row. After
+    /// [`DRIVE_ERROR_GRACE`] of them, raise one `stalled` item; the run stays
+    /// live, and the next pass that drives it clears the error.
+    async fn record_error(&self, root: &str, run_ref: &str, e: &Error) -> Result<()> {
+        let mut run = self.factory.run(root, run_ref).await?;
+        if !runs::is_live(&run) || run.lease_holder != self.config.holder {
+            return Ok(());
+        }
+        let now = self.now();
+        let mut last = run.last_error.as_option().cloned().unwrap_or_default();
+        if last.count == 0 {
+            last.first_at = timestamp(now).into();
+        }
+        last.count += 1;
+        last.message = e.to_string();
+        last.at = timestamp(now).into();
+        let since = last
+            .first_at
+            .as_option()
+            .map_or(now.timestamp(), |t| t.seconds);
+        if !last.raised && now.timestamp() - since >= DRIVE_ERROR_GRACE.num_seconds() {
+            self.raise(
+                root,
+                &run,
+                wg::AttentionKind::ATTENTION_KIND_STALLED,
+                format!("driving it keeps failing: {}", last.message),
+                None,
+            )
+            .await?;
+            last.raised = true;
+        }
+        run.last_error = last.into();
+        run.updated_at = Timestamp::now().into();
+        self.factory.put_run(&run, &self.who).await
     }
 
     // --- amendments and dispatch ----------------------------------------
@@ -540,6 +590,8 @@ impl Reconciler {
             }
         }
         record_inbox(&mut run, &seen);
+        // Driven without an error: whatever failed before has stopped.
+        run.last_error = Default::default();
         // A paused run's state stays: only resuming changes it.
         if paused || !runs::is_live(&run) {
         } else if run.waiting.as_option().is_some() {

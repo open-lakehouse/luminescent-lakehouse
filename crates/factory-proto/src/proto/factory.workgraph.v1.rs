@@ -10626,7 +10626,8 @@ pub struct NodeStatus {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_default_enum_value"
     )]
     pub phase: ::buffa::EnumValue<Phase>,
-    /// Derived by the core on read: `Ready`, `Blocked`, `Running`, `Stalled`,
+    /// Derived by the core on read: `Ready`, `Blocked`, `Queued`, `Starting`,
+    /// `Running`, `WaitingOnInbox`, `InReview`, `AwaitingGate`, `Stalled`,
     /// `Drifted`. Clients never write them.
     ///
     /// Field 2: `conditions`
@@ -10803,7 +10804,8 @@ pub const __NODE_STATUS_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct Condition {
-    /// `Ready`, `Blocked`, `Running`, `Stalled`, `Drifted`.
+    /// `Ready`, `Blocked`, `Queued`, `Starting`, `Running`, `WaitingOnInbox`,
+    /// `InReview`, `AwaitingGate`, `Stalled`, `Drifted`.
     ///
     /// Field 1: `type`
     #[serde(
@@ -16851,6 +16853,18 @@ pub struct Run {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub inbox: ::buffa::MessageField<InboxWait>,
+    /// The last error driving it (observing its sessions, starting one) while
+    /// the errors persist: the reconciler retries those every pass. Cleared by
+    /// the first pass that drives it without one. A refusal that can't go away
+    /// (a lasting 4xx from Omnigent) fails the run instead, as its `error`.
+    ///
+    /// Field 27: `last_error`
+    #[serde(
+        rename = "lastError",
+        alias = "last_error",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub last_error: ::buffa::MessageField<DriveError>,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -16884,6 +16898,7 @@ impl ::core::fmt::Debug for Run {
             .field("retry_requested", &self.retry_requested)
             .field("pause", &self.pause)
             .field("inbox", &self.inbox)
+            .field("last_error", &self.last_error)
             .finish()
     }
 }
@@ -17042,6 +17057,14 @@ impl ::buffa::Message for Run {
         if self.inbox.is_set() {
             let __slot = __cache.reserve();
             let inner_size = self.inbox.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 2u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
+        if self.last_error.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.last_error.compute_size(__cache);
             __cache.set(__slot, inner_size);
             size
                 += 2u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
@@ -17267,6 +17290,15 @@ impl ::buffa::Message for Run {
                 .encode(buf);
             ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
             self.inbox.write_to(__cache, buf);
+        }
+        if self.last_error.is_set() {
+            ::buffa::encoding::Tag::new(
+                    27u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+            self.last_error.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -17575,6 +17607,20 @@ impl ::buffa::Message for Run {
                     depth,
                 )?;
             }
+            27u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 27u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::Message::merge_length_delimited(
+                    self.last_error.get_or_insert_default(),
+                    buf,
+                    depth,
+                )?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, depth)?);
@@ -17609,6 +17655,7 @@ impl ::buffa::Message for Run {
         self.retry_requested.clear();
         self.pause = ::buffa::MessageField::none();
         self.inbox = ::buffa::MessageField::none();
+        self.last_error = ::buffa::MessageField::none();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -17639,6 +17686,283 @@ pub const __RUN_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_r
     type_url: "type.googleapis.com/factory.workgraph.v1.Run",
     to_json: ::buffa::type_registry::any_to_json::<Run>,
     from_json: ::buffa::type_registry::any_from_json::<Run>,
+    is_wkt: false,
+};
+/// Driving a run keeps failing.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct DriveError {
+    /// Field 1: `message`
+    #[serde(
+        rename = "message",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub message: ::buffa::alloc::string::String,
+    /// The passes in a row that failed.
+    ///
+    /// Field 2: `count`
+    #[serde(
+        rename = "count",
+        with = "::buffa::json_helpers::uint32",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
+    )]
+    pub count: u32,
+    /// Field 3: `first_at`
+    #[serde(
+        rename = "firstAt",
+        alias = "first_at",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub first_at: ::buffa::MessageField<::buffa_types::google::protobuf::Timestamp>,
+    /// Field 4: `at`
+    #[serde(
+        rename = "at",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub at: ::buffa::MessageField<::buffa_types::google::protobuf::Timestamp>,
+    /// Whether a `stalled` item was raised for it: once the errors have gone on
+    /// for ten minutes. The run stays live, and recovers on its own when they
+    /// stop.
+    ///
+    /// Field 5: `raised`
+    #[serde(
+        rename = "raised",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub raised: bool,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for DriveError {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("DriveError")
+            .field("message", &self.message)
+            .field("count", &self.count)
+            .field("first_at", &self.first_at)
+            .field("at", &self.at)
+            .field("raised", &self.raised)
+            .finish()
+    }
+}
+impl DriveError {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/factory.workgraph.v1.DriveError";
+}
+impl ::buffa::DefaultInstance for DriveError {
+    fn default_instance() -> &'static Self {
+        static VALUE: ::buffa::__private::OnceBox<DriveError> = ::buffa::__private::OnceBox::new();
+        VALUE.get_or_init(|| ::buffa::alloc::boxed::Box::new(Self::default()))
+    }
+}
+impl ::buffa::MessageName for DriveError {
+    const PACKAGE: &'static str = "factory.workgraph.v1";
+    const NAME: &'static str = "DriveError";
+    const FULL_NAME: &'static str = "factory.workgraph.v1.DriveError";
+    const TYPE_URL: &'static str = "type.googleapis.com/factory.workgraph.v1.DriveError";
+}
+impl ::buffa::Message for DriveError {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// The result is a `u32`; the protobuf specification requires all
+    /// messages to fit within 2 GiB (2,147,483,647 bytes), so a
+    /// compliant message will never overflow this type.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u32;
+        if !self.message.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.message) as u32;
+        }
+        if self.count != 0u32 {
+            size += 1u32 + ::buffa::types::uint32_encoded_len(self.count) as u32;
+        }
+        if self.first_at.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.first_at.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
+        if self.at.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.at.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
+        if self.raised {
+            size += 1u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u32;
+        size
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::bytes::BufMut,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.message.is_empty() {
+            ::buffa::encoding::Tag::new(
+                    1u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(&self.message, buf);
+        }
+        if self.count != 0u32 {
+            ::buffa::encoding::Tag::new(2u32, ::buffa::encoding::WireType::Varint)
+                .encode(buf);
+            ::buffa::types::encode_uint32(self.count, buf);
+        }
+        if self.first_at.is_set() {
+            ::buffa::encoding::Tag::new(
+                    3u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+            self.first_at.write_to(__cache, buf);
+        }
+        if self.at.is_set() {
+            ::buffa::encoding::Tag::new(
+                    4u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+            self.at.write_to(__cache, buf);
+        }
+        if self.raised {
+            ::buffa::encoding::Tag::new(5u32, ::buffa::encoding::WireType::Varint)
+                .encode(buf);
+            ::buffa::types::encode_bool(self.raised, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        depth: u32,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 1u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::types::merge_string(&mut self.message, buf)?;
+            }
+            2u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 2u32,
+                        expected: 0u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                self.count = ::buffa::types::decode_uint32(buf)?;
+            }
+            3u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 3u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::Message::merge_length_delimited(
+                    self.first_at.get_or_insert_default(),
+                    buf,
+                    depth,
+                )?;
+            }
+            4u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 4u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::Message::merge_length_delimited(
+                    self.at.get_or_insert_default(),
+                    buf,
+                    depth,
+                )?;
+            }
+            5u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 5u32,
+                        expected: 0u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                self.raised = ::buffa::types::decode_bool(buf)?;
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, depth)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.message.clear();
+        self.count = 0u32;
+        self.first_at = ::buffa::MessageField::none();
+        self.at = ::buffa::MessageField::none();
+        self.raised = false;
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for DriveError {
+    const PROTO_FQN: &'static str = "factory.workgraph.v1.DriveError";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for DriveError {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __DRIVE_ERROR_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/factory.workgraph.v1.DriveError",
+    to_json: ::buffa::type_registry::any_to_json::<DriveError>,
+    from_json: ::buffa::type_registry::any_from_json::<DriveError>,
     is_wkt: false,
 };
 /// The inbox items a run waits on.
@@ -33994,7 +34318,8 @@ pub mod __buffa {
         pub struct NodeStatusView<'a> {
             /// Field 1: `phase`
             pub phase: ::buffa::EnumValue<super::super::Phase>,
-            /// Derived by the core on read: `Ready`, `Blocked`, `Running`, `Stalled`,
+            /// Derived by the core on read: `Ready`, `Blocked`, `Queued`, `Starting`,
+            /// `Running`, `WaitingOnInbox`, `InReview`, `AwaitingGate`, `Stalled`,
             /// `Drifted`. Clients never write them.
             ///
             /// Field 2: `conditions`
@@ -34311,7 +34636,8 @@ pub mod __buffa {
             pub fn phase(&self) -> ::buffa::EnumValue<super::super::Phase> {
                 self.0.reborrow().phase
             }
-            /// Derived by the core on read: `Ready`, `Blocked`, `Running`, `Stalled`,
+            /// Derived by the core on read: `Ready`, `Blocked`, `Queued`, `Starting`,
+            /// `Running`, `WaitingOnInbox`, `InReview`, `AwaitingGate`, `Stalled`,
             /// `Drifted`. Clients never write them.
             ///
             /// Field 2: `conditions`
@@ -34358,7 +34684,8 @@ pub mod __buffa {
         /// One derived fact about a node, in the style of Kubernetes conditions.
         #[derive(Clone, Debug, Default)]
         pub struct ConditionView<'a> {
-            /// `Ready`, `Blocked`, `Running`, `Stalled`, `Drifted`.
+            /// `Ready`, `Blocked`, `Queued`, `Starting`, `Running`, `WaitingOnInbox`,
+            /// `InReview`, `AwaitingGate`, `Stalled`, `Drifted`.
             ///
             /// Field 1: `type`
             pub r#type: &'a str,
@@ -34706,7 +35033,8 @@ pub mod __buffa {
             pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
                 self.0.into_bytes()
             }
-            /// `Ready`, `Blocked`, `Running`, `Stalled`, `Drifted`.
+            /// `Ready`, `Blocked`, `Queued`, `Starting`, `Running`, `WaitingOnInbox`,
+            /// `InReview`, `AwaitingGate`, `Stalled`, `Drifted`.
             ///
             /// Field 1: `type`
             #[must_use]
@@ -44389,6 +44717,15 @@ pub mod __buffa {
             pub inbox: ::buffa::MessageFieldView<
                 super::super::__buffa::view::InboxWaitView<'a>,
             >,
+            /// The last error driving it (observing its sessions, starting one) while
+            /// the errors persist: the reconciler retries those every pass. Cleared by
+            /// the first pass that drives it without one. A refusal that can't go away
+            /// (a lasting 4xx from Omnigent) fails the run instead, as its `error`.
+            ///
+            /// Field 27: `last_error`
+            pub last_error: ::buffa::MessageFieldView<
+                super::super::__buffa::view::DriveErrorView<'a>,
+            >,
             pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
         }
         impl<'a> RunView<'a> {
@@ -44811,6 +45148,32 @@ pub mod __buffa {
                                 }
                             }
                         }
+                        27u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 27u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            if depth == 0 {
+                                return Err(::buffa::DecodeError::RecursionLimitExceeded);
+                            }
+                            let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                            match view.last_error.as_mut() {
+                                Some(existing) => existing._merge_into_view(sub, depth - 1)?,
+                                None => {
+                                    view.last_error = ::buffa::MessageFieldView::set(
+                                        super::super::__buffa::view::DriveErrorView::_decode_depth(
+                                            sub,
+                                            depth - 1,
+                                        )?,
+                                    );
+                                }
+                            }
+                        }
                         15u32 => {
                             if tag.wire_type()
                                 != ::buffa::encoding::WireType::LengthDelimited
@@ -44970,6 +45333,14 @@ pub mod __buffa {
                         Some(v) => {
                             ::buffa::MessageField::<
                                 super::super::InboxWait,
+                            >::some(v.to_owned_from_source(__buffa_src))
+                        }
+                        None => ::buffa::MessageField::none(),
+                    },
+                    last_error: match self.last_error.as_option() {
+                        Some(v) => {
+                            ::buffa::MessageField::<
+                                super::super::DriveError,
                             >::some(v.to_owned_from_source(__buffa_src))
                         }
                         None => ::buffa::MessageField::none(),
@@ -45141,6 +45512,14 @@ pub mod __buffa {
                 if self.inbox.is_set() {
                     let __slot = __cache.reserve();
                     let inner_size = self.inbox.compute_size(__cache);
+                    __cache.set(__slot, inner_size);
+                    size
+                        += 2u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                            + inner_size;
+                }
+                if self.last_error.is_set() {
+                    let __slot = __cache.reserve();
+                    let inner_size = self.last_error.compute_size(__cache);
                     __cache.set(__slot, inner_size);
                     size
                         += 2u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
@@ -45377,6 +45756,15 @@ pub mod __buffa {
                     ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
                     self.inbox.write_to(__cache, buf);
                 }
+                if self.last_error.is_set() {
+                    ::buffa::encoding::Tag::new(
+                            27u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+                    self.last_error.write_to(__cache, buf);
+                }
                 self.__buffa_unknown_fields.write_to(buf);
             }
         }
@@ -45518,6 +45906,14 @@ pub mod __buffa {
                 {
                     if let ::core::option::Option::Some(__v) = self.inbox.as_option() {
                         __map.serialize_entry("inbox", __v)?;
+                    }
+                }
+                {
+                    if let ::core::option::Option::Some(__v) = self
+                        .last_error
+                        .as_option()
+                    {
+                        __map.serialize_entry("lastError", __v)?;
                     }
                 }
                 __map.end()
@@ -45821,6 +46217,20 @@ pub mod __buffa {
             > {
                 &self.0.reborrow().inbox
             }
+            /// The last error driving it (observing its sessions, starting one) while
+            /// the errors persist: the reconciler retries those every pass. Cleared by
+            /// the first pass that drives it without one. A refusal that can't go away
+            /// (a lasting 4xx from Omnigent) fails the run instead, as its `error`.
+            ///
+            /// Field 27: `last_error`
+            #[must_use]
+            pub fn last_error(
+                &self,
+            ) -> &::buffa::MessageFieldView<
+                super::super::__buffa::view::DriveErrorView<'_>,
+            > {
+                &self.0.reborrow().last_error
+            }
         }
         impl ::core::convert::From<::buffa::OwnedView<RunView<'static>>>
         for RunOwnedView {
@@ -45845,6 +46255,524 @@ pub mod __buffa {
             type ViewHandle = RunOwnedView;
         }
         impl ::serde::Serialize for RunOwnedView {
+            fn serialize<__S: ::serde::Serializer>(
+                &self,
+                __s: __S,
+            ) -> ::core::result::Result<__S::Ok, __S::Error> {
+                ::serde::Serialize::serialize(&self.0, __s)
+            }
+        }
+        /// Driving a run keeps failing.
+        #[derive(Clone, Debug, Default)]
+        pub struct DriveErrorView<'a> {
+            /// Field 1: `message`
+            pub message: &'a str,
+            /// The passes in a row that failed.
+            ///
+            /// Field 2: `count`
+            pub count: u32,
+            /// Field 3: `first_at`
+            pub first_at: ::buffa::MessageFieldView<
+                ::buffa_types::google::protobuf::__buffa::view::TimestampView<'a>,
+            >,
+            /// Field 4: `at`
+            pub at: ::buffa::MessageFieldView<
+                ::buffa_types::google::protobuf::__buffa::view::TimestampView<'a>,
+            >,
+            /// Whether a `stalled` item was raised for it: once the errors have gone on
+            /// for ten minutes. The run stays live, and recovers on its own when they
+            /// stop.
+            ///
+            /// Field 5: `raised`
+            pub raised: bool,
+            pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+        }
+        impl<'a> DriveErrorView<'a> {
+            /// Decode from `buf`, enforcing a recursion depth limit for nested messages.
+            ///
+            /// Called by [`::buffa::MessageView::decode_view`] with [`::buffa::RECURSION_LIMIT`]
+            /// and by generated sub-message decode arms with `depth - 1`.
+            ///
+            /// **Not part of the public API.** Named with a leading underscore to
+            /// signal that it is for generated-code use only.
+            #[doc(hidden)]
+            pub fn _decode_depth(
+                buf: &'a [u8],
+                depth: u32,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                let mut view = Self::default();
+                view._merge_into_view(buf, depth)?;
+                ::core::result::Result::Ok(view)
+            }
+            /// Merge fields from `buf` into this view (proto merge semantics).
+            ///
+            /// Repeated fields append; singular fields last-wins; singular
+            /// MESSAGE fields merge recursively. Used by sub-message decode
+            /// arms when the same field appears multiple times on the wire.
+            ///
+            /// **Not part of the public API.**
+            #[doc(hidden)]
+            pub fn _merge_into_view(
+                &mut self,
+                buf: &'a [u8],
+                depth: u32,
+            ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+                let _ = depth;
+                #[allow(unused_variables)]
+                let view = self;
+                let mut cur: &'a [u8] = buf;
+                while !cur.is_empty() {
+                    let before_tag = cur;
+                    let tag = ::buffa::encoding::Tag::decode(&mut cur)?;
+                    match tag.field_number() {
+                        1u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 1u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.message = ::buffa::types::borrow_str(&mut cur)?;
+                        }
+                        2u32 => {
+                            if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 2u32,
+                                    expected: 0u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.count = ::buffa::types::decode_uint32(&mut cur)?;
+                        }
+                        3u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 3u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            if depth == 0 {
+                                return Err(::buffa::DecodeError::RecursionLimitExceeded);
+                            }
+                            let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                            match view.first_at.as_mut() {
+                                Some(existing) => existing._merge_into_view(sub, depth - 1)?,
+                                None => {
+                                    view.first_at = ::buffa::MessageFieldView::set(
+                                        ::buffa_types::google::protobuf::__buffa::view::TimestampView::_decode_depth(
+                                            sub,
+                                            depth - 1,
+                                        )?,
+                                    );
+                                }
+                            }
+                        }
+                        4u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 4u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            if depth == 0 {
+                                return Err(::buffa::DecodeError::RecursionLimitExceeded);
+                            }
+                            let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                            match view.at.as_mut() {
+                                Some(existing) => existing._merge_into_view(sub, depth - 1)?,
+                                None => {
+                                    view.at = ::buffa::MessageFieldView::set(
+                                        ::buffa_types::google::protobuf::__buffa::view::TimestampView::_decode_depth(
+                                            sub,
+                                            depth - 1,
+                                        )?,
+                                    );
+                                }
+                            }
+                        }
+                        5u32 => {
+                            if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 5u32,
+                                    expected: 0u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.raised = ::buffa::types::decode_bool(&mut cur)?;
+                        }
+                        _ => {
+                            ::buffa::encoding::skip_field_depth(tag, &mut cur, depth)?;
+                            let span_len = before_tag.len() - cur.len();
+                            view.__buffa_unknown_fields
+                                .push_raw(&before_tag[..span_len]);
+                        }
+                    }
+                }
+                ::core::result::Result::Ok(())
+            }
+        }
+        impl<'a> ::buffa::MessageView<'a> for DriveErrorView<'a> {
+            type Owned = super::super::DriveError;
+            fn decode_view(
+                buf: &'a [u8],
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                Self::_decode_depth(buf, ::buffa::RECURSION_LIMIT)
+            }
+            fn decode_view_with_limit(
+                buf: &'a [u8],
+                depth: u32,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                Self::_decode_depth(buf, depth)
+            }
+            fn to_owned_message(&self) -> super::super::DriveError {
+                self.to_owned_from_source(None)
+            }
+            #[allow(clippy::useless_conversion, clippy::needless_update)]
+            fn to_owned_from_source(
+                &self,
+                __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+            ) -> super::super::DriveError {
+                #[allow(unused_imports)]
+                use ::buffa::alloc::string::ToString as _;
+                let _ = __buffa_src;
+                super::super::DriveError {
+                    message: self.message.to_string(),
+                    count: self.count,
+                    first_at: match self.first_at.as_option() {
+                        Some(v) => {
+                            ::buffa::MessageField::<
+                                ::buffa_types::google::protobuf::Timestamp,
+                            >::some(v.to_owned_from_source(__buffa_src))
+                        }
+                        None => ::buffa::MessageField::none(),
+                    },
+                    at: match self.at.as_option() {
+                        Some(v) => {
+                            ::buffa::MessageField::<
+                                ::buffa_types::google::protobuf::Timestamp,
+                            >::some(v.to_owned_from_source(__buffa_src))
+                        }
+                        None => ::buffa::MessageField::none(),
+                    },
+                    raised: self.raised,
+                    __buffa_unknown_fields: self
+                        .__buffa_unknown_fields
+                        .to_owned()
+                        .unwrap_or_default()
+                        .into(),
+                    ..::core::default::Default::default()
+                }
+            }
+        }
+        impl<'a> ::buffa::ViewEncode<'a> for DriveErrorView<'a> {
+            #[allow(clippy::needless_borrow, clippy::let_and_return)]
+            fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+                #[allow(unused_imports)]
+                use ::buffa::Enumeration as _;
+                let mut size = 0u32;
+                if !self.message.is_empty() {
+                    size
+                        += 1u32
+                            + ::buffa::types::string_encoded_len(&self.message) as u32;
+                }
+                if self.count != 0u32 {
+                    size += 1u32 + ::buffa::types::uint32_encoded_len(self.count) as u32;
+                }
+                if self.first_at.is_set() {
+                    let __slot = __cache.reserve();
+                    let inner_size = self.first_at.compute_size(__cache);
+                    __cache.set(__slot, inner_size);
+                    size
+                        += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                            + inner_size;
+                }
+                if self.at.is_set() {
+                    let __slot = __cache.reserve();
+                    let inner_size = self.at.compute_size(__cache);
+                    __cache.set(__slot, inner_size);
+                    size
+                        += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                            + inner_size;
+                }
+                if self.raised {
+                    size += 1u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+                }
+                size += self.__buffa_unknown_fields.encoded_len() as u32;
+                size
+            }
+            #[allow(clippy::needless_borrow)]
+            fn write_to(
+                &self,
+                __cache: &mut ::buffa::SizeCache,
+                buf: &mut impl ::buffa::bytes::BufMut,
+            ) {
+                #[allow(unused_imports)]
+                use ::buffa::Enumeration as _;
+                if !self.message.is_empty() {
+                    ::buffa::encoding::Tag::new(
+                            1u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(&self.message, buf);
+                }
+                if self.count != 0u32 {
+                    ::buffa::encoding::Tag::new(
+                            2u32,
+                            ::buffa::encoding::WireType::Varint,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_uint32(self.count, buf);
+                }
+                if self.first_at.is_set() {
+                    ::buffa::encoding::Tag::new(
+                            3u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+                    self.first_at.write_to(__cache, buf);
+                }
+                if self.at.is_set() {
+                    ::buffa::encoding::Tag::new(
+                            4u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+                    self.at.write_to(__cache, buf);
+                }
+                if self.raised {
+                    ::buffa::encoding::Tag::new(
+                            5u32,
+                            ::buffa::encoding::WireType::Varint,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_bool(self.raised, buf);
+                }
+                self.__buffa_unknown_fields.write_to(buf);
+            }
+        }
+        /// Serializes this view as protobuf JSON.
+        ///
+        /// Implicit-presence fields with default values are omitted, `required`
+        /// fields are always emitted, explicit-presence (`optional`) fields are
+        /// emitted only when set, bytes fields are base64-encoded, and enum
+        /// values are their proto name strings.
+        ///
+        /// This impl uses `serialize_map(None)` because the number of emitted
+        /// fields depends on default-omission rules; serializers that require
+        /// known map lengths (e.g. `bincode`) will return a runtime error.
+        /// Use the owned message type for those formats.
+        impl<'__a> ::serde::Serialize for DriveErrorView<'__a> {
+            fn serialize<__S: ::serde::Serializer>(
+                &self,
+                __s: __S,
+            ) -> ::core::result::Result<__S::Ok, __S::Error> {
+                use ::serde::ser::SerializeMap as _;
+                let mut __map = __s.serialize_map(::core::option::Option::None)?;
+                if !::buffa::json_helpers::skip_if::is_empty_str(self.message) {
+                    __map.serialize_entry("message", self.message)?;
+                }
+                if !::buffa::json_helpers::skip_if::is_zero_u32(&self.count) {
+                    struct _W(u32);
+                    impl ::serde::Serialize for _W {
+                        fn serialize<__S: ::serde::Serializer>(
+                            &self,
+                            __s: __S,
+                        ) -> ::core::result::Result<__S::Ok, __S::Error> {
+                            ::buffa::json_helpers::uint32::serialize(&self.0, __s)
+                        }
+                    }
+                    __map.serialize_entry("count", &_W(self.count))?;
+                }
+                {
+                    if let ::core::option::Option::Some(__v) = self.first_at.as_option()
+                    {
+                        __map.serialize_entry("firstAt", __v)?;
+                    }
+                }
+                {
+                    if let ::core::option::Option::Some(__v) = self.at.as_option() {
+                        __map.serialize_entry("at", __v)?;
+                    }
+                }
+                if self.raised {
+                    __map.serialize_entry("raised", &self.raised)?;
+                }
+                __map.end()
+            }
+        }
+        impl<'a> ::buffa::MessageName for DriveErrorView<'a> {
+            const PACKAGE: &'static str = "factory.workgraph.v1";
+            const NAME: &'static str = "DriveError";
+            const FULL_NAME: &'static str = "factory.workgraph.v1.DriveError";
+            const TYPE_URL: &'static str = "type.googleapis.com/factory.workgraph.v1.DriveError";
+        }
+        impl<'v> ::buffa::DefaultViewInstance for DriveErrorView<'v> {
+            fn default_view_instance<'a>() -> &'a Self
+            where
+                Self: 'a,
+            {
+                static VALUE: ::buffa::__private::OnceBox<DriveErrorView<'static>> = ::buffa::__private::OnceBox::new();
+                VALUE
+                    .get_or_init(|| ::buffa::alloc::boxed::Box::new(
+                        <DriveErrorView<'static>>::default(),
+                    ))
+            }
+        }
+        impl ::buffa::ViewReborrow for DriveErrorView<'static> {
+            type Reborrowed<'b> = DriveErrorView<'b>;
+            fn reborrow<'b>(this: &'b Self) -> &'b Self::Reborrowed<'b> {
+                this
+            }
+        }
+        /** Self-contained, `'static` owned view of a `DriveError` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`DriveErrorView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`DriveErrorView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+        #[derive(Clone, Debug)]
+        pub struct DriveErrorOwnedView(::buffa::OwnedView<DriveErrorView<'static>>);
+        impl DriveErrorOwnedView {
+            /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+            ///
+            /// The view borrows directly from the buffer's data; the buffer is
+            /// retained inside the returned handle.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+            /// protobuf data.
+            pub fn decode(
+                bytes: ::buffa::bytes::Bytes,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                ::core::result::Result::Ok(
+                    DriveErrorOwnedView(::buffa::OwnedView::decode(bytes)?),
+                )
+            }
+            /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+            /// max message size).
+            ///
+            /// # Errors
+            ///
+            /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+            /// exceeds the configured limits.
+            pub fn decode_with_options(
+                bytes: ::buffa::bytes::Bytes,
+                opts: &::buffa::DecodeOptions,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                ::core::result::Result::Ok(
+                    DriveErrorOwnedView(
+                        ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+                    ),
+                )
+            }
+            /// Build from an owned message via an encode → decode round-trip.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`::buffa::DecodeError`] if the re-encoded bytes are
+            /// somehow invalid (should not happen for well-formed messages).
+            pub fn from_owned(
+                msg: &super::super::DriveError,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                ::core::result::Result::Ok(
+                    DriveErrorOwnedView(::buffa::OwnedView::from_owned(msg)?),
+                )
+            }
+            /// Borrow the full [`DriveErrorView`] with its lifetime tied to `&self`.
+            #[must_use]
+            pub fn view(&self) -> &DriveErrorView<'_> {
+                self.0.reborrow()
+            }
+            /// Convert to the owned message type.
+            #[must_use]
+            pub fn to_owned_message(&self) -> super::super::DriveError {
+                self.0.to_owned_message()
+            }
+            /// The underlying bytes buffer.
+            #[must_use]
+            pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+                self.0.bytes()
+            }
+            /// Consume the handle, returning the underlying bytes buffer.
+            #[must_use]
+            pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+                self.0.into_bytes()
+            }
+            /// Field 1: `message`
+            #[must_use]
+            pub fn message(&self) -> &'_ str {
+                self.0.reborrow().message
+            }
+            /// The passes in a row that failed.
+            ///
+            /// Field 2: `count`
+            #[must_use]
+            pub fn count(&self) -> u32 {
+                self.0.reborrow().count
+            }
+            /// Field 3: `first_at`
+            #[must_use]
+            pub fn first_at(
+                &self,
+            ) -> &::buffa::MessageFieldView<
+                ::buffa_types::google::protobuf::__buffa::view::TimestampView<'_>,
+            > {
+                &self.0.reborrow().first_at
+            }
+            /// Field 4: `at`
+            #[must_use]
+            pub fn at(
+                &self,
+            ) -> &::buffa::MessageFieldView<
+                ::buffa_types::google::protobuf::__buffa::view::TimestampView<'_>,
+            > {
+                &self.0.reborrow().at
+            }
+            /// Whether a `stalled` item was raised for it: once the errors have gone on
+            /// for ten minutes. The run stays live, and recovers on its own when they
+            /// stop.
+            ///
+            /// Field 5: `raised`
+            #[must_use]
+            pub fn raised(&self) -> bool {
+                self.0.reborrow().raised
+            }
+        }
+        impl ::core::convert::From<::buffa::OwnedView<DriveErrorView<'static>>>
+        for DriveErrorOwnedView {
+            fn from(inner: ::buffa::OwnedView<DriveErrorView<'static>>) -> Self {
+                DriveErrorOwnedView(inner)
+            }
+        }
+        impl ::core::convert::From<DriveErrorOwnedView>
+        for ::buffa::OwnedView<DriveErrorView<'static>> {
+            fn from(wrapper: DriveErrorOwnedView) -> Self {
+                wrapper.0
+            }
+        }
+        impl ::core::convert::AsRef<::buffa::OwnedView<DriveErrorView<'static>>>
+        for DriveErrorOwnedView {
+            fn as_ref(&self) -> &::buffa::OwnedView<DriveErrorView<'static>> {
+                &self.0
+            }
+        }
+        impl ::buffa::HasMessageView for super::super::DriveError {
+            type View<'a> = DriveErrorView<'a>;
+            type ViewHandle = DriveErrorOwnedView;
+        }
+        impl ::serde::Serialize for DriveErrorOwnedView {
             fn serialize<__S: ::serde::Serializer>(
                 &self,
                 __s: __S,
@@ -47839,6 +48767,7 @@ pub mod __buffa {
         reg.register_json_any(super::__PROPOSAL_OUTCOME_JSON_ANY);
         reg.register_json_any(super::__DECISION_OUTCOME_JSON_ANY);
         reg.register_json_any(super::__RUN_JSON_ANY);
+        reg.register_json_any(super::__DRIVE_ERROR_JSON_ANY);
         reg.register_json_any(super::__INBOX_WAIT_JSON_ANY);
         reg.register_json_any(super::__PAUSE_INFO_JSON_ANY);
         reg.register_json_any(super::__PLACE_WAIT_JSON_ANY);
@@ -48061,6 +48990,10 @@ pub use self::__buffa::view::DecisionOutcomeOwnedView;
 pub use self::__buffa::view::RunView;
 #[doc(inline)]
 pub use self::__buffa::view::RunOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::DriveErrorView;
+#[doc(inline)]
+pub use self::__buffa::view::DriveErrorOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::InboxWaitView;
 #[doc(inline)]

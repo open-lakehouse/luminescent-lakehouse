@@ -49,14 +49,16 @@ enum Phase {
 
 message NodeStatus {
   Phase phase = 1;
-  // Derived by the core on read: `Ready`, `Blocked`, `Running`, `Stalled`,
+  // Derived by the core on read: `Ready`, `Blocked`, `Queued`, `Starting`,
+  // `Running`, `WaitingOnInbox`, `InReview`, `AwaitingGate`, `Stalled`,
   // `Drifted`. Clients never write them.
   repeated Condition conditions = 2;
 }
 
 // One derived fact about a node, in the style of Kubernetes conditions.
 message Condition {
-  // `Ready`, `Blocked`, `Running`, `Stalled`, `Drifted`.
+  // `Ready`, `Blocked`, `Queued`, `Starting`, `Running`, `WaitingOnInbox`,
+  // `InReview`, `AwaitingGate`, `Stalled`, `Drifted`.
   string type = 1;
   bool status = 2;
   // A CamelCase machine reason (`OpenBlockers`, `NotApproved`).

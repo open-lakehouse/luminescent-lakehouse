@@ -134,6 +134,24 @@ message Run {
   // it (or a sub-agent) made, that nobody has resolved yet. The run reads
   // `RUN_STATE_INPUT_REQUIRED` meanwhile, and no idle session stalls it.
   InboxWait inbox = 26;
+  // The last error driving it (observing its sessions, starting one) while
+  // the errors persist: the reconciler retries those every pass. Cleared by
+  // the first pass that drives it without one. A refusal that can't go away
+  // (a lasting 4xx from Omnigent) fails the run instead, as its `error`.
+  DriveError last_error = 27;
+}
+
+// Driving a run keeps failing.
+message DriveError {
+  string message = 1;
+  // The passes in a row that failed.
+  uint32 count = 2;
+  google.protobuf.Timestamp first_at = 3;
+  google.protobuf.Timestamp at = 4;
+  // Whether a `stalled` item was raised for it: once the errors have gone on
+  // for ten minutes. The run stays live, and recovers on its own when they
+  // stop.
+  bool raised = 5;
 }
 
 // The inbox items a run waits on.

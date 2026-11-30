@@ -256,7 +256,8 @@ nothing (#266). Now:
 | `Attention`, `ResolveAttentionRequest` | `content` (`google.protobuf.Struct`) |
 | `Resolution` | `RESUME`, `CANCEL` |
 | `RunState` | `PAUSED` |
-| `Run` | `pause` (`PauseInfo`); `retry_requested`, the reason `RetryRun` gave for a live run, until the reconciler has ended it and queued the next; `inbox` (`InboxWait`), the open asks and proposals it waits on |
+| `Run` | `pause` (`PauseInfo`); `retry_requested`, the reason `RetryRun` gave for a live run, until the reconciler has ended it and queued the next; `inbox` (`InboxWait`), the open asks and proposals it waits on; `last_error` (`DriveError`), the error driving it keeps failing with |
+| `Condition` types | `Queued`, `Starting`, `WaitingOnInbox`; `Running` only once the run works |
 | `AttentionKind` | `INTERVENTION`, with `PauseInfo` as its detail |
 | `OmnigentSession` | `children` (`SubSession`), `stopped`, `archived`, `factory_interrupt_at`; `items_cursor` (on `SubSession` too: how far the history has been read for a person stepping in, so a restart or a resume doesn't read it again) and `last_turn_cancelled` |
 | `proposal` detail | `ProposalDetail{text, draft: TaskDraft, added, outcome}` |
@@ -273,7 +274,7 @@ New enum values are appended, so older readers keep unknown values.
 | View | Reads |
 |---|---|
 | Inbox | `ListAttention` for each root, since an item doesn't name its graph. Each item by kind: an ask's questions or schema as a form, a proposal's draft as an editable form, a pause's signal and actor. The actions are the resolutions above, each with a comment. |
-| Run | `GetRun`: the stage, the state and `pause`, its steps with each session's status, cost, UI link and children, the PRs, and `ListPlaces` while it waits. Pause, resume, retry and cancel. |
+| Run | `GetRun`: the stage, the state and `pause`, `last_error` and `inbox`, its steps with each session's status, cost, UI link and children, the PRs, and `ListPlaces` while it waits. Pause, resume, retry and cancel. |
 | Submit | `ListRepos` and `ListEnvironments` for the form; `CreateNode` for the plan and its task, then `ResolvePlacements` on them for the review; `ApproveRevision` and `StartExecution` to start. |
 | Live | `WatchGraph` for the run's root, which already carries changed runs and attention items. The inbox spans every root, so it refetches on a timer and on focus. |
 
