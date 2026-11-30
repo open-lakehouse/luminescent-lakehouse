@@ -286,6 +286,12 @@ All three are records next to the graph (see
     raises their asks, but doesn't call its executor, and only `ResumeRun`
     (or resolving its `intervention`) moves it on
     ([operating.md](operating.md#a-person-steps-in-the-paused-run))
+  - `last_error` (`DriveError`: the message, the passes in a row, since and
+    last when, whether a `stalled` item was raised) while driving it keeps
+    failing (Omnigent unreachable, a 5xx). The reconciler retries those every
+    pass, and after ten minutes raises one `stalled` item while the run stays
+    live; the first pass that drives it cleanly clears it. A refusal that
+    can't go away fails the run instead, as its `error`
   - `inbox` (`InboxWait`: the open items' refs, since when) while one of its
     sessions waits on an ask or a proposal; the run reads `input_required`
     meanwhile ([operating.md](operating.md#waiting-on-the-inbox))
@@ -579,7 +585,7 @@ Everything a person has to act on is an **`Attention`** item:
 | `ask` | an Omnigent elicitation of a step's session or one of its sub-agents', read from the step's session's snapshot every pass it runs or waits (and its stream). `AskDetail` names the `target_session_id` it's resolved on and the `holder_session_id` the run follows | accept (with an `AskUserQuestion`'s answers or a form, in `content`), decline or dismiss, forwarded to the target. An accept's comment follows as a message to the target. A decline stops the step's session and tells it, as a follow-up. One answered in Omnigent's own UI resolves with nobody named (`answered_elsewhere`), and a run that ends dismisses its open asks ([operating.md](operating.md#delivering-the-reply)) |
 | `approval` | a submitted plan, or a change an amendment policy escalates | `ApproveRevision`, or accepting it |
 | `gate` | a `human` gate, or a long wait | confirming the gate |
-| `stalled` | a run that stalled twice | retry, or drop the node |
+| `stalled` | a run that stalled twice, that Omnigent refused for good, or that has failed to drive for ten minutes (it stays live) | retry, or drop the node |
 | `review_escalation` | K review rounds without a pass | take over the PR, or retry |
 | `budget` | spend reaching the plan's cap | raise the cap, or stop |
 | `proposal` | an agent's `propose` ([workgraph-mcp](workgraph-mcp.md#tools)) | accepting or declining it, with a comment. Accepting one with a task draft (or with an edited one in `content`) adds the task as an amendment; accepting one without adds nothing, and the item says so. The outcome and the comment go to the plan's planner ([operating.md](operating.md#accepted-proposals)) |
@@ -593,8 +599,14 @@ node, run and step, so the canvas can badge the node too.
 - **`WatchGraph`** sends typed changes: the revision and sequence as now, plus
   a changed run (with its steps and artifacts), or a raised or resolved
   attention item. The canvas patches its cache and doesn't refetch the graph.
-- **Conditions** add `AwaitingGate`, `InReview` and `NeedsAttention`, derived
-  like the others.
+- **Conditions** add `AwaitingGate` and `InReview`, derived like the others,
+  and a node's live run gives it the run's state: `Queued` (`RunQueued`, or
+  `WaitingForPlace` with its environment), `Starting` (`CreatingSession`,
+  while its first session is being created, with the last error as its
+  message while that fails), or `Running` (`LiveRun`) once it works, waits on
+  a person or is paused; and `WaitingOnInbox` (`OpenItems`) while
+  `Run.inbox` is set. A queued run never reads as running. A run whose lease
+  ran out reads `Stalled` (`LeaseExpired`).
 - **A node card** shows the run's stage, the session status, PR chips (with
   their place in a PR group), chips for a gate's condition and a task's
   extensions, and the cost. It links out to the Omnigent session and the

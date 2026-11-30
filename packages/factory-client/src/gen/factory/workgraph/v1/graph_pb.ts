@@ -113,7 +113,8 @@ export type NodeStatus = Message<"factory.workgraph.v1.NodeStatus"> & {
   phase: Phase;
 
   /**
-   * Derived by the core on read: `Ready`, `Blocked`, `Running`, `Stalled`,
+   * Derived by the core on read: `Ready`, `Blocked`, `Queued`, `Starting`,
+   * `Running`, `WaitingOnInbox`, `InReview`, `AwaitingGate`, `Stalled`,
    * `Drifted`. Clients never write them.
    *
    * @generated from field: repeated factory.workgraph.v1.Condition conditions = 2;
@@ -135,7 +136,8 @@ export const NodeStatusSchema: GenMessage<NodeStatus> = /*@__PURE__*/
  */
 export type Condition = Message<"factory.workgraph.v1.Condition"> & {
   /**
-   * `Ready`, `Blocked`, `Running`, `Stalled`, `Drifted`.
+   * `Ready`, `Blocked`, `Queued`, `Starting`, `Running`, `WaitingOnInbox`,
+   * `InReview`, `AwaitingGate`, `Stalled`, `Drifted`.
    *
    * @generated from field: string type = 1;
    */
