@@ -10,6 +10,7 @@ pub fn error(e: Error) -> ConnectError {
         Error::NotFound(m) => ConnectError::not_found(m),
         Error::AlreadyExists(m) => ConnectError::already_exists(m),
         Error::InvalidArgument(m) => ConnectError::invalid_argument(m),
+        e @ Error::MissingRepo(_) => ConnectError::invalid_argument(e.to_string()),
         Error::FailedPrecondition(m) => ConnectError::failed_precondition(m),
         Error::Conflict(m) => ConnectError::aborted(m),
         Error::Internal(m) => {

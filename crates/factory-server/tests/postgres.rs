@@ -176,7 +176,18 @@ async fn plan(f: &Factory) -> String {
     f.create_node(
         None,
         PLAN,
-        payload::spec("P", "", &wg::Plan::default()),
+        payload::spec(
+            "P",
+            "",
+            // One repo, which its tasks inherit.
+            &wg::Plan {
+                repos: vec![wg::Repo {
+                    slug: "o/r".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        ),
         Default::default(),
         &by("a"),
     )

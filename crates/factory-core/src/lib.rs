@@ -50,6 +50,7 @@ pub mod pg;
 pub mod placement;
 pub mod proposal;
 pub mod registry;
+pub mod repo;
 pub mod schema;
 pub mod token;
 pub mod tool;

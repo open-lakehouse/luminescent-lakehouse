@@ -9601,6 +9601,16 @@ pub struct AmendmentDetail {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub reasons: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    /// Set by the reconciler when accepting couldn't approve the revision (a
+    /// task in it has no repo): why. The plan raises a new item once it changes.
+    ///
+    /// Field 3: `outcome`
+    #[serde(
+        rename = "outcome",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub outcome: ::buffa::alloc::string::String,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -9610,6 +9620,7 @@ impl ::core::fmt::Debug for AmendmentDetail {
         f.debug_struct("AmendmentDetail")
             .field("revision", &self.revision)
             .field("reasons", &self.reasons)
+            .field("outcome", &self.outcome)
             .finish()
     }
 }
@@ -9649,6 +9660,9 @@ impl ::buffa::Message for AmendmentDetail {
         for v in &self.reasons {
             size += 1u32 + ::buffa::types::string_encoded_len(v) as u32;
         }
+        if !self.outcome.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.outcome) as u32;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -9674,6 +9688,14 @@ impl ::buffa::Message for AmendmentDetail {
                 )
                 .encode(buf);
             ::buffa::types::encode_string(v, buf);
+        }
+        if !self.outcome.is_empty() {
+            ::buffa::encoding::Tag::new(
+                    3u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(&self.outcome, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -9708,6 +9730,16 @@ impl ::buffa::Message for AmendmentDetail {
                 }
                 self.reasons.push(::buffa::types::decode_string(buf)?);
             }
+            3u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 3u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::types::merge_string(&mut self.outcome, buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, depth)?);
@@ -9718,6 +9750,7 @@ impl ::buffa::Message for AmendmentDetail {
     fn clear(&mut self) {
         self.revision.clear();
         self.reasons.clear();
+        self.outcome.clear();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -32402,6 +32435,11 @@ pub mod __buffa {
             ///
             /// Field 2: `reasons`
             pub reasons: ::buffa::RepeatedView<'a, &'a str>,
+            /// Set by the reconciler when accepting couldn't approve the revision (a
+            /// task in it has no repo): why. The plan raises a new item once it changes.
+            ///
+            /// Field 3: `outcome`
+            pub outcome: &'a str,
             pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
         }
         impl<'a> AmendmentDetailView<'a> {
@@ -32454,6 +32492,18 @@ pub mod __buffa {
                             }
                             view.revision = ::buffa::types::borrow_str(&mut cur)?;
                         }
+                        3u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 3u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.outcome = ::buffa::types::borrow_str(&mut cur)?;
+                        }
                         2u32 => {
                             if tag.wire_type()
                                 != ::buffa::encoding::WireType::LengthDelimited
@@ -32504,6 +32554,7 @@ pub mod __buffa {
                 super::super::AmendmentDetail {
                     revision: self.revision.to_string(),
                     reasons: self.reasons.iter().map(|s| s.to_string()).collect(),
+                    outcome: self.outcome.to_string(),
                     __buffa_unknown_fields: self
                         .__buffa_unknown_fields
                         .to_owned()
@@ -32526,6 +32577,11 @@ pub mod __buffa {
                 }
                 for v in &self.reasons {
                     size += 1u32 + ::buffa::types::string_encoded_len(v) as u32;
+                }
+                if !self.outcome.is_empty() {
+                    size
+                        += 1u32
+                            + ::buffa::types::string_encoded_len(&self.outcome) as u32;
                 }
                 size += self.__buffa_unknown_fields.encoded_len() as u32;
                 size
@@ -32554,6 +32610,14 @@ pub mod __buffa {
                         .encode(buf);
                     ::buffa::types::encode_string(v, buf);
                 }
+                if !self.outcome.is_empty() {
+                    ::buffa::encoding::Tag::new(
+                            3u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(&self.outcome, buf);
+                }
                 self.__buffa_unknown_fields.write_to(buf);
             }
         }
@@ -32580,6 +32644,9 @@ pub mod __buffa {
                 }
                 if !self.reasons.is_empty() {
                     __map.serialize_entry("reasons", &*self.reasons)?;
+                }
+                if !::buffa::json_helpers::skip_if::is_empty_str(self.outcome) {
+                    __map.serialize_entry("outcome", self.outcome)?;
                 }
                 __map.end()
             }
@@ -32697,6 +32764,14 @@ pub mod __buffa {
             #[must_use]
             pub fn reasons(&self) -> &::buffa::RepeatedView<'_, &'_ str> {
                 &self.0.reborrow().reasons
+            }
+            /// Set by the reconciler when accepting couldn't approve the revision (a
+            /// task in it has no repo): why. The plan raises a new item once it changes.
+            ///
+            /// Field 3: `outcome`
+            #[must_use]
+            pub fn outcome(&self) -> &'_ str {
+                self.0.reborrow().outcome
             }
         }
         impl ::core::convert::From<::buffa::OwnedView<AmendmentDetailView<'static>>>

@@ -693,7 +693,11 @@ impl OmnigentDriver for OmnigentAdapter {
                 r.initial_items = vec![first];
             })
             .await
-            .map_err(map_err)?;
+            .map_err(|e| {
+                e.status()
+                    .and_then(|status| super::create_refused(status, e.code(), &e.to_string()))
+                    .unwrap_or_else(|| map_err(e))
+            })?;
         match request.target {
             Target::Host { .. } => {
                 let host = session.host_id.as_deref().or(request.target.host_id());

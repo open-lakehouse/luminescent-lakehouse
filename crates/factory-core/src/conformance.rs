@@ -28,11 +28,25 @@ fn edge(kind: &str, from: &str, to: &str) -> wg::Edge {
     }
 }
 
+fn plan_on(repos: &[&str]) -> wg::Plan {
+    wg::Plan {
+        repos: repos
+            .iter()
+            .map(|s| wg::Repo {
+                slug: (*s).into(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    }
+}
+
+/// A plan on one repo, which its tasks inherit.
 async fn plan(f: &Factory, title: &str) -> String {
     f.create_node(
         None,
         PLAN,
-        payload::spec(title, "", &wg::Plan::default()),
+        payload::spec(title, "", &plan_on(&["o/r"])),
         HashMap::new(),
         &who(),
     )
@@ -88,6 +102,92 @@ where
     notifies_watchers(&make().await).await;
     keeps_attention(&make().await).await;
     leases_runs(&make().await).await;
+    requires_a_repo(&make().await).await;
+}
+
+/// Every task works in a repo: its own, or its plan's only one. Writing a
+/// task with neither, or approving a graph that has one, is refused.
+async fn requires_a_repo(f: &Factory) {
+    let p = who();
+    let missing = |r: crate::Result<wg::Node>| matches!(r, Err(Error::MissingRepo(_)));
+    let new_plan = |repos: &'static [&'static str]| async move {
+        f.create_node(
+            None,
+            PLAN,
+            payload::spec("P", "", &plan_on(repos)),
+            HashMap::new(),
+            &who(),
+        )
+        .await
+        .unwrap()
+    };
+    let add = |parent: String, repo: &'static str| async move {
+        f.create_node(
+            Some(&parent),
+            TASK,
+            payload::spec(
+                "T",
+                "",
+                &wg::Task {
+                    repo: repo.into(),
+                    ..Default::default()
+                },
+            ),
+            HashMap::new(),
+            &who(),
+        )
+        .await
+    };
+    for repos in [&[][..], &["o/a", "o/b"][..]] {
+        let root = new_plan(repos).await.r#ref;
+        assert!(
+            missing(add(root.clone(), "").await),
+            "{repos:?}: nothing to inherit"
+        );
+        let bare = f
+            .create_node(
+                Some(&root),
+                TASK,
+                payload::spec("bare", "", &wg::Task::default()),
+                HashMap::new(),
+                &p,
+            )
+            .await;
+        assert!(missing(bare), "{repos:?}: no payload is no repo");
+        let own = add(root.clone(), "o/a").await.unwrap();
+        // Clearing its repo is refused too.
+        let cleared = f
+            .update_node(
+                &own.r#ref,
+                Some(payload::spec("T", "", &wg::Task::default())),
+                None,
+                None,
+                &p,
+            )
+            .await;
+        assert!(missing(cleared), "{repos:?}: clearing the repo");
+    }
+
+    // One repo is inherited, until the plan names a second.
+    let plan = new_plan(&["o/a"]).await;
+    let root = plan.r#ref.clone();
+    add(root.clone(), "").await.unwrap();
+    let rev = f.graph(&root).await.unwrap().revision;
+    f.approve(&root, &rev, &p).await.unwrap();
+    f.update_node(
+        &root,
+        Some(payload::spec("P", "", &plan_on(&["o/a", "o/b"]))),
+        None,
+        None,
+        &p,
+    )
+    .await
+    .unwrap();
+    let rev = f.graph(&root).await.unwrap().revision;
+    assert!(
+        matches!(f.approve(&root, &rev, &p).await, Err(Error::MissingRepo(m)) if m.len() == 1),
+        "the task lost the repo it inherited"
+    );
 }
 
 async fn keeps_attention(f: &Factory) {

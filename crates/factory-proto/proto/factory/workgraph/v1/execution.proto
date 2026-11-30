@@ -486,4 +486,7 @@ message AmendmentDetail {
   string revision = 1;
   // Why each escalated change needs a person.
   repeated string reasons = 2;
+  // Set by the reconciler when accepting couldn't approve the revision (a
+  // task in it has no repo): why. The plan raises a new item once it changes.
+  string outcome = 3;
 }

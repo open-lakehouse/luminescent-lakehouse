@@ -1494,3 +1494,63 @@ async fn the_planner_hears_how_proposals_went() {
     r.pass().await.unwrap();
     assert_eq!(reports(&w, "sess-1").len(), 1);
 }
+
+/// Omnigent refusing a session for good (a 422) fails the run once, with
+/// Omnigent's message, and asks a person: no retry on every pass (#278).
+#[tokio::test]
+async fn a_refused_create_stalls_once() {
+    let w = World::new().await;
+    let f = &w.factory;
+    let root = plan(f).await;
+    let t = add_task(f, &root, "Build it", REPO).await;
+    execute(f, &root).await;
+    w.driver
+        .refuse_creates(Some((422, "workspace \"\" isn't a repository URL")));
+    let r = w.reconciler("r1");
+    for _ in 0..3 {
+        r.pass().await.unwrap();
+    }
+    let run = run_of(f, &root, &t).await;
+    assert_eq!(run.attempt, 1);
+    assert_eq!(run.state.as_known(), Some(wg::RunState::RUN_STATE_FAILED));
+    assert!(
+        run.error
+            .contains("Omnigent refused the session: HTTP 422: workspace"),
+        "{}",
+        run.error
+    );
+    let refused = w
+        .driver
+        .calls()
+        .iter()
+        .filter(|c| matches!(c, Call::Refused { .. }))
+        .count();
+    assert_eq!(refused, 1, "the create isn't tried again");
+    let stalled = attention(f, &root, wg::AttentionKind::ATTENTION_KIND_STALLED).await;
+    assert_eq!(stalled.len(), 1);
+    assert!(
+        stalled[0].summary.contains("HTTP 422"),
+        "{}",
+        stalled[0].summary
+    );
+}
+
+/// A task with no repo of its own works in its plan's only one.
+#[tokio::test]
+async fn a_task_inherits_its_plans_repo() {
+    let w = World::new().await;
+    let f = &w.factory;
+    let root = plan(f).await;
+    add_task(f, &root, "Build it", "").await;
+    execute(f, &root).await;
+    w.reconciler("r1").pass().await.unwrap();
+    let created = w.driver.created();
+    assert_eq!(created.len(), 1);
+    let name = REPO.rsplit('/').next().unwrap();
+    let workspace = match &created[0].target {
+        Target::Host { workspace, .. } | Target::Managed { workspace, .. } => workspace.clone(),
+    };
+    assert!(workspace.ends_with(name), "{workspace}");
+    assert!(created[0].branch.is_some(), "an implementer gets a branch");
+    assert!(created[0].prompt.contains(&format!("Work in {REPO}")));
+}

@@ -371,15 +371,15 @@ impl Reconciler {
             }
             return Ok(());
         }
-        // One approval at a time; a declined one holds its revision until
-        // the plan changes again.
+        // One approval at a time; a declined one, or an accepted one that
+        // couldn't approve, holds its revision until the plan changes again.
         let items = self.factory.attention(Some(root), true).await?;
         let asked = items.iter().any(|a| {
             a.node == root
                 && a.run.is_empty()
                 && a.kind.as_known() == Some(wg::AttentionKind::ATTENTION_KIND_APPROVAL)
                 && (!a.resolved
-                    || (a.resolution == "decline"
+                    || ((a.resolution == "decline" || refused_approval(a))
                         && amendment_revision(a).as_deref() == Some(state.revision.as_str())))
         });
         if !asked {
@@ -1347,7 +1347,20 @@ impl Reconciler {
         let harness = (!profile.harness.is_empty())
             .then(|| profile.harness.clone())
             .or_else(|| agent.harness.clone());
-        let task: wg::Task = executor::payload(node);
+        let mut task: wg::Task = executor::payload(node);
+        if task.repo.is_empty() && node.kind == schema::TASK {
+            // The plan's only repo, when the task names none.
+            let plan: Option<wg::Plan> = self
+                .factory
+                .node(root)
+                .await
+                .ok()
+                .filter(|n| n.kind == schema::PLAN)
+                .map(|n| executor::payload(&n));
+            if let Some(repo) = factory_core::repo::effective_repo(&task, plan.as_ref()) {
+                task.repo = repo.to_owned();
+            }
+        }
         let repo_name = task.repo.rsplit('/').next().unwrap_or_default().to_owned();
         let base = if !task.base_branch.is_empty() {
             task.base_branch.clone()
@@ -1769,9 +1782,24 @@ impl Reconciler {
                     let state = self.factory.graph(root).await?;
                     if state.approved.as_deref() != Some(state.revision.as_str()) {
                         let by = Provenance::new(item.resolved_by.clone(), "attention");
-                        if let Err(e) = self.factory.approve(root, &state.revision, &by).await {
-                            tracing::warn!(root, "approving: {e}");
-                            continue;
+                        match self.factory.approve(root, &state.revision, &by).await {
+                            Ok(_) => {}
+                            // The revision can't be approved as it is: say
+                            // why on the item, and wait for the plan to change.
+                            Err(e @ Error::MissingRepo(_)) => {
+                                tracing::warn!(root, "approving: {e}");
+                                let mut detail: wg::AmendmentDetail = item
+                                    .detail
+                                    .as_option()
+                                    .and_then(|a| a.unpack_unchecked().ok())
+                                    .unwrap_or_default();
+                                detail.outcome = format!("couldn't approve: {e}");
+                                item.detail = payload::pack(&detail).into();
+                            }
+                            Err(e) => {
+                                tracing::warn!(root, "approving: {e}");
+                                continue;
+                            }
                         }
                     }
                 }
@@ -2155,6 +2183,15 @@ fn amendment_revision(item: &wg::Attention) -> Option<String> {
         .filter(|d| d.type_url == wg::AmendmentDetail::TYPE_URL)
         .and_then(|d| d.unpack_unchecked::<wg::AmendmentDetail>().ok())
         .map(|d| d.revision)
+}
+
+/// Whether accepting the approval item couldn't approve its revision.
+fn refused_approval(item: &wg::Attention) -> bool {
+    item.detail
+        .as_option()
+        .filter(|d| d.type_url == wg::AmendmentDetail::TYPE_URL)
+        .and_then(|d| d.unpack_unchecked::<wg::AmendmentDetail>().ok())
+        .is_some_and(|d| !d.outcome.is_empty())
 }
 
 fn ask_detail(item: &wg::Attention) -> Option<wg::AskDetail> {

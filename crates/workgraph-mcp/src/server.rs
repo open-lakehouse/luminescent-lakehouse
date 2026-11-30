@@ -255,6 +255,7 @@ pub fn tool_error(err: CoreError) -> Result<CallToolResult, McpError> {
         CoreError::NotFound(_)
         | CoreError::AlreadyExists(_)
         | CoreError::InvalidArgument(_)
+        | CoreError::MissingRepo(_)
         | CoreError::FailedPrecondition(_)
         | CoreError::Conflict(_) => Err(McpError::invalid_params(err.to_string(), None)),
         CoreError::Internal(_) => Ok(tool_result(ToolOutput::error(err.to_string()))),

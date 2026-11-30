@@ -40,7 +40,7 @@ use async_trait::async_trait;
 use futures::stream::BoxStream;
 use serde_json::{Map, Value};
 
-use crate::Result;
+use crate::{Error, Result};
 
 #[cfg(any(test, feature = "testing"))]
 pub mod fake;
@@ -468,6 +468,22 @@ pub enum AskAction {
     Cancel,
 }
 
+/// The status codes Omnigent answers a create with that might go away by
+/// themselves: a token to refresh, a slow or conflicting request, a limit.
+const TRANSIENT: [u16; 6] = [401, 404, 408, 409, 425, 429];
+
+/// Whether Omnigent refused a session create for good: a 4xx other than
+/// the transient ones (and the `wrong_replica` code, which another replica
+/// answers). Retrying the create can't succeed, so the run stalls once with
+/// Omnigent's message ([`Error::FailedPrecondition`]) instead of retrying it
+/// on every pass.
+pub fn create_refused(status: u16, code: Option<&str>, message: &str) -> Option<Error> {
+    let permanent = (400..500).contains(&status)
+        && !TRANSIENT.contains(&status)
+        && code != Some("wrong_replica");
+    permanent.then(|| Error::precondition(format!("Omnigent refused the session: {message}")))
+}
+
 /// The created or found session.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Created {
@@ -513,6 +529,23 @@ pub trait OmnigentDriver: Send + Sync + 'static {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_lasting_4xx_refuses_a_create() {
+        use super::create_refused;
+        assert!(create_refused(422, None, "no workspace").is_some());
+        assert!(create_refused(400, None, "bad").is_some());
+        assert!(create_refused(403, None, "forbidden").is_some());
+        for transient in [401, 404, 408, 409, 425, 429, 500, 503] {
+            assert!(create_refused(transient, None, "").is_none(), "{transient}");
+        }
+        assert!(create_refused(400, Some("wrong_replica"), "").is_none());
+        let Some(crate::Error::FailedPrecondition(m)) = create_refused(422, None, "HTTP 422: x")
+        else {
+            panic!()
+        };
+        assert_eq!(m, "Omnigent refused the session: HTTP 422: x");
+    }
+
     use super::*;
 
     #[test]
