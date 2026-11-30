@@ -1554,3 +1554,142 @@ async fn a_task_inherits_its_plans_repo() {
     assert!(created[0].branch.is_some(), "an implementer gets a branch");
     assert!(created[0].prompt.contains(&format!("Work in {REPO}")));
 }
+
+/// An idle implementer with an open proposal waits on the inbox instead of
+/// stalling as idle without a PR, for as long as the item is open (#279).
+#[tokio::test]
+async fn an_open_proposal_holds_the_idle_stall() {
+    let w = World::new().await;
+    let f = &w.factory;
+    let root = plan(f).await;
+    let t = add_task(f, &root, "Say hello", REPO).await;
+    execute(f, &root).await;
+    let r = w.reconciler("r1");
+    r.pass().await.unwrap();
+    let run = run_of(f, &root, &t).await;
+    w.driver.turn("sess-1");
+    let item = propose_from(f, &root, &run.r#ref).await;
+    w.driver.idle("sess-1");
+    let start = w.clock.load(std::sync::atomic::Ordering::SeqCst);
+    for later in [0, 601, 3600] {
+        w.at(start + later);
+        r.pass().await.unwrap();
+        let run = run_of(f, &root, &t).await;
+        assert_eq!(run.attempt, 1, "+{later}s: no retry");
+        assert_eq!(
+            run.state.as_known(),
+            Some(wg::RunState::RUN_STATE_INPUT_REQUIRED),
+            "+{later}s"
+        );
+        assert_eq!(run.inbox.items, vec![item.clone()], "+{later}s");
+    }
+}
+
+/// Once the proposal is resolved, the session gets the grace again from the
+/// resolution, then stalls as before.
+#[tokio::test]
+async fn a_resolved_proposal_gives_the_grace_again() {
+    let w = World::new().await;
+    let f = &w.factory;
+    let root = plan(f).await;
+    let t = add_task(f, &root, "Say hello", REPO).await;
+    execute(f, &root).await;
+    let r = w.reconciler("r1");
+    r.pass().await.unwrap();
+    let run = run_of(f, &root, &t).await;
+    w.driver.turn("sess-1");
+    let item = propose_from(f, &root, &run.r#ref).await;
+    w.driver.idle("sess-1");
+    r.pass().await.unwrap();
+    f.resolve_attention(&item, "accept", "", &who())
+        .await
+        .unwrap();
+    r.pass().await.unwrap();
+    r.pass().await.unwrap();
+    let run = run_of(f, &root, &t).await;
+    assert_eq!(run.attempt, 1, "held right after the resolution");
+    assert!(run.inbox.as_option().is_none(), "nothing open");
+    assert_eq!(run.state.as_known(), Some(wg::RunState::RUN_STATE_WORKING));
+
+    let now = Utc::now().timestamp();
+    w.at(now + 601);
+    r.pass().await.unwrap();
+    let first = f.runs(&root).await.unwrap();
+    let failed = first.iter().find(|r| r.attempt == 1).unwrap();
+    assert_eq!(
+        failed.state.as_known(),
+        Some(wg::RunState::RUN_STATE_FAILED)
+    );
+    assert!(failed.error.contains("without a PR"), "{}", failed.error);
+}
+
+/// An answered ask lets the turn go on; once the session goes idle again
+/// after it, without a PR, the run stalls: nothing holds it any more.
+#[tokio::test]
+async fn an_answered_ask_holds_until_the_session_is_idle_again() {
+    let w = World::new().await;
+    let f = &w.factory;
+    let root = plan(f).await;
+    let t = add_task(f, &root, "Say hello", REPO).await;
+    execute(f, &root).await;
+    let r = w.reconciler("r1");
+    r.pass().await.unwrap();
+    w.driver.turn("sess-1");
+    r.pass().await.unwrap();
+    w.driver.ask("sess-1", "elicit-1", "Which greeting?");
+    r.pass().await.unwrap();
+    let run = run_of(f, &root, &t).await;
+    let asks = attention(f, &root, wg::AttentionKind::ATTENTION_KIND_ASK).await;
+    assert_eq!(asks.len(), 1);
+    assert_eq!(run.inbox.items, vec![asks[0].r#ref.clone()]);
+    assert_eq!(
+        run.state.as_known(),
+        Some(wg::RunState::RUN_STATE_INPUT_REQUIRED)
+    );
+
+    f.resolve_attention(&asks[0].r#ref, "accept", "", &who())
+        .await
+        .unwrap();
+    r.pass().await.unwrap();
+    assert_eq!(run_of(f, &root, &t).await.attempt, 1);
+    // The turn ends after the answer, with no PR.
+    w.at(Utc::now().timestamp() + 1);
+    w.driver.idle("sess-1");
+    r.pass().await.unwrap();
+    r.pass().await.unwrap();
+    let failed = f
+        .runs(&root)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|r| r.attempt == 1)
+        .unwrap();
+    assert_eq!(
+        failed.state.as_known(),
+        Some(wg::RunState::RUN_STATE_FAILED)
+    );
+    assert!(failed.inbox.as_option().is_none());
+}
+
+/// A proposal from the run's session, as workgraph-mcp's `propose` raises
+/// it: on the task's node, with the caller's run and no step.
+async fn propose_from(f: &Factory, node: &str, run: &str) -> String {
+    f.raise_attention(
+        wg::Attention {
+            kind: wg::AttentionKind::ATTENTION_KIND_PROPOSAL.into(),
+            node: node.into(),
+            run: run.into(),
+            summary: "T1 names no repo change".into(),
+            detail: pack(&wg::ProposalDetail {
+                text: "There's nothing to change.".into(),
+                ..Default::default()
+            })
+            .into(),
+            ..Default::default()
+        },
+        &Provenance::new("factory-executor", "workgraph-mcp"),
+    )
+    .await
+    .unwrap()
+    .r#ref
+}

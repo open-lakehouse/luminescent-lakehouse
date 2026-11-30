@@ -137,6 +137,29 @@ Each step's session payload gains:
 
 The run view lists the children under their parent.
 
+## Waiting on the inbox
+
+A session that asks something, or proposes a change, may go idle while it
+waits for the answer. Idle isn't done, then: `task.v1` used to stall such a
+run as "the implementing session went idle without a PR", retry it with a
+new session that had to ask again, and drop the answer when it came (#279).
+
+So a session waits on the inbox, and doesn't stall as idle (without a PR, or
+without a verdict), while:
+
+- its run has an open `ask` or `proposal`. A proposal names its run (the
+  proposing session's grant) but not its step, so it holds every session of
+  the run, on whichever node it was raised. A sub-agent's proposal counts
+  when its grant carries the run.
+- or one was resolved, and the session hasn't gone idle again since. A
+  resolution that starts no turn (accepting without a comment) leaves the
+  session idle as before, so the idle clock restarts at the resolution:
+  `PR_SYNC_GRACE` from then.
+
+The reconciler records the wait on the run as `inbox` (the open items, since
+when) and the run reads `RUN_STATE_INPUT_REQUIRED`, as it does while a session
+shows a pending ask. The run view shows it as "waiting on the inbox".
+
 ## A person steps in: the paused run
 
 Operators can message and interrupt a run's sessions in Omnigent. When they do,
@@ -226,11 +249,11 @@ nothing (#266). Now:
 | `Attention`, `ResolveAttentionRequest` | `content` (`google.protobuf.Struct`) |
 | `Resolution` | `RESUME`, `CANCEL` |
 | `RunState` | `PAUSED` |
-| `Run` | `pause` (`PauseInfo`); `retry_requested`, the reason `RetryRun` gave for a live run, until the reconciler has ended it and queued the next |
+| `Run` | `pause` (`PauseInfo`); `retry_requested`, the reason `RetryRun` gave for a live run, until the reconciler has ended it and queued the next; `inbox` (`InboxWait`), the open asks and proposals it waits on |
 | `AttentionKind` | `INTERVENTION`, with `PauseInfo` as its detail |
 | `OmnigentSession` | `children` (`SubSession`), `stopped`, `archived`, `factory_interrupt_at`; `items_cursor` (on `SubSession` too: how far the history has been read for a person stepping in, so a restart or a resume doesn't read it again) and `last_turn_cancelled` |
 | `proposal` detail | `ProposalDetail{text, draft: TaskDraft, added, outcome}` |
-| amendment `approval` detail | `AmendmentDetail{revision, reasons}` |
+| amendment `approval` detail | `AmendmentDetail{revision, reasons, outcome}`; `outcome` says why accepting couldn't approve |
 | annotations | `ProposalOutcome{attention, accepted, added, comment}` |
 | `factory.v1` | `PauseRun(run, reason)`, `ResumeRun(run)` |
 | `OmnigentDriver` | `resolve_ask` sends content, `stop`, `archive`, `children`, and the human-authored items since a cursor |
