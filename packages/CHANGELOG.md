@@ -10,6 +10,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.3](https://github.com/open-lakehouse/luminescent-lakehouse/compare/factory-v0.0.2...factory-v0.0.3) - 2026-11-30
+
+### Added
+
+- *(factory-ui)* show why a run waits or fails ([#286](https://github.com/open-lakehouse/luminescent-lakehouse/pull/286))
+- *(factory)* keep a run's driving error and derive node state from it ([#285](https://github.com/open-lakehouse/luminescent-lakehouse/pull/285))
+
+### Fixed
+
+- *(factory-core)* a session waiting on the inbox isn't idle ([#284](https://github.com/open-lakehouse/luminescent-lakehouse/pull/284))
+- *(factory-core)* a task needs a repo, and Omnigent's 4xx is final ([#283](https://github.com/open-lakehouse/luminescent-lakehouse/pull/283))
+
 ## [0.0.2](https://github.com/open-lakehouse/luminescent-lakehouse/compare/factory-v0.0.1...factory-v0.0.2) - 2026-11-29
 
 ### Added
