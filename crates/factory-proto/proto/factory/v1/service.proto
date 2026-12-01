@@ -53,6 +53,9 @@ service FactoryService {
   // the transitions between draft, submitted, returned, executing, done and
   // abandoned.
   rpc GetPlanState(GetPlanStateRequest) returns (GetPlanStateResponse);
+  // Make a draft plan: a root owned by the caller, in DRAFT, with no
+  // planning run. Items go under it with `CreateNode`, then `SubmitPlan`.
+  rpc CreatePlan(CreatePlanRequest) returns (CreatePlanResponse);
   // Hand a draft (or returned) plan in for approval at its current revision:
   // raises one `approval` item. A write to the plan afterwards reopens it.
   rpc SubmitPlan(SubmitPlanRequest) returns (SubmitPlanResponse);
@@ -398,6 +401,24 @@ message GetPlanStateRequest {
 
 message GetPlanStateResponse {
   factory.workgraph.v1.PlanState plan = 1;
+}
+
+message CreatePlanRequest {
+  // Markdown: what the plan should achieve.
+  string goal = 1;
+  // Empty for the goal's first line.
+  string title = 2;
+  // Slugs from `ListRepos`; at least one.
+  repeated string repos = 3;
+  // The plan's spend cap; 0 for none.
+  double budget_usd = 4;
+  // Empty for the default workflow (`implementation`).
+  string workflow = 5;
+}
+
+message CreatePlanResponse {
+  factory.workgraph.v1.Node root = 1;
+  factory.workgraph.v1.PlanState plan = 2;
 }
 
 message SubmitPlanRequest {

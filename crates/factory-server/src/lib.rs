@@ -50,6 +50,7 @@ use connectrpc::{
     ConnectError, RequestContext, Response, ServiceRequest, ServiceResult, ServiceStream,
 };
 use factory_core::authz::{self, Action, ActionSet, AuthzMode};
+use factory_core::lifecycle::NewPlan;
 use factory_core::tool::Caller;
 use factory_core::{Factory, Provenance};
 use factory_proto::connect_gen::factory::v1::{FactoryService, FactoryServiceExt};
@@ -824,6 +825,41 @@ impl FactoryService for FactoryApi {
         })
     }
 
+    async fn create_plan(
+        &self,
+        ctx: RequestContext,
+        req: ServiceRequest<'_, v1::CreatePlanRequest>,
+    ) -> R<v1::CreatePlanResponse> {
+        self.check(&ctx, Action::Draft, None)?;
+        let req = req.to_owned_message();
+        required("goal", &req.goal)?;
+        if req.repos.is_empty() {
+            return Err(ConnectError::invalid_argument(
+                "a plan needs at least one repo, from ListRepos",
+            ));
+        }
+        let (root, plan) = self
+            .factory
+            .create_plan(
+                NewPlan {
+                    goal: req.goal,
+                    title: req.title,
+                    repos: req.repos,
+                    budget_usd: req.budget_usd,
+                    workflow: req.workflow,
+                    ..Default::default()
+                },
+                &provenance(&ctx),
+            )
+            .await
+            .map_err(error)?;
+        Response::ok(v1::CreatePlanResponse {
+            root: root.into(),
+            plan: plan.into(),
+            ..Default::default()
+        })
+    }
+
     async fn start_planning(
         &self,
         ctx: RequestContext,
@@ -831,39 +867,18 @@ impl FactoryService for FactoryApi {
     ) -> R<v1::StartPlanningResponse> {
         self.check(&ctx, Action::Draft, None)?;
         let req = req.to_owned_message();
-        let goal = required("goal", &req.goal)?;
-        let registry = self.factory.registry();
-        let repos = req
-            .repos
-            .iter()
-            .map(|slug| {
-                registry.repo(slug).cloned().ok_or_else(|| {
-                    ConnectError::invalid_argument(format!("repo {slug} isn't in the registry"))
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let title = opt(&req.title).map(str::to_owned).unwrap_or_else(|| {
-            goal.lines()
-                .next()
-                .unwrap_or(goal)
-                .trim_start_matches('#')
-                .trim()
-                .to_owned()
-        });
-        let plan = wg::Plan {
-            goal: goal.into(),
-            repos,
-            planner_profile: req.planner_profile.clone(),
-            ..Default::default()
-        };
+        required("goal", &req.goal)?;
         let p = provenance(&ctx);
-        let root = self
+        let (root, _) = self
             .factory
-            .create_node(
-                None,
-                factory_core::schema::PLAN,
-                factory_core::payload::spec(&title, goal, &plan),
-                Default::default(),
+            .create_plan(
+                NewPlan {
+                    goal: req.goal.clone(),
+                    title: req.title.clone(),
+                    repos: req.repos.clone(),
+                    planner_profile: req.planner_profile.clone(),
+                    ..Default::default()
+                },
                 &p,
             )
             .await

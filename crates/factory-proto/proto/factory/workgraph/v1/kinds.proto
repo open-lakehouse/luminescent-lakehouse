@@ -25,6 +25,10 @@ message Plan {
   double budget_usd = 6;
   // Whether the planner session hears about finished task stages.
   StageReports stage_reports = 7;
+  // The workflow the plan's tasks run (docs/factory/architecture.md §4);
+  // empty for the default, `implementation`, the only one until the
+  // registry takes `workflows:`. Hashed, so approval covers the choice.
+  string workflow = 8;
 }
 
 // Whether a plan's planner session follows it: reports of finished task

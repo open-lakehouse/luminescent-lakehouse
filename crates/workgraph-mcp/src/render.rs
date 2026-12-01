@@ -941,6 +941,19 @@ pub fn approve_where(client: &Client, root: &str, revision: &str, title: &str) -
 }
 
 /// `submit`'s text.
+/// `create_plan`'s text: the new draft and what comes next.
+pub fn created(root: &wg::Node, revision: &str) -> String {
+    let title = root.spec.as_option().map_or("", |s| s.title.as_str());
+    format!(
+        "## Draft: {}\n\nThe plan {} is a draft at revision {}. Add its items with \
+         `add_item` under {}, and `submit` it when it's ready for a person to approve.\n",
+        one_line(title),
+        code(&root.r#ref),
+        code(revision),
+        code(&root.r#ref),
+    )
+}
+
 pub fn submitted(
     state: &GraphState,
     entries: &[DiffEntry],

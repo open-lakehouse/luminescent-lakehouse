@@ -237,10 +237,11 @@ async fn call_err(client: &Client, name: &str, args: Value) -> String {
 }
 
 /// The built-in tools every policy-allowed client sees.
-const BUILTIN: [&str; 13] = [
+const BUILTIN: [&str; 14] = [
     "add_edge",
     "add_item",
     "annotate",
+    "create_plan",
     "item_read",
     "list_profiles",
     "list_repos",
@@ -349,6 +350,7 @@ async fn the_policy_decides_what_a_token_sees() {
         [
             "annotate",
             "approve_revision",
+            "create_plan",
             "propose",
             "report_change",
             "return_plan",
@@ -1179,6 +1181,139 @@ async fn tools_need_their_action_when_enforced() {
     )
     .await;
     assert_eq!(done["status"], "approved");
+}
+
+#[tokio::test]
+async fn a_person_creates_and_submits_a_draft() {
+    let served = serve_authz(None, AuthzMode::Enforce).await;
+    // A person's planning session: their own token, bound to no plan, with
+    // the agent actions (draft and submit, never approve).
+    let person = served
+        .tokens
+        .mint(Grant::new("person@example.com", ToolPolicy::all()));
+    let client = connect(&served, &person, false).await;
+    let (text, created) = call_text(
+        &client,
+        "create_plan",
+        json!({
+            "goal": "# Say hello\n\nAdd a greeting to the README.",
+            "repos": ["open-lakehouse/trestle"],
+            "budget_usd": 5,
+        }),
+    )
+    .await;
+    assert_eq!(created["phase"], "draft");
+    let root = created["root"].as_str().unwrap().to_owned();
+    assert!(text.starts_with("## Draft: Say hello"), "{text}");
+    assert!(text.contains("`add_item`"), "{text}");
+
+    // Owned by the caller, with its record written by the creation.
+    let node = served.factory.node(&root).await.unwrap();
+    assert_eq!(node.metadata.created_by, "person@example.com");
+    assert_eq!(node.spec.title, "Say hello");
+    let state = served.factory.plan_state(&root).await.unwrap();
+    assert_eq!(state.changed_by.actor, "person@example.com");
+    let plan: wg::Plan = node.spec.payload.unpack_unchecked().unwrap();
+    assert_eq!(plan.budget_usd, 5.0);
+    assert_eq!(plan.repos[0].slug, "open-lakehouse/trestle");
+
+    // Unbound, it names the plan on every call. The task takes the plan's
+    // one repo.
+    call(
+        &client,
+        "add_item",
+        json!({ "parent": root, "kind": "Task", "title": "Greet" }),
+    )
+    .await;
+    let read = call(&client, "plan_read", json!({ "root": root })).await;
+    assert_eq!(read["phase"], "draft");
+    let submitted = call(
+        &client,
+        "submit",
+        json!({ "root": root, "note": "One task." }),
+    )
+    .await;
+    assert_eq!(submitted["status"], "awaiting_approval");
+    let read = call(&client, "plan_read", json!({ "root": root })).await;
+    assert_eq!(read["phase"], "submitted");
+
+    // Its approval waits for someone who may approve: their plan review
+    // shows the tool, and refuses them.
+    let reviewer = served.tokens.mint(
+        Grant::new("person@example.com", ToolPolicy::all())
+            .apps()
+            .actions(ActionSet::agent()),
+    );
+    let host = connect(&served, &reviewer, true).await;
+    let err = call_err(
+        &host,
+        "approve_revision",
+        json!({ "root": root, "revision": submitted["revision"] }),
+    )
+    .await;
+    assert!(err.contains("may not approve"), "{err}");
+}
+
+#[tokio::test]
+async fn create_plan_refuses_what_it_cant_make() {
+    let served = serve_authz(None, AuthzMode::Enforce).await;
+    let person = served
+        .tokens
+        .mint(Grant::new("person@example.com", ToolPolicy::all()));
+    let client = connect(&served, &person, false).await;
+    let goal = "Say hello";
+    let err = call_err(
+        &client,
+        "create_plan",
+        json!({ "goal": goal, "repos": ["someone/elsewhere"] }),
+    )
+    .await;
+    assert!(
+        err.contains("isn't in the registry") && err.contains("list_repos"),
+        "{err}"
+    );
+    let err = call_err(&client, "create_plan", json!({ "goal": goal, "repos": [] })).await;
+    assert!(err.contains("at least one"), "{err}");
+    let err = call_err(
+        &client,
+        "create_plan",
+        json!({ "goal": goal, "repos": ["open-lakehouse/trestle"], "workflow": "docs" }),
+    )
+    .await;
+    assert!(err.contains("unknown workflow"), "{err}");
+    let ok = call(
+        &client,
+        "create_plan",
+        json!({ "goal": goal, "repos": ["open-lakehouse/trestle"], "workflow": "implementation" }),
+    )
+    .await;
+    assert_eq!(ok["phase"], "draft");
+
+    // A run's session works on its plan; it doesn't start another.
+    let bound = served
+        .tokens
+        .mint(Grant::new("factory-planner", ToolPolicy::all()).root(served.root.clone()));
+    let bound = connect(&served, &bound, false).await;
+    let err = call_err(
+        &bound,
+        "create_plan",
+        json!({ "goal": goal, "repos": ["open-lakehouse/trestle"] }),
+    )
+    .await;
+    assert!(err.contains("can't start another plan"), "{err}");
+
+    // Creating is drafting.
+    let reader = served
+        .tokens
+        .mint(Grant::new("reader", ToolPolicy::all()).actions(ActionSet::of([Action::Read])));
+    let reader = connect(&served, &reader, false).await;
+    let err = call_err(
+        &reader,
+        "create_plan",
+        json!({ "goal": goal, "repos": ["open-lakehouse/trestle"] }),
+    )
+    .await;
+    assert!(err.contains("may not draft"), "{err}");
 }
 
 #[tokio::test]

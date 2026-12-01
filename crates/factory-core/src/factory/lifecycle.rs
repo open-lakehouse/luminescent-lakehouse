@@ -35,7 +35,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Factory, phase_of};
 use crate::backend::Provenance;
-use crate::schema::RECONCILE_NOTE;
+use crate::schema::{PLAN as PLAN_KIND, RECONCILE_NOTE};
 use crate::{Error, Result};
 
 /// The event kind an execution is recorded as.
@@ -150,6 +150,34 @@ fn live(run: &wg::Run) -> bool {
                 | wg::RunState::RUN_STATE_PAUSED
         )
     )
+}
+
+/// What [`Factory::create_plan`] makes.
+#[derive(Debug, Clone, Default)]
+pub struct NewPlan {
+    /// Markdown: what the plan should achieve.
+    pub goal: String,
+    /// Empty for the goal's first line.
+    pub title: String,
+    /// Registry slugs (`owner/name`). A planning run may start without
+    /// any; `CreatePlan` and `create_plan` ask for one.
+    pub repos: Vec<String>,
+    /// The spend cap; 0 for none.
+    pub budget_usd: f64,
+    /// Empty for the default workflow.
+    pub workflow: String,
+    /// The profile a planning run uses; empty for the default.
+    pub planner_profile: String,
+}
+
+/// A plan's title from its goal: the first line, without a heading's `#`s.
+pub fn default_title(goal: &str) -> String {
+    goal.lines()
+        .next()
+        .unwrap_or(goal)
+        .trim_start_matches('#')
+        .trim()
+        .to_owned()
 }
 
 fn precondition_phase(state: &wg::PlanState, wants: &str) -> Error {
@@ -272,6 +300,64 @@ impl Factory {
             return Err(Error::invalid(format!("{root} isn't a plan's root")));
         }
         Ok(())
+    }
+
+    /// Make a draft plan: a root owned by `provenance`'s actor, with its
+    /// DRAFT record written, and no planning run. Its repos are registry
+    /// slugs; its workflow, when named, must be a known one.
+    pub async fn create_plan(
+        &self,
+        new: NewPlan,
+        provenance: &Provenance,
+    ) -> Result<(wg::Node, wg::PlanState)> {
+        let goal = new.goal.trim();
+        if goal.is_empty() {
+            return Err(Error::invalid("a plan needs a goal"));
+        }
+        let repos = new
+            .repos
+            .iter()
+            .map(|slug| {
+                self.registry()
+                    .repo(slug)
+                    .cloned()
+                    .ok_or_else(|| Error::invalid(format!("repo {slug} isn't in the registry")))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        if !new.budget_usd.is_finite() || new.budget_usd < 0.0 {
+            return Err(Error::invalid("budget_usd must be 0 (none) or more"));
+        }
+        crate::builtin::check_workflow(&new.workflow)?;
+        let title = match new.title.trim() {
+            "" => default_title(goal),
+            t => t.to_owned(),
+        };
+        let plan = wg::Plan {
+            goal: goal.into(),
+            repos,
+            planner_profile: new.planner_profile,
+            budget_usd: new.budget_usd,
+            workflow: new.workflow,
+            ..Default::default()
+        };
+        let _w = self.writes.lock().await;
+        let root = self
+            .create_node_unlocked(
+                None,
+                PLAN_KIND,
+                crate::payload::spec(&title, goal, &plan),
+                Default::default(),
+                provenance,
+            )
+            .await?;
+        let revision = self.record(&root.r#ref, provenance).await?;
+        let state = wg::PlanState {
+            root: root.r#ref.clone(),
+            phase: wg::PlanPhase::PLAN_PHASE_DRAFT.into(),
+            ..Default::default()
+        };
+        let state = self.transition(state, &revision, provenance).await?;
+        Ok((root, state))
     }
 
     /// Hand the plan in for approval at its current revision, with `note`

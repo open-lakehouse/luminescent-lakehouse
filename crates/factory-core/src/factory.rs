@@ -696,6 +696,19 @@ impl Factory {
         provenance: &Provenance,
     ) -> Result<wg::Node> {
         let _w = self.writes.lock().await;
+        self.create_node_unlocked(parent, kind, spec, labels, provenance)
+            .await
+    }
+
+    /// [`Self::create_node`], with the write lock already held.
+    async fn create_node_unlocked(
+        &self,
+        parent: Option<&str>,
+        kind: &str,
+        spec: wg::NodeSpec,
+        labels: HashMap<String, String>,
+        provenance: &Provenance,
+    ) -> Result<wg::Node> {
         let spec = self.checked_spec(kind, spec)?;
         let node_kind = self.schema().node_kind(kind).expect("checked");
         let root = match parent {
