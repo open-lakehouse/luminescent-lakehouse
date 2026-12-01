@@ -36,7 +36,7 @@ What a verifier has to know about the tokens (all EdDSA, Ed25519):
 | `aud` | the same origin, so not scoped to a service | an array: the requested `resource`, plus `<Auth URL>/oauth2/userinfo` |
 | Other claims | `sub`, `email`, `role`, `banned`, … | `sub`, `client_id`, `azp`, `scope`, `sid` |
 
-The resource of each function is in `TENANT.resources` in [`neon.ts`](../neon.ts).
+The resource of each function is in `TENANT.resources` in [`release.ts`](../release.ts).
 The session token's `role` claim is the Data API's Postgres role
 (`authenticated`), not the user's Neon Auth role, and OAuth tokens carry no
 role at all. Never use a token to decide who is an admin.
@@ -62,7 +62,7 @@ remove them there as well.
 
 Everything else about who may do what lives in the `authz` schema, next to
 `neon_auth` in the branch's database. `luminescent-migrate authz` creates it,
-and scripts/migrate.sh runs that first on every deploy. Its tables are
+and `luminescent migrate` (`luminescent deploy`) runs that first on every deploy. Its tables are
 olai-auth's (`olai_auth::migrate`: service accounts, API keys, groups,
 memberships, grants), plus the lakehouse's own (GitHub trust, the reader
 role's access to Neon Auth). Each keeps its own migration ledger,
@@ -80,7 +80,7 @@ DATABASE_URL=<the branch's direct connection string> luminescent-migrate authz -
 
 Staging and production are reset by hand like this, once, before the first
 deploy that migrates them. A preview resets an inherited old schema by itself
-(`scripts/migrate.sh` runs `authz --reset-legacy` on `preview/*` branches,
+(luminescent.toml's `preview/*` rule sets `authz_reset = "legacy"`, so `luminescent migrate` runs `authz --reset-legacy` there,
 which resets only such a schema), so previews off a not-yet-reset staging
 still deploy.
 
@@ -184,7 +184,7 @@ full name; Unity Catalog re-keys them when it renames a securable.
 
 ### Credential vending on Neon
 
-On staging and previews (`vending` in [`neon.ts`](../neon.ts); off on
+On staging and previews (`vending` in [`release.ts`](../release.ts); off on
 production), Unity Catalog hands clients storage keys for tables on the
 branch's object storage, through the well-known endpoints:
 `temporary-table-credentials` and `temporary-path-credentials` (UC REST), and
@@ -226,7 +226,7 @@ branch's storage, not to the one table.
 hour on staging, 15 minutes on previews. Revoking a key on Neon is eventually
 consistent: a revoked key was accepted again for up to about 20 s in testing
 (trestle#366), so revocation is not a kill switch. To stop vending, turn
-`enabled` off for the branch in `neon.ts` and deploy; keys already out last
+`enabled` off for the branch in `release.ts` and deploy; keys already out last
 until their TTL. Revoking the function's `NEON_API_KEY` stops new mints at
 once (vends fail), and no more.
 
@@ -293,7 +293,7 @@ X-Olai-Actor-Token: <the workload's token: aud = the unitycatalog resource, shor
 ```
 
 The catalog verifies it against the issuers in `TENANT.trustedCompute`
-([`neon.ts`](../neon.ts), rendered into `auth.olai.trusted-compute`) and
+([`release.ts`](../release.ts), rendered into `auth.olai.trusted-compute`) and
 matches the workload (a SPIFFE ID, or `<iss>#<sub>`) against its `compute`
 rules. An invalid workload token is a 401; a valid one no rule covers is an
 untrusted workload, audited and otherwise ignored. A workload token never
@@ -338,19 +338,21 @@ login role that joins `authz_reader` is a follow-up.
 ## Branch settings
 
 `neon.ts` can only switch Neon Auth on (`auth: true`). The rest is
-`authSetup` in `neon.ts`, which
-[`scripts/auth-setup.ts`](../scripts/auth-setup.ts) applies to the branch
-after every `neon deploy` (`just deploy`, and CI's
-[`neon-deploy.yml`](../.github/workflows/neon-deploy.yml)):
+`luminescent auth-setup` (`crates/migrate/src/auth_setup.rs`), from
+luminescent.toml's `[web]` and `[auth]` and the release manifest's OAuth
+resources, which `luminescent deploy` runs after every `neon deploy` (`just
+deploy`, and CI's [`neon-deploy.yml`](../.github/workflows/neon-deploy.yml)).
+`authSetup` in [`release.ts`](../release.ts) states the same for the web
+end-to-end test:
 
-| Setting | What the script does |
+| Setting | What it does |
 |---|---|
-| OAuth protected resources | Sets them to exactly one per function in `neon.ts` |
+| OAuth protected resources | Sets them to exactly one per function in `release.ts` |
 | Trusted domains | Adds the missing ones; reports, never removes, the others |
 | OAuth server | Enables it with the login and consent pages from `oauthServer`; leaves it alone while `oauthServer` is unset |
 | CLI client | Once the server is on, creates the public client (PKCE, loopback redirect) or updates its redirect URIs and resources |
 
-Running it again changes nothing. By hand: `bun scripts/auth-setup.ts <branch>`.
+Running it again changes nothing. By hand: `luminescent auth-setup <branch>` (after a `fetch`).
 
 The OAuth server is on for every branch, pointed at that branch's own pages
 in the web app (see [web.md](web.md)):
@@ -361,7 +363,7 @@ https://luminescent-lakehouse.vercel.app/a/<auth-host>/<db>/auth/consent
 ```
 
 `<auth-host>/<db>/auth` is the branch's Auth URL (`neon neon-auth status`)
-without the scheme, and the origin is `TENANT.webOrigin` in `neon.ts`, which a
+without the scheme, and the origin is `TENANT.webOrigin` in `release.ts`, which a
 lakehouse deployed from another repository sets to its own
 ([web.md](web.md#self-hosting)). Neon only
 enables the server with both pages set, and their origin has to be a trusted

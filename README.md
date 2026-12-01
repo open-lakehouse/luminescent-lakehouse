@@ -27,7 +27,7 @@ Postgres-backed tests and the arm64 test, and Node 24 + Bun for deploying (`bun 
 just test <fn>         # host-native addon behind the fetch handler, node --test
 just build <fn>        # linux-arm64 bundle + zip, gated on Neon's size limits
 just test-arm64 <fn>   # the deployable bundle in node:24-bookworm-slim
-just deploy <branch>   # migrate a Neon branch and apply neon.ts to it
+just deploy <branch>   # this checkout's release onto a Neon branch, through the luminescent CLI
 ```
 
 `<fn>` is `headwaters`, `opensharing` or `unitycatalog`. Each crate's README covers its runtime
@@ -48,7 +48,9 @@ just desktop-e2e       # in-app smoke test + Playwright WebKit
 
 ## Deployment
 
-[`neon.ts`](neon.ts) declares what runs on Neon. GitHub Actions deploys it to
+[`release.ts`](release.ts) declares what runs on Neon, and
+[`luminescent.toml`](luminescent.toml) how this repository deploys it, through
+the `luminescent` CLI like any deploy repository. GitHub Actions deploys it to
 three kinds of Neon branch: a `preview/pr-<n>` branch per pull request, `staging`
 on every merge to `main`, and production (the project's default branch) by an
 approved manual run. See [docs/deployment.md](docs/deployment.md).

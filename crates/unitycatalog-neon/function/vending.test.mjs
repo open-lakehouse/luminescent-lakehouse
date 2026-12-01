@@ -1,5 +1,5 @@
 // Trusted Neon credential vending, end to end through the built bundle
-// (`dist/`), with vending on as neon.ts turns it on for staging and previews,
+// (`dist/`), with vending on as release.ts turns it on for staging and previews,
 // against a fake Neon control plane. Its own file, so its own process: the
 // addon reads its config once. Run like smoke.test.mjs (`just test
 // unitycatalog`, `just test-arm64 unitycatalog`).
@@ -52,8 +52,8 @@ const neon = await serve(async (req, res) => {
 
 process.env.NEON_API_KEY = NEON_KEY;
 process.env.NEON_BRANCH_ID = BRANCH;
-// neon.ts's document for a preview: the managed root on the bucket, vending
-// on, the project from neon.ts, the branch from NEON_BRANCH_ID.
+// release.ts's document for a preview: the managed root on the bucket, vending
+// on, the project from release.ts, the branch from NEON_BRANCH_ID.
 process.env.UC_SERVER_CONFIG_YAML = configYaml({
   head: ["managed_storage_root: s3://lakehouse/managed", "managed_storage_root_credential: neon"],
   vending: [

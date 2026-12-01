@@ -46,7 +46,7 @@ same branch:
 - the addon rewrites the database of `DATABASE_URL` (requests, pooled) and
   `DATABASE_URL_UNPOOLED` (the startup schema check) to `unitycatalog`, or to
   `UNITYCATALOG_NEON_DATABASE` when that is set;
-- `scripts/migrate.sh` creates the database when it's missing, and
+- `luminescent migrate` creates the database when it's missing, and
   `luminescent-migrate unitycatalog` makes the same rewrite before migrating.
 
 Child branches inherit the database with the rest of the branch.
@@ -54,7 +54,7 @@ Child branches inherit the database with the rest of the branch.
 ## Runtime configuration
 
 `Config::from_env`: the YAML in `UC_SERVER_CONFIG_YAML` (set in
-[`neon.ts`](../../neon.ts)), then Neon's `DATABASE_URL` /
+[`release.ts`](../../release.ts)), then Neon's `DATABASE_URL` /
 `DATABASE_URL_UNPOOLED` as the Postgres backend. Logs follow `RUST_LOG`
 (default `unitycatalog=info`).
 
@@ -63,7 +63,7 @@ Child branches inherit the database with the rest of the branch.
   one of:
   - an OAuth access token of the branch's Neon Auth (`iss` =
     `NEON_AUTH_BASE_URL`) for the `unitycatalog` resource (`TENANT.resources`
-    in `neon.ts`);
+    in `release.ts`);
   - a Neon Auth session token of the web app;
   - a service account's `olk_` API key from `authz.api_keys`.
 
@@ -91,10 +91,10 @@ Child branches inherit the database with the rest of the branch.
   the roots Node ships with to a temporary file and points `SSL_CERT_FILE` at
   it before the addon starts.
 - **Storage.** The managed storage root is `s3://lakehouse/managed`, the
-  branch's own bucket (`buckets` in `neon.ts`), on the `neon` credential. Where
+  branch's own bucket (`buckets` in `release.ts`), on the `neon` credential. Where
   vending is on, the deploy registers that credential and the `lakehouse`
   external location through the API ([docs/deployment.md](../../docs/deployment.md#storage)).
-- **Credential vending.** On staging and previews (`vending` in `neon.ts`;
+- **Credential vending.** On staging and previews (`vending` in `release.ts`;
   off on production), `temporary-table-credentials`,
   `temporary-path-credentials` and the Delta API's `credentials` hand out
   expiring Neon storage keys for the branch, minted with `NEON_API_KEY`. A key
@@ -108,7 +108,7 @@ Child branches inherit the database with the rest of the branch.
 
 A durable backend needs a key-encryption key to seal the credentials it
 stores. The config reads it from `UC_SERVER_KEK`, 32 random bytes in base64,
-which is set once per branch on Neon and never in `neon.ts` or GitHub:
+which is set once per branch on Neon and never in `release.ts` or GitHub:
 
 ```bash
 bunx neon functions deploy unitycatalog --branch <branch> \

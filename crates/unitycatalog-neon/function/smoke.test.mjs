@@ -30,7 +30,7 @@ function decide({ principal, action, resource }) {
 const { origin: ORIGIN, authUrl: AUTH_URL, authzToken: AUTHZ_TOKEN, asked, accessToken, sessionToken } =
   await standIns(decide);
 
-// neon.ts's document with vending off, as on production, plus a managed
+// release.ts's document with vending off, as on production, plus a managed
 // storage root so a catalog can be created without registering an external
 // location first. Nothing is written to it.
 process.env.UC_SERVER_CONFIG_YAML ??= configYaml({ head: ["managed_storage_root: s3://smoke-bucket/managed"] });

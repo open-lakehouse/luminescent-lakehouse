@@ -58,7 +58,7 @@ function trustNodeRoots(): void {
 }
 
 // The branch's `authz` function, the policy decision point every request is
-// checked with (neon.ts). Neon names a function's URL after the branch and the
+// checked with (release.ts). Neon names a function's URL after the branch and the
 // slug (`https://<branch id>-<slug>.compute.<cell>.…`) and injects no other
 // function's, so it is this function's own host with the slug swapped.
 // AUTHZ_URL, when set, wins (a custom domain, a PDP elsewhere).

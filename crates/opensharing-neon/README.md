@@ -30,7 +30,7 @@ just test-arm64 opensharing  # the shipped bundle in node:24-bookworm-slim
 just migrate opensharing <branch>   # migrate a Neon branch by hand
 ```
 
-It isn't deployed yet. Deploying it means adding it to the root `neon.ts`, after
+It isn't deployed yet. Deploying it means adding it to the root `release.ts`, after
 its configuration and secrets are set on each Neon branch (see
 [docs/deployment.md](../../docs/deployment.md), "Secrets").
 

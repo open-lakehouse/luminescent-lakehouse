@@ -542,7 +542,7 @@ Stopping the current environment leaves none, and nothing bound.
 `docs/multi-env.md`), and local modules can use a branch's Postgres or object
 storage. Such a revision runs on its environment's **Neon target**: a branch of
 a project. The project is the workspace's (`trestle ws set-neon <ws> --project
-<id>`, else `LUMINESCENT_NEON_PROJECT`, else the project `neon.ts` deploys to,
+<id>`, else `LUMINESCENT_NEON_PROJECT`, else the project `release.ts` deploys to,
 `cool-poetry-28343550`) unless the environment picks its own, so a dev and a
 prod environment can run side by side on different branches or projects.
 

@@ -97,23 +97,37 @@ this repository holds the Neon hosts and the shared harness:
 - `justfile` + `scripts/function.sh`: the harness. Recipes take the function
   name; per-function settings (crate, profile, addon name, test command) are in
   `scripts/function.sh`.
-- `neon.ts`: what is deployed (functions, triggers, per-branch tuning, Neon
-  Auth settings). `.github/workflows/neon-deploy.yml` applies it to preview,
-  staging and production; [docs/deployment.md](docs/deployment.md) is the
-  runbook.
+- `release.ts`: what a release ships (functions, their env and triggers,
+  buckets, `TENANT`); `scripts/manifest.ts` writes it into the release's
+  `manifest.json`. This repository deploys itself like any deploy repository:
+  `luminescent.toml` (functions, web origin, project, the `[[branches]]`
+  policy) and `neon.ts`, which spreads the `.luminescent/lakehouse.ts`
+  `luminescent fetch` renders plus `deployment()` (Unity Catalog's vending per
+  branch, which luminescent.toml can't say).
+  `.github/workflows/neon-deploy.yml` builds the bundles, the CLI and a
+  manifest from the same commit and runs `luminescent deploy --release <v>
+  --assets` for preview, staging and production;
+  [docs/deployment.md](docs/deployment.md) is the runbook.
+- `deploy/action.yml`: the reusable composite action
+  (`open-lakehouse/luminescent-lakehouse/deploy@<release commit>`) a deploy
+  repository's workflow (`luminescent init`'s) runs: Node, bun, the npm deps,
+  the release's `luminescent` tarball checked against `SHA256SUMS`, then
+  `luminescent deploy`. preview.yml's `action` job tests it on each preview
+  with a CLI built from the PR.
 - `release-plz.toml` + the root `Cargo.toml`'s `luminescent-lakehouse`
   placeholder package: releases of the deployed environments (`v<version>`,
   `CHANGELOG.md`). Merging release-plz's release PR promotes the release to
   production through `deploy.yml` (approval still required). Changes to files
   the placeholder doesn't `include`, nor any crate, don't release; add such a
   path to its `include` if a deploy ships it.
-- `scripts/auth-setup.ts`: applies `authSetup` from `neon.ts` to a branch's
-  Neon Auth after each deploy; [docs/auth.md](docs/auth.md) covers
+- `luminescent auth-setup` (inside `luminescent deploy`) applies the branch's
+  Neon Auth settings after each deploy; [docs/auth.md](docs/auth.md) covers
   authentication.
 
 To host another service, add a crate under `crates/` following the existing two,
 a case in `scripts/function.sh`, and the function to the CI matrices. To deploy
-it, add it to `neon.ts` too, with its OAuth resource in `TENANT.resources`.
+it, add it to `release.ts` too, with its OAuth resource in `TENANT.resources`,
+and to `functions` in `luminescent.toml`.
 
 For Neon work, use Neon's agent plugin (skills + MCP server): `just agent-setup`,
 or https://neon.com/prompts/agent-setup.md.
@@ -125,7 +139,8 @@ or https://neon.com/prompts/agent-setup.md.
 | `just test <fn>` | Host-native debug addon + `node --test` (starts Postgres via `just pg-up` if the function needs it) |
 | `just build <fn>` | `cargo zigbuild` for `aarch64-unknown-linux-gnu.2.28`, zip, fail over Neon's 10 MiB / 64 MiB limits |
 | `just test-arm64 <fn>` | `build`, then the smoke suite in `node:24-bookworm-slim` |
-| `just deploy <branch>` | Build the `neon.ts` functions, then `neon deploy` to that Neon branch (migrates first, applies the Neon Auth settings after) |
+| `just deploy <branch>` | Build the `release.ts` functions and the CLI from this checkout, then `luminescent deploy <branch> --release <v> --assets target/release-assets` (as CI does), then register storage |
+| `just release-functions <version>` | The built functions as a release's zips in `target/release-assets/` (with `bun scripts/manifest.ts`, what `luminescent deploy --assets` takes) |
 | `just migrate <fn> [branch]` | Migrate a Neon branch by hand, over its direct connection string |
 | `just admin <branch> …` | `luminescent-admin` on a Neon branch: service accounts, API keys, GitHub trust, groups, grants |
 | `just test-migrate` | `luminescent-migrate`'s tests against the local Postgres (`just pg-up`) |
@@ -137,7 +152,7 @@ or https://neon.com/prompts/agent-setup.md.
 | `just release-assets <version>` | A release's assets in `target/release-assets/`: the function zips (after `just build`), the web tarball, `manifest.json`, `SHA256SUMS` ([docs/deployment.md](docs/deployment.md#release-assets)) |
 | `just cli-archive <version> <target>` | A release's `luminescent` (+ the `luminescent-migrate`, `luminescent-admin` aliases) tarball for one target |
 | `cargo run -p luminescent-migrate --bin luminescent -- <cmd>` | The `luminescent` CLI from source: `init`, `fetch`, `migrate`/`auth-setup`/`secrets check`/`deploy <branch>` in a deploy repository (`-C <dir>`) |
-| `just tooling-test` | `bun test` of the deploy tooling: `neon.ts`'s Neon Auth settings, the release manifest |
+| `just tooling-test` | `bun test` of the deploy tooling: `release.ts` (Neon Auth settings, vending, `deployment`), `luminescent.toml` against it, the release manifest |
 | `just desktop-dev [query]` | The desktop shell against its Vite dev server (`localhost:4323`); `query` builds in the query engine |
 | `just desktop-check` | `apps/desktop`: Biome, typecheck, `bun test`, fmt, clippy, `cargo test`, bindings current |
 | `just desktop-build` | The release build: an ad-hoc signed `.app` on macOS, the binary on Linux |

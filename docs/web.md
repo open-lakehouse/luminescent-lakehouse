@@ -34,7 +34,7 @@ needed two build-time settings that tied one build to one project and region.
 | `/auth/consent` | The OAuth server's consent page. |
 
 Each branch's OAuth server is pointed at its own two `auth/` pages
-(`scripts/auth-setup.ts`; see [auth.md](auth.md)). An authorization request
+(`luminescent auth-setup`; see [auth.md](auth.md)). An authorization request
 (the CLI's, an MCP client's) goes like this:
 
 1. Neon Auth's `/oauth2/authorize` redirects to the login page when nobody is
@@ -113,7 +113,7 @@ The [`preview`](../.github/workflows/preview.yml) workflow runs the test in its
 `e2e` job after each deploy. If the test dies before deleting its user, that
 job deletes it (the id is in `test-results/e2e-user.json`). The test resolves
 the Auth URL and the client id with the Neon CLI and takes the rest from
-`authSetup` in `neon.ts`. It refuses any branch that isn't `preview/*`, so it
+`authSetup` in `release.ts`. It refuses any branch that isn't `preview/*`, so it
 can't reach staging or production. It always tests the pages on `main`'s
 Vercel deployment, never a PR's own changes to `apps/web`.
 
@@ -148,8 +148,8 @@ from the path instead. Vercel's preview deployments are for reviewing UI
 changes only; any of them can be pointed at any branch through the path.
 
 The production origin, `https://luminescent-lakehouse.vercel.app`
-(`TENANT.webOrigin` in `neon.ts`), is a trusted domain on every branch's Neon
-Auth (`authSetup`, applied by `scripts/auth-setup.ts`), and every branch's OAuth server points at its own
+(`TENANT.webOrigin` in `release.ts`), is a trusted domain on every branch's Neon
+Auth (applied by `luminescent auth-setup`), and every branch's OAuth server points at its own
 `auth/` pages there ([auth.md](auth.md)). A Vercel preview URL is not trusted,
 so it can show the pages but can't complete a sign-in.
 
@@ -167,7 +167,8 @@ when they use the shared deployment:
 
 To serve the pages yourself, take `luminescent-web-<version>.tar.gz` from a
 release (or `just web-bundle`), host its directory as a static site, and set
-`webOrigin` in `TENANT` in your `neon.ts` to the site's origin. The tarball
+`web.origin` in your `luminescent.toml` to the site's origin
+([deployment.md](deployment.md#luminescenttoml)). The tarball
 carries `vercel.json`, plus `_headers` and `_redirects` for Netlify and
 Cloudflare Pages, and a README covering other hosts. The next deploy points
 each branch's OAuth server at your pages and adds your origin to its trusted
