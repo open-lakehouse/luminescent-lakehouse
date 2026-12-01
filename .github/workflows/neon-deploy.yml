@@ -79,10 +79,13 @@ jobs:
 
       # bun.lock must ship without local registry proxy URLs (see AGENTS.md);
       # fail rather than rewrite it, which would defeat --frozen-lockfile.
+      # Only the root package's dependencies (the Neon CLI, @neon/config): no
+      # app is deployed from here, and the apps' GitHub release tarballs are
+      # downloads that can fail (a staging deploy did, at 3760405).
       - name: Install the deploy tooling
         run: |
           bun run scripts/strip-bun-lock-proxy.ts --check
-          bun install --frozen-lockfile --ignore-scripts
+          bun install --frozen-lockfile --ignore-scripts --filter luminescent-lakehouse
 
       - id: list
         run: echo "slugs=$(node scripts/deployed.mjs --json)" >> "$GITHUB_OUTPUT"
@@ -194,10 +197,13 @@ jobs:
 
       # bun.lock must ship without local registry proxy URLs (see AGENTS.md);
       # fail rather than rewrite it, which would defeat --frozen-lockfile.
+      # Only the root package's dependencies (the Neon CLI, @neon/config): no
+      # app is deployed from here, and the apps' GitHub release tarballs are
+      # downloads that can fail (a staging deploy did, at 3760405).
       - name: Install the deploy tooling
         run: |
           bun run scripts/strip-bun-lock-proxy.ts --check
-          bun install --frozen-lockfile --ignore-scripts
+          bun install --frozen-lockfile --ignore-scripts --filter luminescent-lakehouse
 
       # From this commit, as the manifest below: `luminescent migrate` refuses
       # a CLI built from another commit than the release it deploys.
