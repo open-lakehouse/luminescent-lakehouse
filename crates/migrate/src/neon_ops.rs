@@ -199,6 +199,28 @@ fn first_json<T: DeserializeOwned>(out: &str) -> anyhow::Result<T> {
     stream.next().context("no JSON in it")?.map_err(Into::into)
 }
 
+/// The env names in `neon functions get <slug> --list-env-variables -o json`.
+/// With more than one section, the CLI prints one object keyed by each
+/// section's snake-cased title (`{"function": …, "environment": [{"name":
+/// …}]}`); with only the env section, its array.
+fn env_names(out: &str) -> anyhow::Result<Vec<String>> {
+    #[derive(Deserialize)]
+    struct Name {
+        name: String,
+    }
+    let value: serde_json::Value = first_json(out)?;
+    let section = match &value {
+        serde_json::Value::Array(_) => value.clone(),
+        serde_json::Value::Object(o) => o
+            .get("environment")
+            .cloned()
+            .context("no `environment` section (an older Neon CLI?)")?,
+        _ => anyhow::bail!("not an object or array"),
+    };
+    let names: Vec<Name> = serde_json::from_value(section)?;
+    Ok(names.into_iter().map(|n| n.name).collect())
+}
+
 /// `args` with `--env K=V` values hidden.
 fn redact(args: &[&str]) -> String {
     let mut out = Vec::with_capacity(args.len());
@@ -258,10 +280,6 @@ impl NeonOps for NeonOpsCli {
         branch: &str,
         slug: &str,
     ) -> anyhow::Result<Option<Vec<String>>> {
-        #[derive(Deserialize)]
-        struct Name {
-            name: String,
-        }
         // Whether it exists first: `get` of a missing function is an error
         // like any other.
         #[derive(Deserialize)]
@@ -300,16 +318,9 @@ impl NeonOps for NeonOpsCli {
                 "json",
             ])
             .await?;
-        // `-o json` prints the details, then the env names as their own value.
-        let start = out
-            .find(['{', '['])
-            .context("no JSON in `neon functions get`")?;
-        let names = serde_json::Deserializer::from_str(&out[start..])
-            .into_iter::<serde_json::Value>()
-            .filter_map(Result::ok)
-            .find_map(|v| serde_json::from_value::<Vec<Name>>(v).ok())
-            .unwrap_or_default();
-        Ok(Some(names.into_iter().map(|n| n.name).collect()))
+        Ok(Some(
+            env_names(&out).context("`neon functions get`'s output")?,
+        ))
     }
 
     async fn auth_url(&self, project: &str, branch: &str) -> anyhow::Result<String> {
@@ -668,6 +679,23 @@ mod tests {
         let v: Vec<u32> = first_json("Deploying…\n[1, 2]\nWARNING: x\n").unwrap();
         assert_eq!(v, [1, 2]);
         assert!(first_json::<Vec<u32>>("nothing here").is_err());
+    }
+
+    #[test]
+    fn reads_env_names() {
+        // As neon 8.16.0's `functions get -E -o json` prints them.
+        let out = r#"{
+  "function": { "slug": "unitycatalog", "invocation_url": "https://x" },
+  "deployment_(current,_active)": { "id": "d1", "status": "ready" },
+  "environment": [ { "name": "UC_SERVER_KEK" }, { "name": "UC_SERVER_CONFIG_YAML" } ]
+}
+"#;
+        assert_eq!(
+            env_names(out).unwrap(),
+            ["UC_SERVER_KEK", "UC_SERVER_CONFIG_YAML"]
+        );
+        assert_eq!(env_names(r#"[{"name":"A"}]"#).unwrap(), ["A"]);
+        assert!(env_names(r#"{"function":{}}"#).is_err());
     }
 
     #[test]
