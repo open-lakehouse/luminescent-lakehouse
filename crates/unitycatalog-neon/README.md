@@ -80,11 +80,12 @@ Child branches inherit the database with the rest of the branch.
   are cached for 5 s. The function still connects as `neondb_owner`, not the
   least-privilege role
   ([#26](https://github.com/open-lakehouse/luminescent-lakehouse/issues/26)).
-- **Where the authz function is.** Neon injects no other function's URL, and
-  one is named after its branch and slug (`https://<branch id>-<slug>.compute.…`),
-  so on the first request `function/index.ts` sets `AUTHZ_URL` to its own host
-  with `unitycatalog` swapped for `authz`. Set `AUTHZ_URL` to point it
-  elsewhere.
+- **Where the authz function is.** Neon injects no other function's URL, so
+  the release sets `AUTHZ_URL = "${AUTHZ_FUNCTION_URL}"` and `luminescent
+  deploy` resolves it to the branch's `authz` function
+  ([docs/deployment.md](../../docs/deployment.md#function-urls)); a
+  deployment can point it elsewhere in luminescent.toml. Without it, the
+  function doesn't start and answers 503 with the reason.
 - **CA certificates.** The token verifier fetches the JWKS over rustls, which
   trusts the system's CA certificates only and refuses to start without any.
   Unless `SSL_CERT_FILE` or `SSL_CERT_DIR` is set, `function/index.ts` writes

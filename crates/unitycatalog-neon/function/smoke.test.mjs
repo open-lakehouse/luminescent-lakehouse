@@ -35,9 +35,25 @@ const { origin: ORIGIN, authUrl: AUTH_URL, authzToken: AUTHZ_TOKEN, asked, acces
 // location first. Nothing is written to it.
 process.env.UC_SERVER_CONFIG_YAML ??= configYaml({ head: ["managed_storage_root: s3://smoke-bucket/managed"] });
 
-const { default: fn, authzUrl } = await import("./dist/index.mjs");
+const { default: fn, requireAuthzUrl } = await import("./dist/index.mjs");
 const call = client(fn, () => accessToken());
 const catalog = unique();
+
+// First, before anything starts the addon: a start fails without it, and the
+// next request (with it) starts.
+test("doesn't start without AUTHZ_URL, and says why", async () => {
+  const url = process.env.AUTHZ_URL;
+  delete process.env.AUTHZ_URL;
+  try {
+    const res = await call("GET", "/health", { token: null });
+    assert.equal(res.status, 503);
+    assert.match(res.text, /AUTHZ_URL is not set/);
+  } finally {
+    process.env.AUTHZ_URL = url;
+  }
+  assert.throws(() => requireAuthzUrl({}), /AUTHZ_FUNCTION_URL/);
+  requireAuthzUrl({ AUTHZ_URL: "https://authz.example" });
+});
 
 test("health needs no token", async () => {
   const res = await call("GET", "/health", { token: null });
@@ -163,15 +179,6 @@ test("a deny is a 403, and lists show only what may be read", async () => {
   } finally {
     for (const name of [hidden, visible]) await call("DELETE", `${API}/catalogs/${name}?force=true`);
   }
-});
-
-test("the authz function's URL follows from this function's host", () => {
-  assert.equal(
-    authzUrl("br-cool-darkness-a1b2c3-unitycatalog.compute.c-3.us-east-2.aws.neon.tech"),
-    "https://br-cool-darkness-a1b2c3-authz.compute.c-3.us-east-2.aws.neon.tech",
-  );
-  assert.equal(authzUrl("unitycatalog.example"), undefined);
-  assert.equal(authzUrl("br-x-headwaters.compute.c-3.us-east-2.aws.neon.tech"), undefined);
 });
 
 test("with vending off, a Neon credential registers but doesn't vend", async () => {

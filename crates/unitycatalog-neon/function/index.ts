@@ -58,34 +58,35 @@ function trustNodeRoots(): void {
 }
 
 // The branch's `authz` function, the policy decision point every request is
-// checked with (release.ts). Neon names a function's URL after the branch and the
-// slug (`https://<branch id>-<slug>.compute.<cell>.…`) and injects no other
-// function's, so it is this function's own host with the slug swapped.
-// AUTHZ_URL, when set, wins (a custom domain, a PDP elsewhere).
-export function authzUrl(host: string): string | undefined {
-  const match = /^([a-z0-9-]+)-unitycatalog(\.compute\.[a-z0-9.-]+)$/.exec(host.toLowerCase());
-  return match ? `https://${match[1]}-authz${match[2]}` : undefined;
+// checked with: `luminescent deploy` sets AUTHZ_URL to its URL (release.ts:
+// `${AUTHZ_FUNCTION_URL}`, resolved from the branch), as trestle wires one.
+export class MissingAuthzUrl extends Error {
+  constructor() {
+    super(
+      "AUTHZ_URL is not set: it is the branch's authz function URL, which `luminescent deploy` sets (release.ts: ${AUTHZ_FUNCTION_URL})",
+    );
+    this.name = "MissingAuthzUrl";
+  }
 }
 
-function findAuthz(request: Request): void {
-  if (process.env.AUTHZ_URL) return;
-  const url = authzUrl(new URL(request.url).host);
-  if (url) process.env.AUTHZ_URL = url;
-  else console.error(`set AUTHZ_URL: no authz function URL follows from ${new URL(request.url).host}`);
+export function requireAuthzUrl(env: Record<string, string | undefined> = process.env): void {
+  if (!env.AUTHZ_URL) throw new MissingAuthzUrl();
 }
 
 // Start lazily on the first request and share the promise across concurrent
 // ones. A failed start (e.g. pending migrations) is retried on the next request.
 let started: Promise<void> | undefined;
-function ready(request: Request): Promise<void> {
-  if (!started) {
-    trustNodeRoots();
-    findAuthz(request);
-  }
-  started ??= addon.start().catch((err: unknown) => {
-    started = undefined;
-    throw err;
-  });
+function ready(): Promise<void> {
+  started ??= Promise.resolve()
+    .then(() => {
+      requireAuthzUrl();
+      trustNodeRoots();
+      return addon.start();
+    })
+    .catch((err: unknown) => {
+      started = undefined;
+      throw err;
+    });
   return started;
 }
 
@@ -97,10 +98,11 @@ process.once("SIGINT", () => {
 export default {
   async fetch(request: Request): Promise<Response> {
     try {
-      await ready(request);
+      await ready();
     } catch (err) {
       console.error("unity catalog failed to start:", err);
-      return new Response("unity catalog failed to start; see function logs\n", { status: 503 });
+      const why = err instanceof MissingAuthzUrl ? err.message : "see function logs";
+      return new Response(`unity catalog failed to start; ${why}\n`, { status: 503 });
     }
 
     const url = new URL(request.url);
