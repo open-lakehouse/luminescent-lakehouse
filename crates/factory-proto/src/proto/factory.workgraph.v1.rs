@@ -13667,6 +13667,17 @@ pub struct Plan {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_default_enum_value"
     )]
     pub stage_reports: ::buffa::EnumValue<StageReports>,
+    /// The workflow the plan's tasks run (docs/factory/architecture.md §4);
+    /// empty for the default, `implementation`, the only one until the
+    /// registry takes `workflows:`. Hashed, so approval covers the choice.
+    ///
+    /// Field 8: `workflow`
+    #[serde(
+        rename = "workflow",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub workflow: ::buffa::alloc::string::String,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -13681,6 +13692,7 @@ impl ::core::fmt::Debug for Plan {
             .field("planner_profile", &self.planner_profile)
             .field("budget_usd", &self.budget_usd)
             .field("stage_reports", &self.stage_reports)
+            .field("workflow", &self.workflow)
             .finish()
     }
 }
@@ -13745,6 +13757,9 @@ impl ::buffa::Message for Plan {
                 size += 1u32 + ::buffa::types::int32_encoded_len(val) as u32;
             }
         }
+        if !self.workflow.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.workflow) as u32;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -13808,6 +13823,14 @@ impl ::buffa::Message for Plan {
                     .encode(buf);
                 ::buffa::types::encode_int32(val, buf);
             }
+        }
+        if !self.workflow.is_empty() {
+            ::buffa::encoding::Tag::new(
+                    8u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(&self.workflow, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -13896,6 +13919,16 @@ impl ::buffa::Message for Plan {
                     ::buffa::types::decode_int32(buf)?,
                 );
             }
+            8u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 8u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::types::merge_string(&mut self.workflow, buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, depth)?);
@@ -13911,6 +13944,7 @@ impl ::buffa::Message for Plan {
         self.planner_profile.clear();
         self.budget_usd = 0f64;
         self.stage_reports = ::buffa::EnumValue::from(0);
+        self.workflow.clear();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -39969,6 +40003,12 @@ pub mod __buffa {
             ///
             /// Field 7: `stage_reports`
             pub stage_reports: ::buffa::EnumValue<super::super::StageReports>,
+            /// The workflow the plan's tasks run (docs/factory/architecture.md §4);
+            /// empty for the default, `implementation`, the only one until the
+            /// registry takes `workflows:`. Hashed, so approval covers the choice.
+            ///
+            /// Field 8: `workflow`
+            pub workflow: &'a str,
             pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
         }
         impl<'a> PlanView<'a> {
@@ -40054,6 +40094,18 @@ pub mod __buffa {
                             view.stage_reports = ::buffa::EnumValue::from(
                                 ::buffa::types::decode_int32(&mut cur)?,
                             );
+                        }
+                        8u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 8u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.workflow = ::buffa::types::borrow_str(&mut cur)?;
                         }
                         2u32 => {
                             if tag.wire_type()
@@ -40148,6 +40200,7 @@ pub mod __buffa {
                     planner_profile: self.planner_profile.to_string(),
                     budget_usd: self.budget_usd,
                     stage_reports: self.stage_reports,
+                    workflow: self.workflow.to_string(),
                     __buffa_unknown_fields: self
                         .__buffa_unknown_fields
                         .to_owned()
@@ -40194,6 +40247,11 @@ pub mod __buffa {
                     if val != 0 {
                         size += 1u32 + ::buffa::types::int32_encoded_len(val) as u32;
                     }
+                }
+                if !self.workflow.is_empty() {
+                    size
+                        += 1u32
+                            + ::buffa::types::string_encoded_len(&self.workflow) as u32;
                 }
                 size += self.__buffa_unknown_fields.encoded_len() as u32;
                 size
@@ -40266,6 +40324,14 @@ pub mod __buffa {
                         ::buffa::types::encode_int32(val, buf);
                     }
                 }
+                if !self.workflow.is_empty() {
+                    ::buffa::encoding::Tag::new(
+                            8u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(&self.workflow, buf);
+                }
                 self.__buffa_unknown_fields.write_to(buf);
             }
         }
@@ -40318,6 +40384,9 @@ pub mod __buffa {
                     &self.stage_reports,
                 ) {
                     __map.serialize_entry("stageReports", &self.stage_reports)?;
+                }
+                if !::buffa::json_helpers::skip_if::is_empty_str(self.workflow) {
+                    __map.serialize_entry("workflow", self.workflow)?;
                 }
                 __map.end()
             }
@@ -40468,6 +40537,15 @@ pub mod __buffa {
                 &self,
             ) -> ::buffa::EnumValue<super::super::StageReports> {
                 self.0.reborrow().stage_reports
+            }
+            /// The workflow the plan's tasks run (docs/factory/architecture.md §4);
+            /// empty for the default, `implementation`, the only one until the
+            /// registry takes `workflows:`. Hashed, so approval covers the choice.
+            ///
+            /// Field 8: `workflow`
+            #[must_use]
+            pub fn workflow(&self) -> &'_ str {
+                self.0.reborrow().workflow
             }
         }
         impl ::core::convert::From<::buffa::OwnedView<PlanView<'static>>>

@@ -19,6 +19,8 @@ use workgraph_mcp::{Grant, Tokens, ToolPolicy};
 
 type Client = FactoryServiceClient<HttpClient>;
 
+const EXAMPLE_REGISTRY: &str = include_str!("../../factory-core/registry.example.yaml");
+
 struct Served {
     addr: std::net::SocketAddr,
     tokens: Tokens,
@@ -40,7 +42,13 @@ async fn serve(mode: AuthzMode) -> Served {
     let backend = olai::sqlite("sqlite::memory:", &builder.schema().unwrap())
         .await
         .unwrap();
-    let factory: Arc<Factory> = Arc::new(builder.build(Arc::new(backend)).unwrap());
+    // The example registry, for CreatePlan's repos.
+    let factory: Arc<Factory> = Arc::new(
+        builder
+            .build(Arc::new(backend))
+            .unwrap()
+            .with_registry(factory_core::Registry::from_yaml(EXAMPLE_REGISTRY).unwrap()),
+    );
     let tokens = Tokens::new();
     let auth: Arc<dyn CallerAuth> = Arc::new(tokens.clone());
     let router = factory_server::router_with(factory.clone(), mode).layer(
@@ -157,6 +165,85 @@ async fn an_agent_drafts_and_only_a_person_approves() {
         .approve_revision(approve(&root, &revision))
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn a_person_creates_a_draft_and_submits_it() {
+    let served = serve(AuthzMode::Enforce).await;
+    let person = served.client(
+        &served
+            .tokens
+            .mint(Grant::new("person@example.com", ToolPolicy::all())),
+    );
+    let created = person
+        .create_plan(v1::CreatePlanRequest {
+            goal: "Say hello".into(),
+            repos: vec!["open-lakehouse/trestle".into()],
+            budget_usd: 5.0,
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_owned();
+    let root = created.root.r#ref.clone();
+    assert_eq!(
+        created.plan.phase.as_known(),
+        Some(wg::PlanPhase::PLAN_PHASE_DRAFT)
+    );
+    assert_eq!(created.plan.changed_by.actor, "person@example.com");
+    assert_eq!(created.root.metadata.created_by, "person@example.com");
+    assert_eq!(created.root.spec.title, "Say hello");
+
+    let submitted = person
+        .submit_plan(v1::SubmitPlanRequest {
+            root: root.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_owned();
+    let err = person
+        .approve_plan(v1::ApprovePlanRequest {
+            root: root.clone(),
+            revision: submitted.plan.submitted_revision.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::PermissionDenied);
+
+    // Refused: no repo, a repo the registry doesn't have, an unknown
+    // workflow, and a caller who can't draft.
+    for (repos, workflow) in [
+        (vec![], ""),
+        (vec!["someone/elsewhere".to_owned()], ""),
+        (vec!["open-lakehouse/trestle".to_owned()], "docs"),
+    ] {
+        let err = person
+            .create_plan(v1::CreatePlanRequest {
+                goal: "Say hello".into(),
+                repos,
+                workflow: workflow.into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidArgument, "{err:?}");
+    }
+    let reader = served.client(
+        &served
+            .tokens
+            .mint(Grant::new("reader", ToolPolicy::all()).actions(ActionSet::of([Action::Read]))),
+    );
+    let err = reader
+        .create_plan(v1::CreatePlanRequest {
+            goal: "Say hello".into(),
+            repos: vec!["open-lakehouse/trestle".into()],
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::PermissionDenied);
 }
 
 #[tokio::test]

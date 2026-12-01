@@ -282,6 +282,10 @@ DRAFT ── SubmitPlan ──► SUBMITTED ── ApprovePlan ──► EXECUTI
 any phase ── AbandonPlan ──► ABANDONED
 ```
 
+- **Create** (`CreatePlan`, workgraph-mcp's `create_plan`, or
+  `StartPlanning`, which also queues the planning run) makes the root and
+  writes its DRAFT record, attributed to the caller. A root made with
+  `CreateNode` reads as DRAFT until its first transition.
 - **Submit** (`SubmitPlan`, workgraph-mcp's `submit`, or a planning run once
   its planner is idle) records the revision submitted and raises the one
   `approval` item that names it. Submitting again unchanged keeps the item.

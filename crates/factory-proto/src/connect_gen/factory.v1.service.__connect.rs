@@ -158,6 +158,14 @@ pub type OwnedGetPlanStateRequestView = ::buffa::view::OwnedView<
 pub type OwnedGetPlanStateResponseView = ::buffa::view::OwnedView<
     crate::proto::factory::v1::__buffa::view::GetPlanStateResponseView<'static>,
 >;
+///Shorthand for `OwnedView<CreatePlanRequestView<'static>>`.
+pub type OwnedCreatePlanRequestView = ::buffa::view::OwnedView<
+    crate::proto::factory::v1::__buffa::view::CreatePlanRequestView<'static>,
+>;
+///Shorthand for `OwnedView<CreatePlanResponseView<'static>>`.
+pub type OwnedCreatePlanResponseView = ::buffa::view::OwnedView<
+    crate::proto::factory::v1::__buffa::view::CreatePlanResponseView<'static>,
+>;
 ///Shorthand for `OwnedView<SubmitPlanRequestView<'static>>`.
 pub type OwnedSubmitPlanRequestView = ::buffa::view::OwnedView<
     crate::proto::factory::v1::__buffa::view::SubmitPlanRequestView<'static>,
@@ -702,6 +710,26 @@ for crate::proto::factory::v1::__buffa::view::GetPlanStateResponseView<'_> {
 impl ::connectrpc::Encodable<crate::proto::factory::v1::GetPlanStateResponse>
 for ::buffa::view::OwnedView<
     crate::proto::factory::v1::__buffa::view::GetPlanStateResponseView<'static>,
+> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self.reborrow(), codec)
+    }
+}
+impl ::connectrpc::Encodable<crate::proto::factory::v1::CreatePlanResponse>
+for crate::proto::factory::v1::__buffa::view::CreatePlanResponseView<'_> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self, codec)
+    }
+}
+impl ::connectrpc::Encodable<crate::proto::factory::v1::CreatePlanResponse>
+for ::buffa::view::OwnedView<
+    crate::proto::factory::v1::__buffa::view::CreatePlanResponseView<'static>,
 > {
     fn encode(
         &self,
@@ -1269,6 +1297,15 @@ pub const FACTORY_SERVICE_APPROVE_REVISION_SPEC: ::connectrpc::Spec = ::connectr
 /// [`RequestContext::spec`](::connectrpc::RequestContext::spec).
 pub const FACTORY_SERVICE_GET_PLAN_STATE_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
         "/factory.v1.FactoryService/GetPlanState",
+        ::connectrpc::StreamType::Unary,
+    )
+    .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
+/// Static [`Spec`](::connectrpc::Spec) for the server-side `CreatePlan` RPC.
+///
+/// The dispatcher surfaces this on
+/// [`RequestContext::spec`](::connectrpc::RequestContext::spec).
+pub const FACTORY_SERVICE_CREATE_PLAN_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
+        "/factory.v1.FactoryService/CreatePlan",
         ::connectrpc::StreamType::Unary,
     )
     .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
@@ -1958,6 +1995,30 @@ pub trait FactoryService: Send + Sync + 'static {
         Output = ::connectrpc::ServiceResult<
             impl ::connectrpc::Encodable<
                 crate::proto::factory::v1::GetPlanStateResponse,
+            > + Send + use<'a, Self>,
+        >,
+    > + Send;
+    /// Make a draft plan: a root owned by the caller, in DRAFT, with no
+    /// planning run. Items go under it with `CreateNode`, then `SubmitPlan`.
+    ///
+    /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
+    ///
+    /// `request` is borrowed from the request body and is valid for the
+    /// duration of the call; message fields are read directly on it
+    /// (zero-copy). The response cannot borrow from `request` — use
+    /// `.to_owned_message()` (or copy the specific fields) for anything
+    /// returned, stored, or moved into `tokio::spawn`.
+    fn create_plan<'a>(
+        &'a self,
+        ctx: ::connectrpc::RequestContext,
+        request: ::connectrpc::ServiceRequest<
+            '_,
+            crate::proto::factory::v1::CreatePlanRequest,
+        >,
+    ) -> impl ::std::future::Future<
+        Output = ::connectrpc::ServiceResult<
+            impl ::connectrpc::Encodable<
+                crate::proto::factory::v1::CreatePlanResponse,
             > + Send + use<'a, Self>,
         >,
     > + Send;
@@ -3025,6 +3086,35 @@ impl<S: FactoryService> FactoryServiceExt for S {
             .with_spec(FACTORY_SERVICE_GET_PLAN_STATE_SPEC)
             .route_view(
                 FACTORY_SERVICE_SERVICE_NAME,
+                "CreatePlan",
+                {
+                    let svc = ::std::sync::Arc::clone(&self);
+                    ::connectrpc::view_handler_fn(move |
+                        ctx,
+                        req: ::buffa::view::OwnedView<
+                            crate::proto::factory::v1::__buffa::view::CreatePlanRequestView<
+                                'static,
+                            >,
+                        >,
+                        format|
+                    {
+                        let svc = ::std::sync::Arc::clone(&svc);
+                        async move {
+                            let sreq = ::connectrpc::ServiceRequest::<
+                                crate::proto::factory::v1::CreatePlanRequest,
+                            >::from_parts(req.reborrow(), req.bytes());
+                            svc.create_plan(ctx, sreq)
+                                .await?
+                                .encode::<
+                                    crate::proto::factory::v1::CreatePlanResponse,
+                                >(format)
+                        }
+                    })
+                },
+            )
+            .with_spec(FACTORY_SERVICE_CREATE_PLAN_SPEC)
+            .route_view(
+                FACTORY_SERVICE_SERVICE_NAME,
                 "SubmitPlan",
                 {
                     let svc = ::std::sync::Arc::clone(&self);
@@ -3737,6 +3827,12 @@ impl<T: FactoryService> ::connectrpc::Dispatcher for FactoryServiceServer<T> {
                         .with_spec(FACTORY_SERVICE_GET_PLAN_STATE_SPEC),
                 )
             }
+            "CreatePlan" => {
+                Some(
+                    ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
+                        .with_spec(FACTORY_SERVICE_CREATE_PLAN_SPEC),
+                )
+            }
             "SubmitPlan" => {
                 Some(
                     ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
@@ -4235,6 +4331,25 @@ impl<T: FactoryService> ::connectrpc::Dispatcher for FactoryServiceServer<T> {
                         .encode::<
                             crate::proto::factory::v1::GetPlanStateResponse,
                         >(format)
+                })
+            }
+            "CreatePlan" => {
+                let svc = ::std::sync::Arc::clone(&self.inner);
+                Box::pin(async move {
+                    let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
+                        crate::proto::factory::v1::CreatePlanRequest,
+                    >(request.encoded()?, format)?;
+                    let req: crate::proto::factory::v1::__buffa::view::CreatePlanRequestView<
+                        '_,
+                    > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
+                        &body,
+                    )?;
+                    let req = ::connectrpc::ServiceRequest::<
+                        crate::proto::factory::v1::CreatePlanRequest,
+                    >::from_parts(&req, &body);
+                    svc.create_plan(ctx, req)
+                        .await?
+                        .encode::<crate::proto::factory::v1::CreatePlanResponse>(format)
                 })
             }
             "SubmitPlan" => {
@@ -5597,6 +5712,47 @@ where
                 &self.config,
                 FACTORY_SERVICE_SERVICE_NAME,
                 "GetPlanState",
+                request,
+                options,
+            )
+            .await
+    }
+    /// Call the CreatePlan RPC. Sends a request to /factory.v1.FactoryService/CreatePlan.
+    pub async fn create_plan(
+        &self,
+        request: crate::proto::factory::v1::CreatePlanRequest,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::factory::v1::__buffa::view::CreatePlanResponseView<'static>,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        self.create_plan_with_options(
+                request,
+                ::connectrpc::client::CallOptions::default(),
+            )
+            .await
+    }
+    /// Call the CreatePlan RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
+    pub async fn create_plan_with_options(
+        &self,
+        request: crate::proto::factory::v1::CreatePlanRequest,
+        options: ::connectrpc::client::CallOptions,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::factory::v1::__buffa::view::CreatePlanResponseView<'static>,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        ::connectrpc::client::call_unary(
+                &self.transport,
+                &self.config,
+                FACTORY_SERVICE_SERVICE_NAME,
+                "CreatePlan",
                 request,
                 options,
             )

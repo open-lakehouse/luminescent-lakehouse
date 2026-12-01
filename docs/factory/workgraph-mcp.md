@@ -170,7 +170,7 @@ needs one action:
 | Action | Covers |
 |---|---|
 | `read` | the read tools and RPCs, `WatchGraph` |
-| `draft` | `add_item`, `update_item`, `add_edge`, `annotate`, `propose`; factory.v1's node, edge and phase writes, `Annotate`, `StartPlanning` |
+| `draft` | `create_plan`, `add_item`, `update_item`, `add_edge`, `annotate`, `propose`; factory.v1's node, edge and phase writes, `Annotate`, `CreatePlan`, `StartPlanning` |
 | `submit` | `submit` |
 | `approve` | `approve_revision`, `return_plan`; `ApproveRevision`, and accepting or declining an `approval` item |
 | `operate` | `report_change`; run control (`StartExecution`, `StartRun`, `CancelRun`, `PauseRun`, `ResumeRun`, `RetryRun`, `ReportArtifact`) and resolving any other inbox item |
@@ -361,6 +361,7 @@ the reads and the plan's writes put markdown in their text
 | `plan_read` | yes | `root?`, `under?` | The plan's outline: items with ref, parent, kind, title, phase and the conditions that hold; edges other than `child_of`; the revision, the approved revision, and what drifted; the plan's `phase` (`draft`, `submitted`, `returned`, `executing`, `done`, `abandoned`), its `submitted_revision`, and a returned plan's `returned_notes`. `under` narrows it to an item and what's below it, and the edges that touch them (and adds `under` to the result) |
 | `item_read` | yes | `ref` | One item in full: spec, status, labels, annotations, its runs, and its attention items (resolved ones too, which is how a proposal's outcome comes back) |
 | `ready` | yes | `root?` | The items with the `Ready` condition |
+| `create_plan` | | `goal`, `repos[]`, `title?`, `budget_usd?`, `workflow?` | `CreatePlan`: a new plan root in `draft`, created by the caller, with no planning run. `repos` are registry slugs (`list_repos`), at least one; `title` defaults to the goal's first line; `workflow` is empty or `implementation` until the registry takes `workflows:` ([architecture.md §4](architecture.md#4-workflows-logical-and-physical-plans)). Returns `root`, `phase` and `revision`. A session bound to a plan (a run's) can't create another |
 | `add_item` | | `parent`, `kind`, `title`, `body?`, `payload?`, `labels?` | `CreateNode`. `kind` is a short name (`Task`) or a type URL, the extensions' kinds included. The item lands `proposed` |
 | `update_item` | | `ref`, `title?`, `body?`, `payload?`, `labels?`, `etag?` | `UpdateNode`: reads the item and changes only the fields given. A `payload` replaces the payload whole (its `@type` filled in from the item's kind, which can't change), and `labels` the labels. With `etag` (`metadata.etag`, from `item_read`), a stale read is refused. Returns the updated item as `item_read` does |
 | `add_edge` | | `kind`, `from`, `to` | `AddEdge` |
@@ -391,6 +392,16 @@ task, and the amendment policies assess it like any other change. Accepting
 one without a draft adds nothing, and approves no revision either, unlike an
 `approval`: whoever accepts it makes the change, or tells the agent to.
 The plan's planner hears of either outcome in its next stage report.
+
+**Interactive planners.** A person's Omnigent session with workgraph-mcp
+makes its own plan: `create_plan`, then `add_item` and `add_edge` under the
+root it returned, then `submit`. Its token is the person's (or a role's),
+bound to no plan, so it passes `root` to every tool after `create_plan`, and
+holds `draft` and `submit` but never `approve`: someone with `approve`
+approves it in plan review or the control room. It has no `plan.v1` run, so
+it gets no stage reports (workgraph-mcp can't tell which Omnigent session
+calls), and a returned plan waits for it: `plan_read` shows the
+`returned_notes`. lakehouse-data's `factory-plan-studio` agent is one.
 
 **Asking for approval.** `submit` and a planning run (`plan.v1`, once its
 planner's session goes idle) both submit the plan the same way, through the
@@ -734,6 +745,7 @@ driven by rmcp's client with bearer tokens. It covers:
 - every built-in tool
 - a PR group's numbering and merge
 - a proposal's attention item and its outcome, and `submit`'s approval (once: a planning run's own submission keeps it)
+- `create_plan`: a person's draft, owned by them, filled and submitted without approving it; unknown repos and workflows, a run's bound session and a reader refused
 - the plan's phase through review: approving starts it, returning it and a write after
 - each tool's action, enforced
 - the plan boundary
