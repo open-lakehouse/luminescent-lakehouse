@@ -1,11 +1,13 @@
 // The end-to-end test's inputs and helpers: the preview branch's Neon Auth (via
 // the Neon CLI), PKCE, and the access token's checks. What the branch should
 // have (client, redirect URI, resource, web app origin) comes from the root
-// neon.ts, the same `authSetup` that scripts/auth-setup.ts applies.
+// release.ts, the same `authSetup` that `luminescent auth-setup` applies
+// (luminescent.toml's web origin and CLI client agree with it; `just
+// tooling-test` checks that).
 
 import { execFileSync } from "node:child_process";
 import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
-import { authSetup, TENANT } from "../../../neon.ts";
+import { authSetup, TENANT } from "../../../release.ts";
 
 /** Only preview branches: the test signs up (and deletes) a user on it. */
 const PREVIEW_RE = /^preview\//;
@@ -57,7 +59,7 @@ export function resolveTarget(): Target {
   const resource = setup.resources.headwaters;
   const loginPage = setup.oauthServer?.loginPage;
   if (!redirectUri || !resource || !loginPage)
-    throw new Error("neon.ts: no CLI redirect URI, headwaters resource or login page");
+    throw new Error("release.ts: no CLI redirect URI, headwaters resource or login page");
   return {
     branch: b,
     authUrl: status.base_url.replace(/\/$/, ""),

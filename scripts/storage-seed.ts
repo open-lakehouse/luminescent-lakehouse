@@ -1,8 +1,8 @@
 // Registers a branch's storage with its Unity Catalog, after each deploy to a
-// branch with credential vending on (`vending` in neon.ts): the `neon`
+// branch with credential vending on (`vending` in release.ts): the `neon`
 // credential for the branch's own storage, and the `lakehouse` external
-// location over the bucket neon.ts declares. The managed storage root is
-// config (neon.ts), not an API object. Running it again changes nothing.
+// location over the bucket release.ts declares. The managed storage root is
+// config (release.ts), not an API object. Running it again changes nothing.
 //
 // Usage: bun scripts/storage-seed.ts <neon-branch>
 //
@@ -20,7 +20,7 @@
 // a preview never vends staging's keys.
 
 import { execFileSync } from "node:child_process";
-import { LAKEHOUSE_BUCKET, STORAGE_CREDENTIAL, TENANT, vending } from "../neon.ts";
+import { LAKEHOUSE_BUCKET, STORAGE_CREDENTIAL, TENANT, vending } from "../release.ts";
 
 export const SEED_ACCOUNT = "uc-storage-seed";
 export const EXTERNAL_LOCATION = LAKEHOUSE_BUCKET;

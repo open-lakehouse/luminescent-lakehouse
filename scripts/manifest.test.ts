@@ -1,8 +1,9 @@
 // The release manifest: `bun test ./scripts` (`just tooling-test`).
 
 import { describe, expect, test } from "bun:test";
-import config, { NO_OAUTH_RESOURCE, TENANT } from "../neon.ts";
-import { type Asset, buildManifest, listed, type ManifestInput, sums } from "./manifest.ts";
+import { NO_OAUTH_RESOURCE, release, TENANT } from "../release.ts";
+import { join } from "node:path";
+import { type Asset, buildManifest, functionFacts, listed, type ManifestInput, sums } from "./manifest.ts";
 
 const asset = (name: string): Asset => ({ name, sha256: "ab".repeat(32), size: 1 });
 
@@ -118,14 +119,15 @@ describe("buildManifest", () => {
     expect(m.functions.headwaters?.oauthResource).toBe("https://headwaters.example");
   });
 
-  test("covers every function neon.ts deploys", () => {
-    const slugs = Object.keys(config.functions ?? {});
+  test("covers every function release.ts ships, and its buckets", () => {
+    const slugs = Object.keys(release.functions);
     const assets = slugs.map((s) => asset(`${s}-1.2.3-linux-arm64.zip`));
     const facts = Object.fromEntries(slugs.map((s) => [s, { secrets: [], database: "neondb", migrate: false }]));
     const m = buildManifest(
       input({
-        functions: config.functions as ManifestInput["functions"],
-        triggers: (config.triggers ?? {}) as ManifestInput["triggers"],
+        functions: release.functions,
+        triggers: release.triggers,
+        buckets: release.buckets,
         resources: TENANT.resources,
         internal: NO_OAUTH_RESOURCE,
         facts,
@@ -134,6 +136,63 @@ describe("buildManifest", () => {
     );
     expect(Object.keys(m.functions)).toEqual(slugs);
     expect(m.functions.headwaters?.triggers).toHaveProperty("headwaters-projection");
+    expect(m.buckets).toEqual({ lakehouse: {} });
+  });
+
+  test("a caller's secret on another function is listed only while the caller ships and lists it", () => {
+    const m = buildManifest(
+      input({
+        functions: { headwaters: {}, unitycatalog: {}, authz: {} },
+        internal: new Set(["authz"]),
+        facts: {
+          headwaters: { secrets: [], database: "neondb", migrate: true },
+          unitycatalog: { secrets: ["UC_SERVER_KEK", "AUTHZ_TOKEN_UNITYCATALOG"], database: "unitycatalog", migrate: true },
+          authz: {
+            secrets: [
+              "AUTHZ_TOKEN_UNITYCATALOG@unitycatalog",
+              // Ships, but doesn't ask authz.
+              "AUTHZ_TOKEN_HEADWATERS@headwaters",
+              // Not shipped.
+              "AUTHZ_TOKEN_OPENSHARING@opensharing",
+              "PLAIN",
+            ],
+            database: "neondb",
+            migrate: true,
+          },
+        },
+        assets: [
+          asset("headwaters-1.2.3-linux-arm64.zip"),
+          asset("unitycatalog-1.2.3-linux-arm64.zip"),
+          asset("authz-1.2.3-linux-arm64.zip"),
+        ],
+      }),
+    );
+    expect(m.functions.authz?.secrets).toEqual(["AUTHZ_TOKEN_UNITYCATALOG", "PLAIN"]);
+    expect(m.functions.unitycatalog?.secrets).toEqual(["UC_SERVER_KEK", "AUTHZ_TOKEN_UNITYCATALOG"]);
+  });
+
+  test("this release's secrets name no function it doesn't ship (scripts/function.sh)", () => {
+    process.chdir(join(import.meta.dir, ".."));
+    const slugs = Object.keys(release.functions);
+    const facts = Object.fromEntries(slugs.map((s) => [s, functionFacts(s)]));
+    const m = buildManifest(
+      input({
+        functions: release.functions,
+        triggers: release.triggers,
+        resources: TENANT.resources,
+        internal: NO_OAUTH_RESOURCE,
+        facts,
+        assets: slugs.map((s) => asset(`${s}-1.2.3-linux-arm64.zip`)),
+      }),
+    );
+    expect(m.functions.authz?.secrets).toEqual(["AUTHZ_TOKEN_UNITYCATALOG"]);
+    for (const f of Object.values(m.functions)) {
+      for (const secret of f.secrets) expect(secret).not.toContain("@");
+    }
+  });
+
+  test("no buckets is an empty map", () => {
+    expect(buildManifest(input()).buckets).toEqual({});
   });
 });
 

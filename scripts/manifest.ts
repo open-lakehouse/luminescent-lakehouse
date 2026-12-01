@@ -2,16 +2,18 @@
 // about each function the release ships, next to the assets themselves
 // (docs/deployment.md, "Release assets"). Each fact has one source:
 //
-// - neon.ts: the functions, their `env` and triggers;
-// - `TENANT.resources` in neon.ts: each function's OAuth resource, except
+// - release.ts: the functions, their `env` and triggers, the buckets;
+// - `TENANT.resources` in release.ts: each function's OAuth resource, except
 //   for `NO_OAUTH_RESOURCE` (those only other functions call, and those on
 //   their own bearer tokens);
 // - scripts/function.sh: its secrets, its database, whether it migrates;
+// - the checked-out commit (`git rev-parse HEAD`, else GITHUB_SHA);
 // - the root Cargo.toml: the upstream pins the release was built from;
 // - the assets in the directory: their names and sha256.
 //
 // Usage: bun scripts/manifest.ts <version> <assets-dir>
-// (`just release-assets`, deploy.yml's release job). Needs `bun install`.
+// (`just release-assets`, deploy.yml's release job, and neon-deploy.yml's
+// deploy, which deploys the release built from its commit).
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -33,7 +35,11 @@ export interface Asset {
 
 /** What scripts/function.sh says about a function. */
 export interface FunctionFacts {
-  /** Env vars set once per branch, never in neon.ts. */
+  /**
+   * Env vars set once per branch, never in release.ts. `NAME@fn` is `fn`'s
+   * own secret, set on this function too (authz's per-caller tokens): the
+   * manifest lists it only while `fn` ships and lists `NAME` itself.
+   */
   secrets: string[];
   /** The database it lives in on the branch; created when missing. */
   database: string;
@@ -45,15 +51,15 @@ export interface ManifestFunction extends FunctionFacts {
   name?: string;
   /** The zipped `dist/` that `neon deploy` ships, unbundled. */
   asset: Asset;
-  /** Non-secret env, as neon.ts deploys it. */
+  /** Non-secret env, as release.ts deploys it. */
   env: Record<string, string>;
   /**
    * The `aud` of the tokens it accepts. Absent for a function with no OAuth
-   * resource (neon.ts's `NO_OAUTH_RESOURCE`: `authz`, which only the other
-   * functions call, and `workgraph`, on its own tokens).
+   * resource (release.ts's `NO_OAUTH_RESOURCE`: `authz`, which only the
+   * other functions call).
    */
   oauthResource?: string;
-  /** neon.ts's triggers that call it, by name. */
+  /** release.ts's triggers that call it, by name. */
   triggers: Record<string, unknown>;
 }
 
@@ -64,7 +70,9 @@ export interface Manifest {
   /** The service crates the addons and migrations are built from. */
   upstreams: Record<string, { git: string; rev: string; package?: string }>;
   functions: Record<string, ManifestFunction>;
-  /** `luminescent-<version>-<target>.tar.gz`: luminescent-migrate and luminescent-admin, by target. */
+  /** The buckets the functions need on every branch, as `@neon/config` declares them. */
+  buckets: Record<string, Record<string, unknown>>;
+  /** `luminescent-<version>-<target>.tar.gz`: luminescent, luminescent-migrate and luminescent-admin, by target. */
   cli: Record<string, Asset>;
   /** `luminescent-web-<version>.tar.gz`: the self-hostable auth pages. */
   web?: Asset;
@@ -84,8 +92,9 @@ export interface ManifestInput {
   commit?: string;
   functions: Record<string, NeonFunction>;
   triggers: Record<string, NeonTrigger>;
+  buckets?: Record<string, Record<string, unknown>>;
   resources: Record<string, string>;
-  /** neon.ts's `NO_OAUTH_RESOURCE`. */
+  /** release.ts's `NO_OAUTH_RESOURCE`. */
   internal: ReadonlySet<string>;
   facts: Record<string, FunctionFacts>;
   /** The root Cargo.toml's `[workspace.dependencies]`. */
@@ -111,13 +120,14 @@ export function buildManifest(input: ManifestInput): Manifest {
     if (!facts) throw new Error(`scripts/function.sh has nothing for function '${slug}'`);
     const oauthResource = input.resources[slug];
     if (!oauthResource && !input.internal.has(slug)) {
-      throw new Error(`TENANT.resources has no OAuth resource for '${slug}' (neon.ts)`);
+      throw new Error(`TENANT.resources has no OAuth resource for '${slug}' (release.ts)`);
     }
     functions[slug] = {
       ...(fn.name ? { name: fn.name } : {}),
       asset,
       env: fn.env ?? {},
       ...facts,
+      secrets: shippedSecrets(facts.secrets, input),
       ...(oauthResource ? { oauthResource } : {}),
       triggers: Object.fromEntries(
         Object.entries(input.triggers).filter(([, t]) => t.function === slug),
@@ -145,9 +155,23 @@ export function buildManifest(input: ManifestInput): Manifest {
     ...(input.commit ? { commit: input.commit } : {}),
     upstreams,
     functions,
+    buckets: input.buckets ?? {},
     cli,
     ...(web ? { web } : {}),
   };
+}
+
+/**
+ * `secrets`, with each `NAME@fn` kept as `NAME` only while the release ships
+ * `fn` and `fn` lists `NAME` itself: authz's token for a caller that isn't
+ * shipped, or doesn't call it yet, is no secret of this release.
+ */
+function shippedSecrets(secrets: string[], input: ManifestInput): string[] {
+  return secrets.flatMap((secret) => {
+    const [name, owner] = secret.split("@") as [string, string | undefined];
+    if (owner === undefined) return [secret];
+    return owner in input.functions && input.facts[owner]?.secrets.includes(name) ? [name] : [];
+  });
 }
 
 /** Every asset the manifest names. */
@@ -173,7 +197,17 @@ function readAssets(dir: string, except: string[]): Asset[] {
     });
 }
 
-function functionFacts(slug: string): FunctionFacts {
+/** `git rev-parse HEAD`, or nothing outside a checkout. */
+function gitHead(): string | undefined {
+  try {
+    return execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return undefined;
+  }
+}
+
+/** What scripts/function.sh says about `slug` (run from the repository root). */
+export function functionFacts(slug: string): FunctionFacts {
   const out = execFileSync(
     "bash",
     ["-c", 'source scripts/function.sh "$1" && printf "%s\\n%s\\n%s" "$SECRETS" "$DATABASE" "$NEEDS_PG"', "_", slug],
@@ -191,22 +225,31 @@ if (import.meta.main) {
     process.exit(2);
   }
   process.chdir(join(import.meta.dir, ".."));
-  const { default: config, TENANT, NO_OAUTH_RESOURCE } = await import("../neon.ts");
+  const { release, TENANT, NO_OAUTH_RESOURCE } = await import("../release.ts");
   const cargo = Bun.TOML.parse(readFileSync("Cargo.toml", "utf8")) as {
     workspace?: { dependencies?: Record<string, unknown> };
   };
-  const functions = (config.functions ?? {}) as Record<string, NeonFunction>;
-  const commit =
-    process.env.GITHUB_SHA ?? execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  const functions = release.functions as Record<string, NeonFunction>;
+  // The checked-out commit: what the CLI built from the same checkout records
+  // (crates/migrate/build.rs), which `luminescent migrate` compares. Not
+  // GITHUB_SHA first, which a run checking out another commit (production.yml
+  // promoting a staged one) doesn't move.
+  const commit = gitHead() ?? process.env.GITHUB_SHA;
   const assets = readAssets(dir, [MANIFEST, SUMS]);
+  const facts = Object.fromEntries(Object.keys(functions).map((slug) => [slug, functionFacts(slug)]));
+  // A `NAME@fn` naming no function in scripts/function.sh is a typo there.
+  for (const owner of new Set(Object.values(facts).flatMap((f) => f.secrets.flatMap((x) => x.split("@").slice(1))))) {
+    functionFacts(owner);
+  }
   const manifest = buildManifest({
     version,
     commit,
     functions,
-    triggers: (config.triggers ?? {}) as Record<string, NeonTrigger>,
+    triggers: release.triggers as Record<string, NeonTrigger>,
+    buckets: release.buckets,
     resources: TENANT.resources,
     internal: NO_OAUTH_RESOURCE,
-    facts: Object.fromEntries(Object.keys(functions).map((slug) => [slug, functionFacts(slug)])),
+    facts,
     dependencies: cargo.workspace?.dependencies ?? {},
     assets,
   });
