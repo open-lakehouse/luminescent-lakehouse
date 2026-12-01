@@ -1,4 +1,6 @@
-//! The `authz` schema: the permission data the functions on a branch share,
+//! The `luminescent` CLI, which deploys a lakehouse release to a Neon branch
+//! ([`deploy`]: `init`, `fetch`, `migrate`, `auth-setup`, `secrets check`), and
+//! the `authz` schema: the permission data the functions on a branch share,
 //! its migrations, and the operations of `luminescent-admin`.
 //!
 //! The schema lives in the branch's main database next to Neon Auth's
@@ -16,16 +18,22 @@
 // The operations, in a crate of their own so the desktop links them too.
 pub use luminescent_authz_admin::{admin, api_key};
 
+pub mod auth_setup;
 pub mod branch;
 pub mod cli;
 pub mod config;
+pub mod deploy;
+pub mod init;
 pub mod manifest;
+pub mod migrate_branch;
+pub mod neon_ops;
 pub mod release;
 pub mod render;
+pub mod secrets;
 
 /// The env release (`v*`) this binary was built for: the root Cargo.toml's
-/// `luminescent-lakehouse` version, without the `v`. Every binary's
-/// `--version` reports it.
+/// `luminescent-lakehouse` version, without the `v`. `luminescent init` pins
+/// it, and every binary's `--version` reports it.
 pub const RELEASE: &str = env!("LUMINESCENT_RELEASE");
 
 /// [`RELEASE`] as the tag names it (`v0.0.6`), for `--version`.

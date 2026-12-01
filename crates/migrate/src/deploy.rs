@@ -1,0 +1,494 @@
+//! `luminescent deploy <branch>`: deploy the pinned release to a Neon branch.
+//!
+//! 1. `fetch`: the release into `.luminescent/`, and `lakehouse.ts`;
+//! 2. the branch, created when missing (from its rule's `parent`, with its
+//!    `ttl`), owned by trestle's annotation;
+//! 3. `migrate`: `authz`, then each service's schema;
+//! 4. `neon deploy --update-existing` of the repository's neon.ts;
+//! 5. `auth-setup`: the branch's Neon Auth;
+//! 6. `secrets check` (a warning here: the functions that need them fail
+//!    their health check below);
+//! 7. `GET /health` of each deployed function.
+//!
+//! Each step is idempotent, so a failed deploy is retried by running it again.
+
+use std::path::Path;
+use std::time::Duration;
+
+use anyhow::{Context, bail};
+use async_trait::async_trait;
+use olai_stack_runtime::neon::{self, NeonControl, NeonError};
+
+use crate::config::Config;
+use crate::migrate_branch::{ServiceMigrator, migrate_branch};
+use crate::neon_ops::NeonOps;
+use crate::release::{Fetched, Got, ReleaseSource, fetch};
+
+/// Checks a function's health.
+#[async_trait]
+pub trait Prober: Send + Sync {
+    /// `GET <url>/health`, retried while the function starts.
+    async fn healthy(&self, slug: &str, url: &str) -> anyhow::Result<()>;
+}
+
+/// [`Prober`] over HTTP: five tries, five seconds apart, a minute each.
+pub struct HttpProber {
+    client: reqwest::Client,
+    tries: u32,
+    delay: Duration,
+}
+
+impl HttpProber {
+    pub fn new() -> anyhow::Result<Self> {
+        Ok(HttpProber {
+            client: reqwest::Client::builder()
+                .timeout(Duration::from_secs(60))
+                .build()?,
+            tries: 6,
+            delay: Duration::from_secs(5),
+        })
+    }
+}
+
+#[async_trait]
+impl Prober for HttpProber {
+    async fn healthy(&self, slug: &str, url: &str) -> anyhow::Result<()> {
+        let url = format!("{}/health", url.trim_end_matches('/'));
+        let mut last = String::new();
+        for attempt in 0..self.tries {
+            if attempt > 0 {
+                tokio::time::sleep(self.delay).await;
+            }
+            match self.client.get(&url).send().await {
+                Ok(r) if r.status().is_success() => return Ok(()),
+                Ok(r) => last = r.status().to_string(),
+                Err(e) => last = e.to_string(),
+            }
+        }
+        bail!("{slug}: GET {url}: {last}")
+    }
+}
+
+/// What `deploy` drives.
+pub struct Deps<'a> {
+    pub neon: &'a dyn NeonControl,
+    pub ops: &'a dyn NeonOps,
+    pub migrator: &'a dyn ServiceMigrator,
+    pub release: &'a dyn ReleaseSource,
+    pub prober: &'a dyn Prober,
+}
+
+/// `deploy`'s options.
+#[derive(Clone, Debug, Default)]
+pub struct Options<'a> {
+    /// Locally built `dist/`s, in place of the release's.
+    pub bundles: Option<&'a Path>,
+    /// The parent a missing branch is created from, over its rule's.
+    pub parent: Option<&'a str>,
+}
+
+/// A step `deploy` took, in order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Step {
+    Fetched,
+    CreatedBranch { parent: Option<String> },
+    Migrated,
+    Deployed { allow_protected: bool },
+    AuthSetup { changes: usize },
+    SecretsMissing(usize),
+    Healthy(String),
+}
+
+/// Deploy `config`'s release to the branch `name` of `project`, from the deploy
+/// repository at `root`.
+pub async fn deploy(
+    deps: &Deps<'_>,
+    root: &Path,
+    project: &str,
+    name: &str,
+    config: &Config,
+    options: &Options<'_>,
+) -> anyhow::Result<Vec<Step>> {
+    let mut steps = Vec::new();
+    if !["neon.ts", "neon.mts", "neon.js", "neon.mjs"]
+        .iter()
+        .any(|f| root.join(f).is_file())
+    {
+        bail!(
+            "{} has no neon.ts (`luminescent init` writes one)",
+            root.display()
+        );
+    }
+
+    println!(
+        "→ fetching release v{} from {}",
+        config.release.version(),
+        deps.release.describe()
+    );
+    let (fetched, got) = fetch(root, config, deps.release, options.bundles).await?;
+    for (slug, how) in &got {
+        let how = match how {
+            Got::Downloaded => "downloaded",
+            Got::Cached => "cached",
+            Got::Local => "local bundle",
+        };
+        println!("  {slug}: {how} ({})", fetched.sources[slug]);
+    }
+    steps.push(Step::Fetched);
+
+    let branch = match neon::find_branch(deps.neon, project, name).await {
+        Ok(b) => b,
+        Err(NeonError::NoSuchBranch(_)) => {
+            let treatment = crate::branch::treatment(config, name, false);
+            let parent = options
+                .parent
+                .map(str::to_owned)
+                .or(treatment.parent.clone());
+            let expires = treatment.ttl.map(neon::expires_in);
+            println!(
+                "→ creating branch {name} from {}{}",
+                parent.as_deref().unwrap_or("the default branch"),
+                expires
+                    .as_deref()
+                    .map(|e| format!(", expiring {e}"))
+                    .unwrap_or_default()
+            );
+            let b = neon::create_owned_branch(
+                deps.neon,
+                project,
+                name,
+                parent.as_deref(),
+                expires,
+                None,
+            )
+            .await
+            .with_context(|| format!("creating branch {name}"))?;
+            steps.push(Step::CreatedBranch { parent });
+            b
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let treatment = crate::branch::treatment(config, &branch.name, branch.default);
+
+    migrate_branch(
+        deps.neon,
+        deps.migrator,
+        project,
+        &branch.name,
+        branch.default,
+        config,
+        &fetched.manifest,
+    )
+    .await?;
+    steps.push(Step::Migrated);
+
+    println!("→ neon deploy to {}", branch.name);
+    deps.ops
+        .deploy(project, &branch.name, root, treatment.protected)
+        .await?;
+    steps.push(Step::Deployed {
+        allow_protected: treatment.protected,
+    });
+
+    let changes = crate::auth_setup::auth_setup(
+        deps.ops,
+        project,
+        &branch.name,
+        branch.default,
+        config,
+        &fetched.manifest,
+    )
+    .await?;
+    steps.push(Step::AuthSetup { changes });
+
+    let missing =
+        crate::secrets::check(deps.ops, project, &branch.name, config, &fetched.manifest).await?;
+    let required = missing.iter().filter(|m| !m.optional).count();
+    if !missing.is_empty() {
+        crate::secrets::report(&missing, project, &branch.name, |slug| {
+            source(root, &fetched, slug)
+        });
+    }
+    steps.push(Step::SecretsMissing(required));
+
+    let deployed = deps.neon.functions(project, &branch.name).await?;
+    for slug in config.deployed(&fetched.manifest)? {
+        let function = deployed.iter().find(|f| f.slug == slug).with_context(|| {
+            format!(
+                "{slug} isn't deployed on {} after `neon deploy`",
+                branch.name
+            )
+        })?;
+        deps.prober
+            .healthy(slug, &function.invocation_url)
+            .await
+            .with_context(|| {
+                if required > 0 {
+                    "unhealthy, and secrets are missing (above)".to_owned()
+                } else {
+                    "unhealthy".to_owned()
+                }
+            })?;
+        println!("  {slug}: healthy ({})", function.invocation_url);
+        steps.push(Step::Healthy(slug.to_owned()));
+    }
+    println!(
+        "→ deployed v{} to {}",
+        fetched.manifest.version, branch.name
+    );
+    Ok(steps)
+}
+
+/// The function `slug`'s source in the deploy repository, for printed commands.
+pub fn source(root: &Path, fetched: &Fetched, slug: &str) -> std::path::PathBuf {
+    let path = fetched
+        .source(root, slug)
+        .unwrap_or_else(|| fetched.dir.join("dist").join(slug));
+    path.strip_prefix(root)
+        .map(Path::to_path_buf)
+        .unwrap_or(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use olai_stack_runtime::neon::{FakeNeon, NeonCall};
+
+    use super::*;
+    use crate::neon_ops::fake::{FakeOps, OpsCall};
+    use crate::release::tests::release;
+
+    #[derive(Default)]
+    struct Recorder(Mutex<Vec<String>>);
+
+    #[async_trait]
+    impl ServiceMigrator for Recorder {
+        async fn migrate(&self, url: &str, args: &[&str]) -> anyhow::Result<()> {
+            assert!(!url.contains("-pooler"), "a direct URL: {url}");
+            assert!(url.contains("/neondb"), "the main database: {url}");
+            self.0.lock().unwrap().push(args.join(" "));
+            Ok(())
+        }
+    }
+
+    #[derive(Default)]
+    struct Probes(Mutex<Vec<String>>);
+
+    #[async_trait]
+    impl Prober for Probes {
+        async fn healthy(&self, slug: &str, _url: &str) -> anyhow::Result<()> {
+            self.0.lock().unwrap().push(slug.to_owned());
+            Ok(())
+        }
+    }
+
+    const SLUGS: [&str; 4] = ["headwaters", "authz", "unitycatalog", "workgraph"];
+
+    fn config() -> Config {
+        Config::parse(
+            r#"
+schema = 1
+[release]
+version = "1.2.3"
+[web]
+origin = "https://pages.example.com"
+[function.unitycatalog]
+optional_secrets = ["NEON_API_KEY"]
+[[branches]]
+match = "@default"
+protected = true
+[[branches]]
+match = "preview/*"
+parent = "staging"
+ttl = "7d"
+authz_reset = "legacy"
+"#,
+        )
+        .unwrap()
+    }
+
+    fn repo() -> tempfile::TempDir {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("neon.ts"), "export default {};\n").unwrap();
+        root
+    }
+
+    #[tokio::test]
+    async fn creates_migrates_deploys_and_is_idempotent() {
+        let root = repo();
+        let neon = Arc::new(FakeNeon::new("p"));
+        neon.create_branch(
+            "p",
+            &olai_stack_runtime::neon::CreateBranch {
+                name: "staging".into(),
+                parent: None,
+                expires_at: None,
+                annotations: Default::default(),
+            },
+        )
+        .await
+        .unwrap();
+        let ops = FakeOps::new(neon.clone(), &SLUGS);
+        let migrator = Recorder::default();
+        let probes = Probes::default();
+        let rel = release("1.2.3", &SLUGS);
+        let deps = Deps {
+            neon: neon.as_ref(),
+            ops: &ops,
+            migrator: &migrator,
+            release: &rel,
+            prober: &probes,
+        };
+        let config = config();
+
+        let steps = deploy(
+            &deps,
+            root.path(),
+            "p",
+            "preview/pr-7",
+            &config,
+            &Options::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            steps,
+            [
+                Step::Fetched,
+                Step::CreatedBranch {
+                    parent: Some("staging".into())
+                },
+                Step::Migrated,
+                Step::Deployed {
+                    allow_protected: false
+                },
+                Step::AuthSetup { changes: 4 },
+                // FakeOps deploys with no env: UC's KEK and token, authz's
+                // and workgraph's.
+                Step::SecretsMissing(9),
+                Step::Healthy("authz".into()),
+                Step::Healthy("headwaters".into()),
+                Step::Healthy("unitycatalog".into()),
+                Step::Healthy("workgraph".into()),
+            ]
+        );
+        // authz first (reset-legacy on a preview), then each service, and the
+        // databases they live in created on the new branch.
+        assert_eq!(
+            *migrator.0.lock().unwrap(),
+            [
+                "authz --reset-legacy",
+                "headwaters",
+                "unitycatalog",
+                "workgraph"
+            ]
+        );
+        let preview = neon::find_branch(neon.as_ref(), "p", "preview/pr-7")
+            .await
+            .unwrap();
+        assert!(preview.is_owned());
+        assert!(preview.expires_at.is_some());
+        let created: Vec<_> = neon
+            .calls()
+            .into_iter()
+            .filter(|c| matches!(c, NeonCall::CreateDatabase(..) | NeonCall::CreateBranch(_)))
+            .collect();
+        assert_eq!(
+            created,
+            [
+                NeonCall::CreateBranch("staging".into()),
+                NeonCall::CreateBranch("preview/pr-7".into()),
+                NeonCall::CreateDatabase(preview.id.clone(), "unitycatalog".into()),
+                NeonCall::CreateDatabase(preview.id.clone(), "workgraph".into()),
+            ]
+        );
+
+        // Again: no branch or database created, Neon Auth up to date.
+        let calls = neon.calls().len();
+        let steps = deploy(
+            &deps,
+            root.path(),
+            "p",
+            "preview/pr-7",
+            &config,
+            &Options::default(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            !steps
+                .iter()
+                .any(|s| matches!(s, Step::CreatedBranch { .. }))
+        );
+        assert!(steps.contains(&Step::AuthSetup { changes: 0 }));
+        assert_eq!(neon.calls().len(), calls, "{:?}", &neon.calls()[calls..]);
+        assert_eq!(
+            ops.calls()
+                .iter()
+                .filter(|c| matches!(c, OpsCall::Deploy { .. }))
+                .count(),
+            2
+        );
+    }
+
+    #[tokio::test]
+    async fn the_default_branch_is_protected() {
+        let root = repo();
+        let neon = Arc::new(FakeNeon::new("p"));
+        let ops = FakeOps::new(neon.clone(), &["headwaters"]);
+        let migrator = Recorder::default();
+        let probes = Probes::default();
+        let rel = release("1.2.3", &["headwaters"]);
+        let deps = Deps {
+            neon: neon.as_ref(),
+            ops: &ops,
+            migrator: &migrator,
+            release: &rel,
+            prober: &probes,
+        };
+        let mut config = config();
+        config.function.clear();
+        let steps = deploy(
+            &deps,
+            root.path(),
+            "p",
+            "main",
+            &config,
+            &Options::default(),
+        )
+        .await
+        .unwrap();
+        assert!(steps.contains(&Step::Deployed {
+            allow_protected: true
+        }));
+        // The default branch migrates authz without resetting it.
+        assert_eq!(*migrator.0.lock().unwrap(), ["authz", "headwaters"]);
+    }
+
+    #[tokio::test]
+    async fn needs_a_neon_ts() {
+        let root = tempfile::tempdir().unwrap();
+        let neon = FakeNeon::new("p");
+        let ops = FakeOps::new(Arc::new(FakeNeon::new("p")), &[]);
+        let rel = release("1.2.3", &[]);
+        let deps = Deps {
+            neon: &neon,
+            ops: &ops,
+            migrator: &Recorder::default(),
+            release: &rel,
+            prober: &Probes::default(),
+        };
+        let e = deploy(
+            &deps,
+            root.path(),
+            "p",
+            "dev",
+            &config(),
+            &Options::default(),
+        )
+        .await
+        .unwrap_err();
+        assert!(e.to_string().contains("no neon.ts"), "{e}");
+    }
+}
