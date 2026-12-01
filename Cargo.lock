@@ -2928,7 +2928,7 @@ version = "0.0.2"
 
 [[package]]
 name = "luminescent-factory-packages"
-version = "0.0.3"
+version = "0.0.4"
 
 [[package]]
 name = "luminescent-lakehouse"

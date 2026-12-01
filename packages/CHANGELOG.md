@@ -10,6 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.4](https://github.com/open-lakehouse/luminescent-lakehouse/compare/factory-v0.0.3...factory-v0.0.4) - 2026-12-01
+
+### Added
+
+- *(factory)* create draft plans with create_plan and CreatePlan ([#297](https://github.com/open-lakehouse/luminescent-lakehouse/pull/297))
+- *(factory-ui)* approve and start a plan in one step ([#293](https://github.com/open-lakehouse/luminescent-lakehouse/pull/293))
+- *(factory)* give plans a lifecycle and approve them in one step ([#292](https://github.com/open-lakehouse/luminescent-lakehouse/pull/292))
+
 ## [0.0.3](https://github.com/open-lakehouse/luminescent-lakehouse/compare/factory-v0.0.2...factory-v0.0.3) - 2026-11-30
 
 ### Added
