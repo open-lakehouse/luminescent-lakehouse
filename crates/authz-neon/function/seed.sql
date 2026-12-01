@@ -4,16 +4,18 @@
 -- apply it; rerunning resets the fixture rows and leaves the rest alone.
 --
 -- A plain Postgres has no Neon Auth, so this creates a stand-in
--- `neon_auth."user"` with the columns the PDP reads (Neon Auth's layout, as in
--- crates/migrate/tests/authz.rs).
+-- `neon_auth."user"` with the columns the PDP reads, and the `neon_auth.account`
+-- every later `migrate` grants `authz_reader` on once `"user"` exists (Neon
+-- Auth's layout, as in crates/migrate/tests/authz.rs).
 
 BEGIN;
 
+-- Roles are the cluster's: catch a concurrent creation rather than check
+-- first (crates/migrate/tests/authz.rs, `once`).
 DO $$
 BEGIN
-    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'neon_auth') THEN
-        CREATE ROLE neon_auth NOLOGIN;
-    END IF;
+    CREATE ROLE neon_auth NOLOGIN;
+EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL;
 END
 $$;
 CREATE SCHEMA IF NOT EXISTS neon_auth AUTHORIZATION neon_auth;
@@ -25,6 +27,13 @@ CREATE TABLE IF NOT EXISTS neon_auth."user" (
     banned          bool,
     "banReason"     text,
     "banExpires"    timestamptz
+);
+CREATE TABLE IF NOT EXISTS neon_auth.account (
+    "userId"      uuid,
+    "providerId"  text,
+    "accountId"   text,
+    "accessToken" text,
+    password      text
 );
 
 -- Users: aaaaaaaa-…; service accounts: bbbbbbbb-…; groups: cccccccc-….
