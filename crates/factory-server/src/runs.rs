@@ -8,63 +8,12 @@ use buffa_types::google::protobuf::Timestamp;
 use factory_core::executor::{self, stage};
 use factory_core::{Error, Factory, Provenance, Result};
 use factory_proto::workgraph::v1 as wg;
-use serde::{Deserialize, Serialize};
 
-/// The event kind `StartExecution` records.
-pub const EXECUTE: &str = "execute";
 /// The event kind of an assessed amendment.
 pub const AMENDMENT: &str = "amendment";
 
-/// What `StartExecution` recorded: an approved revision and where to place
-/// it. The latest one is the graph's execution.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Execution {
-    pub revision: String,
-    /// The `PlacementChoice` as proto-JSON.
-    #[serde(default)]
-    pub choice: serde_json::Value,
-}
-
-impl Execution {
-    pub fn choice(&self) -> wg::PlacementChoice {
-        serde_json::from_value(self.choice.clone()).unwrap_or_default()
-    }
-}
-
-/// Record that the graph under `root` executes `revision` with `choice`.
-pub async fn start_execution(
-    factory: &Factory,
-    root: &str,
-    revision: &str,
-    choice: &wg::PlacementChoice,
-    provenance: &Provenance,
-) -> Result<()> {
-    let execution = Execution {
-        revision: revision.into(),
-        choice: serde_json::to_value(choice)?,
-    };
-    factory
-        .append_event(
-            root,
-            root,
-            EXECUTE,
-            serde_json::to_string(&execution)?,
-            provenance,
-        )
-        .await
-}
-
-/// The graph's execution, if it has one.
-pub async fn execution(factory: &Factory, root: &str) -> Result<Option<Execution>> {
-    Ok(factory
-        .events(root)
-        .await?
-        .into_iter()
-        .rev()
-        .find(|e| e.kind == EXECUTE)
-        .and_then(|e| serde_json::from_str(&e.detail).ok()))
-}
+/// An execution's record lives with the plan's lifecycle in factory-core.
+pub use factory_core::lifecycle::{EXECUTE, Execution, execution, start_execution};
 
 pub fn is_live(run: &wg::Run) -> bool {
     matches!(

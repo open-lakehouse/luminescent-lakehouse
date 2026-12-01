@@ -12,6 +12,11 @@
 //! behind its `service_fetch` proxy. Clients speak Connect, JSON or binary,
 //! at `/factory.v1.FactoryService/<Method>`.
 //!
+//! A plan's lifecycle (`SubmitPlan`, `ApprovePlan`, `ReturnPlan`,
+//! `AbandonPlan`, `GetPlanState`) is factory-core's ([`factory_core::lifecycle`]):
+//! `ApprovePlan` approves the submitted revision and records its execution in
+//! one call, so the inbox and plan review start a plan with one action.
+//!
 //! The run-driving RPCs (`StartPlanning`, `StartExecution`, `StartRun`,
 //! `CancelRun`, `RetryRun`, `ReportArtifact`) and the attention inbox only
 //! write records: an execution, a queued run, a canceled run, a resolution.
@@ -216,6 +221,9 @@ impl FactoryService for FactoryApi {
                                     .map(|run| v1::watch_graph_response::Change::Run(Box::new(run)))
                                     .or(change.attention.map(|item| {
                                         v1::watch_graph_response::Change::Attention(Box::new(item))
+                                    }))
+                                    .or(change.plan.map(|plan| {
+                                        v1::watch_graph_response::Change::Plan(Box::new(plan))
                                     })),
                                 ..Default::default()
                             };
@@ -581,6 +589,109 @@ impl FactoryService for FactoryApi {
         })
     }
 
+    async fn get_plan_state(
+        &self,
+        ctx: RequestContext,
+        req: ServiceRequest<'_, v1::GetPlanStateRequest>,
+    ) -> R<v1::GetPlanStateResponse> {
+        let req = req.to_owned_message();
+        self.check(&ctx, Action::Read, opt(&req.root))?;
+        let plan = self
+            .factory
+            .plan_state(required("root", &req.root)?)
+            .await
+            .map_err(error)?;
+        Response::ok(v1::GetPlanStateResponse {
+            plan: plan.into(),
+            ..Default::default()
+        })
+    }
+
+    async fn submit_plan(
+        &self,
+        ctx: RequestContext,
+        req: ServiceRequest<'_, v1::SubmitPlanRequest>,
+    ) -> R<v1::SubmitPlanResponse> {
+        let req = req.to_owned_message();
+        self.check(&ctx, Action::Submit, opt(&req.root))?;
+        let (plan, approval) = self
+            .factory
+            .submit_plan(required("root", &req.root)?, &req.note, &provenance(&ctx))
+            .await
+            .map_err(error)?;
+        Response::ok(v1::SubmitPlanResponse {
+            plan: plan.into(),
+            approval: approval.into(),
+            ..Default::default()
+        })
+    }
+
+    async fn approve_plan(
+        &self,
+        ctx: RequestContext,
+        req: ServiceRequest<'_, v1::ApprovePlanRequest>,
+    ) -> R<v1::ApprovePlanResponse> {
+        let req = req.to_owned_message();
+        self.check(&ctx, Action::Approve, opt(&req.root))?;
+        let choice = req.choice.into_option().unwrap_or_default();
+        let (plan, placements) = self
+            .factory
+            .approve_plan(
+                required("root", &req.root)?,
+                required("revision", &req.revision)?,
+                &choice,
+                &provenance(&ctx),
+            )
+            .await
+            .map_err(error)?;
+        Response::ok(v1::ApprovePlanResponse {
+            plan: plan.into(),
+            placements,
+            ..Default::default()
+        })
+    }
+
+    async fn return_plan(
+        &self,
+        ctx: RequestContext,
+        req: ServiceRequest<'_, v1::ReturnPlanRequest>,
+    ) -> R<v1::ReturnPlanResponse> {
+        let req = req.to_owned_message();
+        self.check(&ctx, Action::Approve, opt(&req.root))?;
+        let plan = self
+            .factory
+            .return_plan(
+                required("root", &req.root)?,
+                opt(&req.revision),
+                &req.notes,
+                &provenance(&ctx),
+            )
+            .await
+            .map_err(error)?;
+        Response::ok(v1::ReturnPlanResponse {
+            plan: plan.into(),
+            ..Default::default()
+        })
+    }
+
+    async fn abandon_plan(
+        &self,
+        ctx: RequestContext,
+        req: ServiceRequest<'_, v1::AbandonPlanRequest>,
+    ) -> R<v1::AbandonPlanResponse> {
+        let req = req.to_owned_message();
+        self.check(&ctx, Action::Administer, opt(&req.root))?;
+        let plan = self
+            .factory
+            .abandon_plan(required("root", &req.root)?, &req.reason, &provenance(&ctx))
+            .await
+            .map_err(error)?;
+        Response::ok(v1::AbandonPlanResponse {
+            plan: plan.into(),
+            ..Default::default()
+        })
+    }
+
     async fn list_profiles(
         &self,
         ctx: RequestContext,
@@ -679,15 +790,16 @@ impl FactoryService for FactoryApi {
                 problems.join("; ")
             )));
         }
-        runs::start_execution(
-            &self.factory,
-            root,
-            &req.revision,
-            &choice,
-            &provenance(&ctx),
-        )
-        .await
-        .map_err(error)?;
+        let by = provenance(&ctx);
+        runs::start_execution(&self.factory, root, &req.revision, &choice, &by)
+            .await
+            .map_err(error)?;
+        // A plan an older client approved with ApproveRevision starts here;
+        // an executing one is only re-placed.
+        self.factory
+            .started(root, &req.revision, &by)
+            .await
+            .map_err(error)?;
         Response::ok(v1::StartExecutionResponse {
             placements,
             ..Default::default()

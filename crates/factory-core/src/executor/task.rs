@@ -450,6 +450,7 @@ mod tests {
                 Action::Fail { reason } => format!("fail {reason}"),
                 Action::Retry { reason } => format!("retry {reason}"),
                 Action::SetState(any) => format!("state {}", any.type_url),
+                Action::SubmitPlan { .. } => "submit".into(),
             })
             .collect()
     }

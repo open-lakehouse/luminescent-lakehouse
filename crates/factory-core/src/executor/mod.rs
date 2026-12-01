@@ -11,9 +11,10 @@
 //!   (up to K rounds) → awaiting_merge.
 //! - [`gate::GateExecutor`] (`gate.v1`): no session; asks the condition's
 //!   evaluator until the gate opens.
-//! - [`plan::PlanExecutor`] (`plan.v1`): a planner session, then an
-//!   approval; then, while the plan executes, the finished task stages
-//!   reported back to it ([`report`]).
+//! - [`plan::PlanExecutor`] (`plan.v1`): a planner session that submits the
+//!   plan, gets a returned plan's notes and submits again; then, while the
+//!   plan executes, the finished task stages reported back to it
+//!   ([`report`]).
 //!
 //! Stalls are shared: a session that fails, goes missing, or goes idle
 //! without what its stage needs retries the run once (a new attempt), and
@@ -118,6 +119,9 @@ pub struct Observations {
     /// `Learning`s, oldest first, which its prompts quote. Empty for other
     /// nodes.
     pub annotations: Vec<wg::Annotation>,
+    /// The lifecycle of the run's plan ([`crate::lifecycle`]): what a
+    /// planning run submits, waits on and is returned with.
+    pub plan: wg::PlanState,
 }
 
 impl Observations {
@@ -129,6 +133,7 @@ impl Observations {
             attention: Vec::new(),
             inbox: Vec::new(),
             annotations: Vec::new(),
+            plan: wg::PlanState::default(),
         }
     }
 }
@@ -188,6 +193,11 @@ pub enum Action {
         kind: wg::AttentionKind,
         summary: String,
         step: Option<u32>,
+    },
+    /// Submit the run's plan for approval at its current revision, with
+    /// `note` for the reviewer ([`Factory::submit_plan`](crate::Factory::submit_plan)).
+    SubmitPlan {
+        note: String,
     },
     /// The run is complete; with `node_done`, so is its node.
     Complete {

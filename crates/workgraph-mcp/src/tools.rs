@@ -16,7 +16,7 @@ use factory_core::authz::Action;
 use factory_core::canonical::Indexed;
 use factory_core::schema::{self, LEARNING, RECONCILE_NOTE, short_kind};
 use factory_core::tool::{ToolCall, ToolHandler, ToolOutput, ToolSpec};
-use factory_core::{Error, Result, condition, payload};
+use factory_core::{Error, Result, condition, lifecycle, payload};
 use factory_proto::workgraph::v1 as wg;
 use serde_json::{Map, Value, json};
 
@@ -493,14 +493,20 @@ impl Builtin {
             .filter(|e| in_scope(&e.from) || in_scope(&e.to))
             .map(|e| json!({ "kind": e.kind, "from": e.from, "to": e.to }))
             .collect();
+        let plan = call.factory.plan_state(root).await?;
         let mut structured = json!({
             "root": root,
             "revision": state.revision,
             "approved_revision": state.approved,
             "drifted": state.drifted,
+            "phase": lifecycle::phase_name(lifecycle::phase(&plan)),
+            "submitted_revision": plan.submitted_revision,
             "items": nodes,
             "edges": edges,
         });
+        if lifecycle::phase(&plan) == wg::PlanPhase::PLAN_PHASE_RETURNED {
+            structured["returned_notes"] = plan.notes.clone().into();
+        }
         if let Some(u) = under {
             structured["under"] = u.into();
         }
@@ -839,43 +845,36 @@ impl Builtin {
         if let Some(note) = opt_str(&call.arguments, "note") {
             Self::note(&call, &root, note.to_owned()).await?;
         }
-        // A planning run (`plan.v1`) asks for the approval itself once its
-        // session goes idle. Without one, or when a person is already asked,
-        // nobody else will, so ask here.
-        let planning = match call.caller.run.as_deref() {
-            Some(run) => call
-                .factory
-                .run(&root, run)
-                .await
-                .is_ok_and(|r| r.executor == factory_core::executor::plan::NAME),
-            None => false,
-        };
-        let asked = call
+        // An executing plan's changes are amendments, which the factory
+        // assesses itself: there's nothing to hand in.
+        let current = call.factory.plan_state(&root).await?;
+        if matches!(
+            lifecycle::phase(&current),
+            wg::PlanPhase::PLAN_PHASE_EXECUTING | wg::PlanPhase::PLAN_PHASE_DONE
+        ) {
+            return Ok(ToolOutput::json(json!({
+                "status": lifecycle::phase_name(lifecycle::phase(&current)),
+                "root": root,
+                "revision": revision,
+            }))
+            .with_text(format!(
+                "The plan {root} is approved and {}: changes to it are amendments, which the \
+                 factory assesses as they're made. There's nothing to submit.",
+                lifecycle::phase_name(lifecycle::phase(&current))
+            )));
+        }
+        // Submitting again unchanged keeps the open approval item; a
+        // planning run (`plan.v1`) submits on its own once its session is
+        // idle, the same way.
+        let (_, item) = call
             .factory
-            .attention(Some(&root), false)
-            .await?
-            .iter()
-            .any(|a| {
-                a.node == root
-                    && a.kind.as_known() == Some(wg::AttentionKind::ATTENTION_KIND_APPROVAL)
-            });
-        let attention = if planning || asked {
-            None
-        } else {
-            let item = call
-                .factory
-                .raise_attention(
-                    wg::Attention {
-                        kind: wg::AttentionKind::ATTENTION_KIND_APPROVAL.into(),
-                        node: root.clone(),
-                        summary: format!("Review the plan at revision {revision}"),
-                        ..Default::default()
-                    },
-                    &call.caller.provenance(),
-                )
-                .await?;
-            Some(item.r#ref)
-        };
+            .submit_plan(
+                &root,
+                opt_str(&call.arguments, "note").unwrap_or_default(),
+                &call.caller.provenance(),
+            )
+            .await?;
+        let attention = Some(item.r#ref);
         let diff = crate::review::compact_diff(&call, &root, &state).await?;
         let text = render::submitted(&state, &diff, attention.as_deref(), call.client);
         Ok(ToolOutput::json(json!({

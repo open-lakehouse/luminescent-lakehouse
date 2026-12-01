@@ -363,11 +363,7 @@ async fn amendments_go_ahead_unless_they_need_a_person() {
         1,
         "and dispatched"
     );
-    assert!(
-        attention(f, &root, wg::AttentionKind::ATTENTION_KIND_APPROVAL)
-            .await
-            .is_empty()
-    );
+    assert!(amendments(f, &root).await.is_empty());
     assert!(
         f.events(&root)
             .await
@@ -380,7 +376,7 @@ async fn amendments_go_ahead_unless_they_need_a_person() {
     let elsewhere = add_task(f, &root, "Elsewhere", OTHER).await;
     let sibling = add_task(f, &root, "Sibling", REPO).await;
     r.pass().await.unwrap();
-    let approvals = attention(f, &root, wg::AttentionKind::ATTENTION_KIND_APPROVAL).await;
+    let approvals = amendments(f, &root).await;
     assert_eq!(approvals.len(), 1);
     assert!(
         approvals[0].summary.contains(OTHER),
@@ -404,13 +400,7 @@ async fn amendments_go_ahead_unless_they_need_a_person() {
     r.pass().await.unwrap();
     assert_eq!(run_of(f, &root, &a).await.stage, "in_review");
     r.pass().await.unwrap();
-    assert_eq!(
-        attention(f, &root, wg::AttentionKind::ATTENTION_KIND_APPROVAL)
-            .await
-            .len(),
-        1,
-        "asked once"
-    );
+    assert_eq!(amendments(f, &root).await.len(), 1, "asked once");
 
     f.resolve_attention(&approvals[0].r#ref, "accept", "", &who())
         .await
@@ -622,6 +612,15 @@ async fn a_host_without_the_harness_cant_run_it() {
 /// A plan with tasks, planned by a planner session (`sess-1`) that's now
 /// following it, approved and executing; the tasks' implementing sessions
 /// are `sess-2`, `sess-3`, ….
+/// The plan's amendment approvals, resolved or not: not its submission's.
+async fn amendments(f: &Factory, root: &str) -> Vec<wg::Attention> {
+    attention(f, root, wg::AttentionKind::ATTENTION_KIND_APPROVAL)
+        .await
+        .into_iter()
+        .filter(|a| !factory_core::lifecycle::is_submission(a, root))
+        .collect()
+}
+
 async fn planned(w: &World, titles: &[&str]) -> (String, Vec<String>, Reconciler) {
     let f = &w.factory;
     let root = plan(f).await;
@@ -869,12 +868,18 @@ async fn stage_reports_can_be_switched_off() {
     w.driver.turn("sess-1");
     w.driver.idle("sess-1");
     r.pass().await.unwrap();
+    // Submitted, it waits for the approval (a return would reach it), and
+    // is done once the plan runs.
+    assert_eq!(
+        planning_run(f, &root).await.state.as_known(),
+        Some(wg::RunState::RUN_STATE_WORKING)
+    );
+    execute(f, &root).await;
+    r.pass().await.unwrap();
     assert_eq!(
         planning_run(f, &root).await.state.as_known(),
         Some(wg::RunState::RUN_STATE_COMPLETED)
     );
-    execute(f, &root).await;
-    r.pass().await.unwrap();
     implement(&w, 1);
     r.pass().await.unwrap();
     r.pass().await.unwrap();
@@ -950,11 +955,7 @@ async fn an_update_to_a_waiting_task_is_accepted() {
         Some(state.revision.as_str()),
         "auto-approved"
     );
-    assert!(
-        attention(f, &root, wg::AttentionKind::ATTENTION_KIND_APPROVAL)
-            .await
-            .is_empty()
-    );
+    assert!(amendments(f, &root).await.is_empty());
     assert!(
         f.events(&root)
             .await
@@ -1000,7 +1001,7 @@ async fn an_update_to_another_repo_escalates() {
     r.pass().await.unwrap();
     let state = f.graph(&root).await.unwrap();
     assert_ne!(state.approved.as_deref(), Some(state.revision.as_str()));
-    let approvals = attention(f, &root, wg::AttentionKind::ATTENTION_KIND_APPROVAL).await;
+    let approvals = amendments(f, &root).await;
     assert_eq!(approvals.len(), 1);
     assert!(
         approvals[0].summary.contains(OTHER),
@@ -1271,11 +1272,7 @@ async fn an_accepted_draft_is_added_and_dispatched() {
     r.pass().await.unwrap();
     let state = f.graph(&root).await.unwrap();
     assert_eq!(state.approved.as_deref(), Some(state.revision.as_str()));
-    assert!(
-        attention(f, &root, wg::AttentionKind::ATTENTION_KIND_APPROVAL)
-            .await
-            .is_empty()
-    );
+    assert!(amendments(f, &root).await.is_empty());
     assert!(added_by(f, &root, &p).await.is_some(), "added once");
     assert_eq!(
         f.graph(&root).await.unwrap().graph.nodes.len(),
@@ -1361,7 +1358,7 @@ async fn a_draft_outside_the_plans_repos_asks_a_person() {
     r.pass().await.unwrap();
     r.pass().await.unwrap();
     let added = added_by(f, &root, &p).await.expect("added, unapproved");
-    let approvals = attention(f, &root, wg::AttentionKind::ATTENTION_KIND_APPROVAL).await;
+    let approvals = amendments(f, &root).await;
     assert_eq!(approvals.len(), 1);
     assert!(
         approvals[0].summary.contains(OTHER),
@@ -1437,7 +1434,7 @@ async fn a_declined_amendment_isnt_asked_again() {
 
     add_task(f, &root, "Elsewhere", OTHER).await;
     r.pass().await.unwrap();
-    let approvals = attention(f, &root, wg::AttentionKind::ATTENTION_KIND_APPROVAL).await;
+    let approvals = amendments(f, &root).await;
     assert_eq!(approvals.len(), 1);
     f.resolve_attention(&approvals[0].r#ref, "decline", "Not that repo.", &who())
         .await
@@ -1446,9 +1443,7 @@ async fn a_declined_amendment_isnt_asked_again() {
         r.pass().await.unwrap();
     }
     assert_eq!(
-        attention(f, &root, wg::AttentionKind::ATTENTION_KIND_APPROVAL)
-            .await
-            .len(),
+        amendments(f, &root).await.len(),
         1,
         "declined stays declined"
     );
@@ -1456,7 +1451,7 @@ async fn a_declined_amendment_isnt_asked_again() {
     // The plan changes again: the new revision is asked about.
     add_task(f, &root, "Sibling", REPO).await;
     r.pass().await.unwrap();
-    let approvals = attention(f, &root, wg::AttentionKind::ATTENTION_KIND_APPROVAL).await;
+    let approvals = amendments(f, &root).await;
     assert_eq!(approvals.len(), 2);
     assert_eq!(approvals.iter().filter(|a| !a.resolved).count(), 1);
 }

@@ -19,7 +19,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file factory/workgraph/v1/records.proto.
  */
 export const file_factory_workgraph_v1_records: GenFile = /*@__PURE__*/
-  fileDesc("CiJmYWN0b3J5L3dvcmtncmFwaC92MS9yZWNvcmRzLnByb3RvEhRmYWN0b3J5LndvcmtncmFwaC52MSLCAQoKQW5ub3RhdGlvbhILCgNyZWYYASABKAkSDAoEbm9kZRgCIAEoCRIMCgRraW5kGAMgASgJEiUKB3BheWxvYWQYBCABKAsyFC5nb29nbGUucHJvdG9idWYuQW55EjQKCnByb3ZlbmFuY2UYBSABKAsyIC5mYWN0b3J5LndvcmtncmFwaC52MS5Qcm92ZW5hbmNlEi4KCmNyZWF0ZWRfYXQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIiwKCExlYXJuaW5nEg4KBmxlc3NvbhgBIAEoCRIQCghldmlkZW5jZRgCIAMoCSIdCg1SZWNvbmNpbGVOb3RlEgwKBHRleHQYASABKAkiSgoNUmV2aWV3VmVyZGljdBILCgNydW4YASABKAkSDAoEc3RlcBgCIAEoDRIMCgRwYXNzGAMgASgIEhAKCGZpbmRpbmdzGAQgASgJIlYKD1Byb3Bvc2FsT3V0Y29tZRIRCglhdHRlbnRpb24YASABKAkSEAoIYWNjZXB0ZWQYAiABKAgSDQoFYWRkZWQYAyABKAkSDwoHY29tbWVudBgEIAEoCSI0Cg9EZWNpc2lvbk91dGNvbWUSDgoGb3B0aW9uGAEgASgJEhEKCXJhdGlvbmFsZRgCIAEoCSLCBgoDUnVuEgsKA3JlZhgBIAEoCRIMCgRub2RlGAIgASgJEg8KB2F0dGVtcHQYAyABKA0SLQoFc3RhdGUYBCABKA4yHi5mYWN0b3J5LndvcmtncmFwaC52MS5SdW5TdGF0ZRISCgpzZXNzaW9uX2lkGAUgASgJEjAKDGxlYXNlX2V4cGlyeRgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEwoLcHJvbXB0X25hbWUYByABKAkSFgoOcHJvbXB0X3ZlcnNpb24YCCABKAkSEAoIdHJhY2VfaWQYCSABKAkSLgoKY3JlYXRlZF9hdBgKIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKdXBkYXRlZF9hdBgLIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEAoIZXhlY3V0b3IYDCABKAkSDQoFc3RhZ2UYDSABKAkSEAoIcmV2aXNpb24YDiABKAkSKQoFc3RlcHMYDyADKAsyGi5mYWN0b3J5LndvcmtncmFwaC52MS5TdGVwEjEKCWFydGlmYWN0cxgQIAMoCzIeLmZhY3Rvcnkud29ya2dyYXBoLnYxLkFydGlmYWN0EhAKCGNvc3RfdXNkGBEgASgBEhQKDGxlYXNlX2hvbGRlchgSIAEoCRITCgtlbnZpcm9ubWVudBgTIAEoCRIPCgdwcm9maWxlGBQgASgJEg0KBWVycm9yGBUgASgJEiwKDmV4ZWN1dG9yX3N0YXRlGBYgASgLMhQuZ29vZ2xlLnByb3RvYnVmLkFueRIwCgd3YWl0aW5nGBcgASgLMh8uZmFjdG9yeS53b3JrZ3JhcGgudjEuUGxhY2VXYWl0EhcKD3JldHJ5X3JlcXVlc3RlZBgYIAEoCRIuCgVwYXVzZRgZIAEoCzIfLmZhY3Rvcnkud29ya2dyYXBoLnYxLlBhdXNlSW5mbxIuCgVpbmJveBgaIAEoCzIfLmZhY3Rvcnkud29ya2dyYXBoLnYxLkluYm94V2FpdBI0CgpsYXN0X2Vycm9yGBsgASgLMiAuZmFjdG9yeS53b3JrZ3JhcGgudjEuRHJpdmVFcnJvciKSAQoKRHJpdmVFcnJvchIPCgdtZXNzYWdlGAEgASgJEg0KBWNvdW50GAIgASgNEiwKCGZpcnN0X2F0GAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBImCgJhdBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDgoGcmFpc2VkGAUgASgIIkUKCUluYm94V2FpdBINCgVpdGVtcxgBIAMoCRIpCgVzaW5jZRgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAidgoJUGF1c2VJbmZvEg4KBnNpZ25hbBgBIAEoCRINCgVhY3RvchgCIAEoCRISCgpzZXNzaW9uX2lkGAMgASgJEiYKAmF0GAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIOCgZkZXRhaWwYBSABKAkiSwoJUGxhY2VXYWl0EhMKC2Vudmlyb25tZW50GAEgASgJEikKBXNpbmNlGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJ8Cg5QbGFubmVyUmVwb3J0cxIQCghyZXBvcnRlZBgBIAMoCRIPCgdwZW5kaW5nGAIgAygJEgwKBHN0ZXAYAyABKA0SDAoEdHVybhgEIAEoDRIrCgdzZW50X2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCrNAQoIUnVuU3RhdGUSGQoVUlVOX1NUQVRFX1VOU1BFQ0lGSUVEEAASFAoQUlVOX1NUQVRFX1FVRVVFRBABEhUKEVJVTl9TVEFURV9XT1JLSU5HEAISHAoYUlVOX1NUQVRFX0lOUFVUX1JFUVVJUkVEEAMSFwoTUlVOX1NUQVRFX0NPTVBMRVRFRBAEEhQKEFJVTl9TVEFURV9GQUlMRUQQBRIWChJSVU5fU1RBVEVfQ0FOQ0VMRUQQBhIUChBSVU5fU1RBVEVfUEFVU0VEEAdiBnByb3RvMw", [file_factory_workgraph_v1_execution, file_factory_workgraph_v1_graph, file_google_protobuf_any, file_google_protobuf_timestamp]);
+  fileDesc("CiJmYWN0b3J5L3dvcmtncmFwaC92MS9yZWNvcmRzLnByb3RvEhRmYWN0b3J5LndvcmtncmFwaC52MSLCAQoKQW5ub3RhdGlvbhILCgNyZWYYASABKAkSDAoEbm9kZRgCIAEoCRIMCgRraW5kGAMgASgJEiUKB3BheWxvYWQYBCABKAsyFC5nb29nbGUucHJvdG9idWYuQW55EjQKCnByb3ZlbmFuY2UYBSABKAsyIC5mYWN0b3J5LndvcmtncmFwaC52MS5Qcm92ZW5hbmNlEi4KCmNyZWF0ZWRfYXQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIiwKCExlYXJuaW5nEg4KBmxlc3NvbhgBIAEoCRIQCghldmlkZW5jZRgCIAMoCSIdCg1SZWNvbmNpbGVOb3RlEgwKBHRleHQYASABKAkiSgoNUmV2aWV3VmVyZGljdBILCgNydW4YASABKAkSDAoEc3RlcBgCIAEoDRIMCgRwYXNzGAMgASgIEhAKCGZpbmRpbmdzGAQgASgJIlYKD1Byb3Bvc2FsT3V0Y29tZRIRCglhdHRlbnRpb24YASABKAkSEAoIYWNjZXB0ZWQYAiABKAgSDQoFYWRkZWQYAyABKAkSDwoHY29tbWVudBgEIAEoCSI0Cg9EZWNpc2lvbk91dGNvbWUSDgoGb3B0aW9uGAEgASgJEhEKCXJhdGlvbmFsZRgCIAEoCSLCBgoDUnVuEgsKA3JlZhgBIAEoCRIMCgRub2RlGAIgASgJEg8KB2F0dGVtcHQYAyABKA0SLQoFc3RhdGUYBCABKA4yHi5mYWN0b3J5LndvcmtncmFwaC52MS5SdW5TdGF0ZRISCgpzZXNzaW9uX2lkGAUgASgJEjAKDGxlYXNlX2V4cGlyeRgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEwoLcHJvbXB0X25hbWUYByABKAkSFgoOcHJvbXB0X3ZlcnNpb24YCCABKAkSEAoIdHJhY2VfaWQYCSABKAkSLgoKY3JlYXRlZF9hdBgKIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKdXBkYXRlZF9hdBgLIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEAoIZXhlY3V0b3IYDCABKAkSDQoFc3RhZ2UYDSABKAkSEAoIcmV2aXNpb24YDiABKAkSKQoFc3RlcHMYDyADKAsyGi5mYWN0b3J5LndvcmtncmFwaC52MS5TdGVwEjEKCWFydGlmYWN0cxgQIAMoCzIeLmZhY3Rvcnkud29ya2dyYXBoLnYxLkFydGlmYWN0EhAKCGNvc3RfdXNkGBEgASgBEhQKDGxlYXNlX2hvbGRlchgSIAEoCRITCgtlbnZpcm9ubWVudBgTIAEoCRIPCgdwcm9maWxlGBQgASgJEg0KBWVycm9yGBUgASgJEiwKDmV4ZWN1dG9yX3N0YXRlGBYgASgLMhQuZ29vZ2xlLnByb3RvYnVmLkFueRIwCgd3YWl0aW5nGBcgASgLMh8uZmFjdG9yeS53b3JrZ3JhcGgudjEuUGxhY2VXYWl0EhcKD3JldHJ5X3JlcXVlc3RlZBgYIAEoCRIuCgVwYXVzZRgZIAEoCzIfLmZhY3Rvcnkud29ya2dyYXBoLnYxLlBhdXNlSW5mbxIuCgVpbmJveBgaIAEoCzIfLmZhY3Rvcnkud29ya2dyYXBoLnYxLkluYm94V2FpdBI0CgpsYXN0X2Vycm9yGBsgASgLMiAuZmFjdG9yeS53b3JrZ3JhcGgudjEuRHJpdmVFcnJvciKSAQoKRHJpdmVFcnJvchIPCgdtZXNzYWdlGAEgASgJEg0KBWNvdW50GAIgASgNEiwKCGZpcnN0X2F0GAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBImCgJhdBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDgoGcmFpc2VkGAUgASgIIkUKCUluYm94V2FpdBINCgVpdGVtcxgBIAMoCRIpCgVzaW5jZRgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAidgoJUGF1c2VJbmZvEg4KBnNpZ25hbBgBIAEoCRINCgVhY3RvchgCIAEoCRISCgpzZXNzaW9uX2lkGAMgASgJEiYKAmF0GAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIOCgZkZXRhaWwYBSABKAkiSwoJUGxhY2VXYWl0EhMKC2Vudmlyb25tZW50GAEgASgJEikKBXNpbmNlGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCKVAQoOUGxhbm5lclJlcG9ydHMSEAoIcmVwb3J0ZWQYASADKAkSDwoHcGVuZGluZxgCIAMoCRIMCgRzdGVwGAMgASgNEgwKBHR1cm4YBCABKA0SKwoHc2VudF9hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFwoPYW5zd2VyZWRfcmV0dXJuGAYgASgJIo0CCglQbGFuU3RhdGUSDAoEcm9vdBgBIAEoCRIuCgVwaGFzZRgCIAEoDjIfLmZhY3Rvcnkud29ya2dyYXBoLnYxLlBsYW5QaGFzZRIaChJzdWJtaXR0ZWRfcmV2aXNpb24YAyABKAkSEAoIYXBwcm92YWwYBCABKAkSGQoRYXBwcm92ZWRfcmV2aXNpb24YBSABKAkSNAoKY2hhbmdlZF9ieRgHIAEoCzIgLmZhY3Rvcnkud29ya2dyYXBoLnYxLlByb3ZlbmFuY2USLgoKY2hhbmdlZF9hdBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDQoFbm90ZXMYCSABKAlKBAgGEAcqzQEKCFJ1blN0YXRlEhkKFVJVTl9TVEFURV9VTlNQRUNJRklFRBAAEhQKEFJVTl9TVEFURV9RVUVVRUQQARIVChFSVU5fU1RBVEVfV09SS0lORxACEhwKGFJVTl9TVEFURV9JTlBVVF9SRVFVSVJFRBADEhcKE1JVTl9TVEFURV9DT01QTEVURUQQBBIUChBSVU5fU1RBVEVfRkFJTEVEEAUSFgoSUlVOX1NUQVRFX0NBTkNFTEVEEAYSFAoQUlVOX1NUQVRFX1BBVVNFRBAHKrkBCglQbGFuUGhhc2USGgoWUExBTl9QSEFTRV9VTlNQRUNJRklFRBAAEhQKEFBMQU5fUEhBU0VfRFJBRlQQARIYChRQTEFOX1BIQVNFX1NVQk1JVFRFRBACEhcKE1BMQU5fUEhBU0VfUkVUVVJORUQQAxIYChRQTEFOX1BIQVNFX0VYRUNVVElORxAEEhMKD1BMQU5fUEhBU0VfRE9ORRAFEhgKFFBMQU5fUEhBU0VfQUJBTkRPTkVEEAZiBnByb3RvMw", [file_factory_workgraph_v1_execution, file_factory_workgraph_v1_graph, file_google_protobuf_any, file_google_protobuf_timestamp]);
 
 /**
  * An append-only note on a node.
@@ -600,6 +600,14 @@ export type PlannerReports = Message<"factory.workgraph.v1.PlannerReports"> & {
    * @generated from field: google.protobuf.Timestamp sent_at = 5;
    */
   sentAt?: Timestamp | undefined;
+
+  /**
+   * The returned plan's approval item whose notes went to the planner
+   * session, so they're sent once and the next idle turn submits again.
+   *
+   * @generated from field: string answered_return = 6;
+   */
+  answeredReturn: string;
 };
 
 /**
@@ -608,6 +616,73 @@ export type PlannerReports = Message<"factory.workgraph.v1.PlannerReports"> & {
  */
 export const PlannerReportsSchema: GenMessage<PlannerReports> = /*@__PURE__*/
   messageDesc(file_factory_workgraph_v1_records, 11);
+
+/**
+ * A plan's lifecycle, one per root (docs/factory/architecture.md §1). Only
+ * the transitions write it (submit, approve, return, abandon, a write that
+ * reopens a submitted plan, the last node finishing); a root without one
+ * reads as derived from its approvals and execution.
+ *
+ * @generated from message factory.workgraph.v1.PlanState
+ */
+export type PlanState = Message<"factory.workgraph.v1.PlanState"> & {
+  /**
+   * @generated from field: string root = 1;
+   */
+  root: string;
+
+  /**
+   * @generated from field: factory.workgraph.v1.PlanPhase phase = 2;
+   */
+  phase: PlanPhase;
+
+  /**
+   * SUBMITTED: the revision submitted, which the approval item names.
+   *
+   * @generated from field: string submitted_revision = 3;
+   */
+  submittedRevision: string;
+
+  /**
+   * The approval item of the submission: open while SUBMITTED, the declined
+   * one while RETURNED.
+   *
+   * @generated from field: string approval = 4;
+   */
+  approval: string;
+
+  /**
+   * The revision ApprovePlan approved (amendments move the graph's approved
+   * revision on from it).
+   *
+   * @generated from field: string approved_revision = 5;
+   */
+  approvedRevision: string;
+
+  /**
+   * @generated from field: factory.workgraph.v1.Provenance changed_by = 7;
+   */
+  changedBy?: Provenance | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp changed_at = 8;
+   */
+  changedAt?: Timestamp | undefined;
+
+  /**
+   * RETURNED: the reviewer's notes. SUBMITTED: the submitter's note.
+   *
+   * @generated from field: string notes = 9;
+   */
+  notes: string;
+};
+
+/**
+ * Describes the message factory.workgraph.v1.PlanState.
+ * Use `create(PlanStateSchema)` to create a new message.
+ */
+export const PlanStateSchema: GenMessage<PlanState> = /*@__PURE__*/
+  messageDesc(file_factory_workgraph_v1_records, 12);
 
 /**
  * The run lifecycle, after A2A and MCP tasks.
@@ -668,4 +743,64 @@ export enum RunState {
  */
 export const RunStateSchema: GenEnum<RunState> = /*@__PURE__*/
   enumDesc(file_factory_workgraph_v1_records, 0);
+
+/**
+ * @generated from enum factory.workgraph.v1.PlanPhase
+ */
+export enum PlanPhase {
+  /**
+   * @generated from enum value: PLAN_PHASE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Being written. Nothing is dispatched.
+   *
+   * @generated from enum value: PLAN_PHASE_DRAFT = 1;
+   */
+  DRAFT = 1,
+
+  /**
+   * Handed in at `submitted_revision`, with an open approval item.
+   *
+   * @generated from enum value: PLAN_PHASE_SUBMITTED = 2;
+   */
+  SUBMITTED = 2,
+
+  /**
+   * Sent back with notes. The first write moves it to DRAFT, and a
+   * planning run's planner submits again.
+   *
+   * @generated from enum value: PLAN_PHASE_RETURNED = 3;
+   */
+  RETURNED = 3,
+
+  /**
+   * Approved and started: the reconciler dispatches its ready nodes.
+   * Amendments move its revision without changing the phase.
+   *
+   * @generated from enum value: PLAN_PHASE_EXECUTING = 4;
+   */
+  EXECUTING = 4,
+
+  /**
+   * Every node done or dropped.
+   *
+   * @generated from enum value: PLAN_PHASE_DONE = 5;
+   */
+  DONE = 5,
+
+  /**
+   * Given up: its live runs are canceled and nothing is dispatched.
+   *
+   * @generated from enum value: PLAN_PHASE_ABANDONED = 6;
+   */
+  ABANDONED = 6,
+}
+
+/**
+ * Describes the enum factory.workgraph.v1.PlanPhase.
+ */
+export const PlanPhaseSchema: GenEnum<PlanPhase> = /*@__PURE__*/
+  enumDesc(file_factory_workgraph_v1_records, 1);
 

@@ -5,6 +5,7 @@ import {
   createFactoryClient,
   KIND,
   Phase,
+  PlanPhase,
   PlanSchema,
   Resolution,
   RunState,
@@ -222,6 +223,55 @@ describe("the fake's inbox, registries and run control", () => {
     await client.startExecution({ root, revision, choice: { environment: "local" } });
     expect(fake.executions).toHaveLength(1);
     expect((await client.listRuns({ root })).runs.map((r) => r.node)).toEqual([task?.ref ?? ""]);
+  });
+
+  test("submits, returns, reopens and approves a plan in one step", async () => {
+    const { client, fake } = createFakeFactory({ seed: "demo" });
+    const { repos } = await client.listRepos({});
+    const root =
+      (
+        await client.createNode({
+          kind: KIND.plan,
+          spec: { title: "P", payload: packPayload(PlanSchema, { repos: [repos[0]] }) },
+        })
+      ).node?.ref ?? "";
+    const task = { title: "T", payload: packPayload(TaskSchema, { repo: repos[0]?.slug }) };
+    await client.createNode({ parent: root, kind: KIND.task, spec: task });
+    const phase = async () => (await client.getPlanState({ root })).plan?.phase;
+    expect(await phase()).toBe(PlanPhase.DRAFT);
+
+    const submitted = await client.submitPlan({ root, note: "Ready." });
+    expect(submitted.plan?.phase).toBe(PlanPhase.SUBMITTED);
+    expect(submitted.approval?.ref).toBe(submitted.plan?.approval);
+    const { graphs } = await client.listGraphs({});
+    expect(graphs.find((g) => g.root?.ref === root)?.plan?.phase).toBe(PlanPhase.SUBMITTED);
+    const revision = submitted.plan?.submittedRevision ?? "";
+
+    await expect(client.returnPlan({ root, revision, notes: " " })).rejects.toThrow("notes");
+    const returned = await client.returnPlan({ root, revision, notes: "Add tests." });
+    expect(returned.plan?.phase).toBe(PlanPhase.RETURNED);
+    await expect(client.approvePlan({ root, revision })).rejects.toThrow("isn't submitted");
+
+    // A write reopens it; submitted again, it's approved and started at once.
+    await client.createNode({ parent: root, kind: KIND.task, spec: { ...task, title: "Tests" } });
+    expect(await phase()).toBe(PlanPhase.DRAFT);
+    const again = await client.submitPlan({ root, note: "" });
+    await expect(client.approvePlan({ root, revision })).rejects.toThrow("submitted revision");
+    const approved = await client.approvePlan({
+      root,
+      revision: again.plan?.submittedRevision ?? "",
+    });
+    expect(approved.plan?.phase).toBe(PlanPhase.EXECUTING);
+    expect(fake.executions).toHaveLength(1);
+    expect((await client.listRuns({ root })).runs).toHaveLength(2);
+    const items = fake.listAttention(root, true);
+    expect(items.map((a) => a.resolution)).toEqual(["decline", "accept"]);
+
+    const abandoned = await client.abandonPlan({ root, reason: "superseded" });
+    expect(abandoned.plan?.phase).toBe(PlanPhase.ABANDONED);
+    expect((await client.listRuns({ root })).runs.every((r) => r.state === RunState.CANCELED)).toBe(
+      true,
+    );
   });
 
   test("fails a method once when told to", async () => {

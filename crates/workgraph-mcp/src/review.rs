@@ -24,7 +24,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use buffa::Message;
 use factory_core::authz::Action;
 use factory_core::tool::{ToolCall, ToolHandler, ToolOutput, ToolSpec, UiResource};
-use factory_core::{Error, Result, payload, schema::RECONCILE_NOTE, wire};
+use factory_core::{Error, Result, lifecycle, payload, schema::RECONCILE_NOTE, wire};
 use factory_proto::v1;
 use factory_proto::workgraph::v1 as wg;
 use serde_json::json;
@@ -230,6 +230,32 @@ impl Review {
         Builtin::writable(&call, &root).await?;
         let revision = str_arg(&call.arguments, "revision")?;
         let provenance = call.caller.provenance();
+        let plan = call.factory.plan_state(&root).await?;
+        // A submitted plan is approved and started in one step, with the
+        // default placements. An executing plan's review approves an
+        // escalated amendment's revision.
+        if lifecycle::phase(&plan) == wg::PlanPhase::PLAN_PHASE_SUBMITTED {
+            if plan.submitted_revision != revision {
+                return Err(Error::precondition(format!(
+                    "{revision} isn't the current revision ({}): the plan changed since the \
+                     review",
+                    plan.submitted_revision
+                )));
+            }
+            call.factory
+                .approve_plan(&root, revision, &Default::default(), &provenance)
+                .await?;
+            return Ok(ToolOutput::json(json!({
+                "status": "approved",
+                "root": root,
+                "revision": revision,
+                "phase": "executing",
+            }))
+            .with_text(format!(
+                "Approved the plan {root} at revision {revision}. It's executing: the factory \
+                 starts its ready items."
+            )));
+        }
         let approved = call.factory.approve(&root, revision, &provenance).await?;
         // Approving answers the open approval items; the reconciler sees them
         // accepted at the approved revision and has nothing left to do.
@@ -247,6 +273,7 @@ impl Review {
             "status": "approved",
             "root": root,
             "revision": approved.root_hash,
+            "phase": lifecycle::phase_name(lifecycle::phase(&plan)),
         }))
         .with_text(format!(
             "Approved the plan {root} at revision {}.",
@@ -261,19 +288,31 @@ impl Review {
             .map_err(|_| Error::invalid("say what to change: `notes` is required"))?
             .to_owned();
         let state = call.factory.graph(&root).await?;
-        let revision = opt_str(&call.arguments, "revision").unwrap_or(&state.revision);
+        let revision = opt_str(&call.arguments, "revision")
+            .unwrap_or(&state.revision)
+            .to_owned();
         let provenance = call.caller.provenance();
-        let note = payload::pack(&wg::ReconcileNote {
-            text: format!("Returned at revision {revision}:\n\n{notes}"),
-            ..Default::default()
-        });
-        call.factory
-            .annotate(&root, RECONCILE_NOTE, Some(note), &provenance)
-            .await?;
-        for item in open_approvals(&call, &root).await? {
+        let plan = call.factory.plan_state(&root).await?;
+        if lifecycle::phase(&plan) == wg::PlanPhase::PLAN_PHASE_SUBMITTED {
+            // Back to its planner: a planning run's gets the notes and
+            // submits again.
             call.factory
-                .resolve_attention(&item.r#ref, "decline", &notes, &provenance)
+                .return_plan(&root, Some(&revision), &notes, &provenance)
                 .await?;
+        } else {
+            // An executing plan's amendment, declined with the notes.
+            let note = payload::pack(&wg::ReconcileNote {
+                text: format!("Returned at revision {revision}:\n\n{notes}"),
+                ..Default::default()
+            });
+            call.factory
+                .annotate(&root, RECONCILE_NOTE, Some(note), &provenance)
+                .await?;
+            for item in open_approvals(&call, &root).await? {
+                call.factory
+                    .resolve_attention(&item.r#ref, "decline", &notes, &provenance)
+                    .await?;
+            }
         }
         Ok(ToolOutput::json(json!({
             "status": "returned",

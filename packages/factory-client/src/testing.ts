@@ -102,6 +102,9 @@ import {
   AnnotationSchema,
   LearningSchema,
   PauseInfoSchema,
+  PlanPhase,
+  type PlanState,
+  PlanStateSchema,
   type Run,
   RunSchema,
   RunState,
@@ -208,6 +211,8 @@ interface GraphState {
   annotations: Annotation[];
   runs: Run[];
   attention: Attention[];
+  /** The plan's lifecycle record, once a transition wrote one. */
+  plan?: PlanState;
 }
 
 /** A ResolveAttention request, as the fake received it. */
@@ -302,6 +307,15 @@ function runConditions(run: Run): Condition[] {
       }),
     );
   return out;
+}
+
+/** Whether `item` asks for a submitted plan's approval, not an amendment's. */
+function isSubmission(item: Attention, root: string): boolean {
+  return (
+    item.node === root &&
+    item.kind === AttentionKind.APPROVAL &&
+    item.detail?.typeUrl !== `type.googleapis.com/${AmendmentDetailSchema.typeName}`
+  );
 }
 
 /** What the fake service holds. Exposed for tests that assert on it. */
@@ -476,9 +490,188 @@ export class FakeFactory {
   }
 
   private changed(g: GraphState) {
-    this.record(g);
+    const hash = this.record(g);
+    this.reopen(g, hash);
     this.sequence += 1n;
     for (const l of this.listeners) l(g.root);
+  }
+
+  // --- the plan's lifecycle ----------------------------------------------
+
+  /** The plan's lifecycle, as the server keeps it: the record, or for a
+   * graph without one, what its execution and approvals say. */
+  planState(root: string): PlanState {
+    const g = this.graphs.get(root);
+    if (!g) throw new ConnectError(`no graph ${root}`, Code.NotFound);
+    if (g.plan) return g.plan;
+    const executed = [...this.executions].reverse().find((e) => e.root === root);
+    if (executed)
+      return create(PlanStateSchema, {
+        root,
+        phase: PlanPhase.EXECUTING,
+        approvedRevision: executed.revision,
+      });
+    const open = g.attention.find((a) => !(a.resolved && a.applied) && isSubmission(a, root));
+    if (open)
+      return create(PlanStateSchema, {
+        root,
+        phase: PlanPhase.SUBMITTED,
+        submittedRevision: this.tree(g).subtreeHash,
+        approval: open.ref,
+      });
+    if (g.approved && g.approved === this.tree(g).subtreeHash)
+      return create(PlanStateSchema, {
+        root,
+        phase: PlanPhase.SUBMITTED,
+        submittedRevision: g.approved,
+      });
+    return create(PlanStateSchema, { root, phase: PlanPhase.DRAFT });
+  }
+
+  private transition(g: GraphState, state: PlanState) {
+    g.plan = create(PlanStateSchema, {
+      root: g.root,
+      phase: state.phase,
+      submittedRevision: state.submittedRevision,
+      approval: state.approval,
+      approvedRevision: state.approvedRevision,
+      notes: state.notes,
+      changedAt: this.now(),
+      changedBy: { actor: this.actor, via: "control-room" },
+    });
+    this.touch(g);
+    return g.plan;
+  }
+
+  /** Resolve an item as a transition does: applied, nothing left to do. */
+  private settle(g: GraphState, ref: string, resolution: string, comment: string) {
+    g.attention = g.attention.map((a) =>
+      a.ref !== ref
+        ? a
+        : create(AttentionSchema, {
+            ...a,
+            ...(a.resolved
+              ? {}
+              : {
+                  resolved: true,
+                  resolution,
+                  comment,
+                  resolvedBy: this.actor,
+                  resolvedAt: this.now(),
+                }),
+            applied: true,
+          }),
+    );
+  }
+
+  /** A content write to a submitted (or returned) plan: back to a draft,
+   * its approval withdrawn. */
+  private reopen(g: GraphState, hash: string) {
+    const state = g.plan;
+    if (!state || state.submittedRevision === hash) return;
+    if (state.phase === PlanPhase.SUBMITTED) {
+      if (state.approval)
+        this.settle(g, state.approval, "withdrawn", "the plan changed after it was submitted");
+      g.plan = create(PlanStateSchema, { ...state, phase: PlanPhase.DRAFT, approval: "" });
+    } else if (state.phase === PlanPhase.RETURNED) {
+      g.plan = create(PlanStateSchema, { ...state, phase: PlanPhase.DRAFT });
+    }
+  }
+
+  /** SubmitPlan: SUBMITTED at the current revision, with one approval item. */
+  submitPlan(root: string, note: string) {
+    const g = this.graphs.get(root);
+    if (!g) throw new ConnectError(`no graph ${root}`, Code.NotFound);
+    const state = this.planState(root);
+    const revision = this.record(g);
+    if (state.phase === PlanPhase.SUBMITTED) {
+      const open = g.attention.find((a) => a.ref === state.approval && !a.resolved);
+      if (open && state.submittedRevision === revision) return { plan: state, approval: open };
+      if (open) this.settle(g, open.ref, "withdrawn", "");
+    } else if (
+      state.phase !== PlanPhase.DRAFT &&
+      state.phase !== PlanPhase.RETURNED &&
+      state.phase !== PlanPhase.UNSPECIFIED
+    ) {
+      throw new ConnectError(`the plan ${root} is past approval`, Code.FailedPrecondition);
+    }
+    const title = g.nodes.get(root)?.spec?.title ?? "";
+    const approval = this.raise({
+      kind: AttentionKind.APPROVAL,
+      node: root,
+      summary: `Review the plan ${title} at revision ${revision.slice(0, 12)}`,
+    });
+    const plan = this.transition(g, {
+      ...state,
+      phase: PlanPhase.SUBMITTED,
+      submittedRevision: revision,
+      approval: approval.ref,
+      notes: note,
+    });
+    return { plan, approval };
+  }
+
+  /** ApprovePlan: approve the submitted revision and start it, refused (with
+   * nothing written) unless it's submitted at `revision` and placeable. */
+  approvePlan(root: string, revision: string, choice: PlacementChoice | undefined) {
+    const g = this.graphs.get(root);
+    if (!g) throw new ConnectError(`no graph ${root}`, Code.NotFound);
+    const state = this.planState(root);
+    if (state.phase !== PlanPhase.SUBMITTED)
+      throw new ConnectError(`the plan ${root} isn't submitted`, Code.FailedPrecondition);
+    if (state.submittedRevision !== revision)
+      throw new ConnectError(
+        `${revision} isn't the submitted revision (${state.submittedRevision})`,
+        Code.FailedPrecondition,
+      );
+    const problems = this.placements(root, choice).filter((p) => p.problem);
+    if (problems.length)
+      throw new ConnectError(
+        `can't place every session: ${problems.map((p) => `${p.node} ${p.role}: ${p.problem}`).join("; ")}`,
+        Code.FailedPrecondition,
+      );
+    if (g.approved !== revision) this.approve(root, revision);
+    const placements = this.startExecution(root, revision, choice);
+    if (state.approval) this.settle(g, state.approval, "accept", "");
+    const plan = this.transition(g, {
+      ...state,
+      phase: PlanPhase.EXECUTING,
+      approvedRevision: revision,
+      notes: "",
+    });
+    return { plan, placements };
+  }
+
+  /** ReturnPlan: back with `notes`, its approval item declined with them. */
+  returnPlan(root: string, revision: string, notes: string) {
+    const g = this.graphs.get(root);
+    if (!g) throw new ConnectError(`no graph ${root}`, Code.NotFound);
+    if (!notes.trim())
+      throw new ConnectError("say what to change: notes are required", Code.InvalidArgument);
+    const state = this.planState(root);
+    if (state.phase !== PlanPhase.SUBMITTED)
+      throw new ConnectError(`the plan ${root} isn't submitted`, Code.FailedPrecondition);
+    if (revision && revision !== state.submittedRevision)
+      throw new ConnectError(`${revision} isn't the submitted revision`, Code.FailedPrecondition);
+    if (state.approval) this.settle(g, state.approval, "decline", notes);
+    return this.transition(g, { ...state, phase: PlanPhase.RETURNED, notes });
+  }
+
+  /** AbandonPlan: its live runs canceled, its open approvals withdrawn. */
+  abandonPlan(root: string, reason: string) {
+    const g = this.graphs.get(root);
+    if (!g) throw new ConnectError(`no graph ${root}`, Code.NotFound);
+    const state = this.planState(root);
+    if (state.phase === PlanPhase.ABANDONED) return state;
+    g.runs = g.runs.map((r) =>
+      LIVE.includes(r.state)
+        ? create(RunSchema, { ...r, state: RunState.CANCELED, error: "the plan was abandoned" })
+        : r,
+    );
+    for (const a of g.attention)
+      if (!a.resolved && a.node === root && a.kind === AttentionKind.APPROVAL)
+        this.settle(g, a.ref, "withdrawn", "the plan was abandoned");
+    return this.transition(g, { ...state, phase: PlanPhase.ABANDONED, notes: reason });
   }
 
   subscribe(listener: (root: string) => void): () => void {
@@ -1226,7 +1419,18 @@ function routes(fake: FakeFactory) {
         revision: fake.tree(g).subtreeHash,
         approvedRevision: g.approved ?? "",
         driftedCount: fake.drifted(g).length,
+        plan: fake.planState(g.root),
       })),
+    }),
+    getPlanState: (req: { root: string }) => ({ plan: fake.planState(req.root) }),
+    submitPlan: (req: { root: string; note: string }) => fake.submitPlan(req.root, req.note),
+    approvePlan: (req: { root: string; revision: string; choice?: PlacementChoice }) =>
+      fake.approvePlan(req.root, req.revision, req.choice),
+    returnPlan: (req: { root: string; revision: string; notes: string }) => ({
+      plan: fake.returnPlan(req.root, req.revision, req.notes),
+    }),
+    abandonPlan: (req: { root: string; reason: string }) => ({
+      plan: fake.abandonPlan(req.root, req.reason),
     }),
     getGraph: (req: { root: string }) => {
       const g = graph(req.root);

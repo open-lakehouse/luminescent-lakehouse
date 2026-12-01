@@ -151,6 +151,9 @@ pub struct FeedEntry {
     /// The attention item the change raised or resolved, if any.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub attention: String,
+    /// The change was to the plan's lifecycle.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plan: bool,
 }
 
 /// The records kept next to the graph. Never hashed.
@@ -174,6 +177,10 @@ pub trait RecordStore: Send + Sync + 'static {
     async fn put_attention(&self, root: &str, item: &wg::Attention) -> Result<()>;
     /// Every attention item of the graph, resolved or not.
     async fn attention(&self, root: &str) -> Result<Vec<wg::Attention>>;
+    /// Create or replace the plan's lifecycle record (one per root).
+    async fn put_plan_state(&self, state: &wg::PlanState) -> Result<()>;
+    /// The plan's lifecycle record, if a transition has written one.
+    async fn plan_state(&self, root: &str) -> Result<Option<wg::PlanState>>;
 
     /// Replace the graph's [`FeedEntry`] and return its new sequence, when
     /// the backend keeps a change feed. Backends without one (the default)

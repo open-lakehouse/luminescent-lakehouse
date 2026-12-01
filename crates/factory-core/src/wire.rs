@@ -23,6 +23,7 @@ pub fn summary(s: GraphSummary) -> v1::GraphSummary {
         revision: s.revision,
         approved_revision: s.approved.unwrap_or_default(),
         drifted_count: s.drifted_count as u32,
+        plan: s.plan.into(),
         ..Default::default()
     }
 }

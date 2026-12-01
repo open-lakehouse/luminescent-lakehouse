@@ -65,6 +65,6 @@ pub mod conformance;
 pub use backend::{FeedEntry, Provenance};
 pub use error::{Error, Result};
 pub use extension::{Extension, Extensions, FactoryBuilder};
-pub use factory::{Factory, GraphChange, GraphState, GraphSummary, condition};
+pub use factory::{Factory, GraphChange, GraphState, GraphSummary, condition, lifecycle};
 pub use registry::Registry;
 pub use schema::Schema;

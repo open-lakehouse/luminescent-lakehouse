@@ -150,6 +150,46 @@ pub type OwnedApproveRevisionRequestView = ::buffa::view::OwnedView<
 pub type OwnedApproveRevisionResponseView = ::buffa::view::OwnedView<
     crate::proto::factory::v1::__buffa::view::ApproveRevisionResponseView<'static>,
 >;
+///Shorthand for `OwnedView<GetPlanStateRequestView<'static>>`.
+pub type OwnedGetPlanStateRequestView = ::buffa::view::OwnedView<
+    crate::proto::factory::v1::__buffa::view::GetPlanStateRequestView<'static>,
+>;
+///Shorthand for `OwnedView<GetPlanStateResponseView<'static>>`.
+pub type OwnedGetPlanStateResponseView = ::buffa::view::OwnedView<
+    crate::proto::factory::v1::__buffa::view::GetPlanStateResponseView<'static>,
+>;
+///Shorthand for `OwnedView<SubmitPlanRequestView<'static>>`.
+pub type OwnedSubmitPlanRequestView = ::buffa::view::OwnedView<
+    crate::proto::factory::v1::__buffa::view::SubmitPlanRequestView<'static>,
+>;
+///Shorthand for `OwnedView<SubmitPlanResponseView<'static>>`.
+pub type OwnedSubmitPlanResponseView = ::buffa::view::OwnedView<
+    crate::proto::factory::v1::__buffa::view::SubmitPlanResponseView<'static>,
+>;
+///Shorthand for `OwnedView<ApprovePlanRequestView<'static>>`.
+pub type OwnedApprovePlanRequestView = ::buffa::view::OwnedView<
+    crate::proto::factory::v1::__buffa::view::ApprovePlanRequestView<'static>,
+>;
+///Shorthand for `OwnedView<ApprovePlanResponseView<'static>>`.
+pub type OwnedApprovePlanResponseView = ::buffa::view::OwnedView<
+    crate::proto::factory::v1::__buffa::view::ApprovePlanResponseView<'static>,
+>;
+///Shorthand for `OwnedView<ReturnPlanRequestView<'static>>`.
+pub type OwnedReturnPlanRequestView = ::buffa::view::OwnedView<
+    crate::proto::factory::v1::__buffa::view::ReturnPlanRequestView<'static>,
+>;
+///Shorthand for `OwnedView<ReturnPlanResponseView<'static>>`.
+pub type OwnedReturnPlanResponseView = ::buffa::view::OwnedView<
+    crate::proto::factory::v1::__buffa::view::ReturnPlanResponseView<'static>,
+>;
+///Shorthand for `OwnedView<AbandonPlanRequestView<'static>>`.
+pub type OwnedAbandonPlanRequestView = ::buffa::view::OwnedView<
+    crate::proto::factory::v1::__buffa::view::AbandonPlanRequestView<'static>,
+>;
+///Shorthand for `OwnedView<AbandonPlanResponseView<'static>>`.
+pub type OwnedAbandonPlanResponseView = ::buffa::view::OwnedView<
+    crate::proto::factory::v1::__buffa::view::AbandonPlanResponseView<'static>,
+>;
 ///Shorthand for `OwnedView<ListProfilesRequestView<'static>>`.
 pub type OwnedListProfilesRequestView = ::buffa::view::OwnedView<
     crate::proto::factory::v1::__buffa::view::ListProfilesRequestView<'static>,
@@ -650,6 +690,106 @@ for ::buffa::view::OwnedView<
         ::connectrpc::__codegen::encode_view_body(self.reborrow(), codec)
     }
 }
+impl ::connectrpc::Encodable<crate::proto::factory::v1::GetPlanStateResponse>
+for crate::proto::factory::v1::__buffa::view::GetPlanStateResponseView<'_> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self, codec)
+    }
+}
+impl ::connectrpc::Encodable<crate::proto::factory::v1::GetPlanStateResponse>
+for ::buffa::view::OwnedView<
+    crate::proto::factory::v1::__buffa::view::GetPlanStateResponseView<'static>,
+> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self.reborrow(), codec)
+    }
+}
+impl ::connectrpc::Encodable<crate::proto::factory::v1::SubmitPlanResponse>
+for crate::proto::factory::v1::__buffa::view::SubmitPlanResponseView<'_> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self, codec)
+    }
+}
+impl ::connectrpc::Encodable<crate::proto::factory::v1::SubmitPlanResponse>
+for ::buffa::view::OwnedView<
+    crate::proto::factory::v1::__buffa::view::SubmitPlanResponseView<'static>,
+> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self.reborrow(), codec)
+    }
+}
+impl ::connectrpc::Encodable<crate::proto::factory::v1::ApprovePlanResponse>
+for crate::proto::factory::v1::__buffa::view::ApprovePlanResponseView<'_> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self, codec)
+    }
+}
+impl ::connectrpc::Encodable<crate::proto::factory::v1::ApprovePlanResponse>
+for ::buffa::view::OwnedView<
+    crate::proto::factory::v1::__buffa::view::ApprovePlanResponseView<'static>,
+> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self.reborrow(), codec)
+    }
+}
+impl ::connectrpc::Encodable<crate::proto::factory::v1::ReturnPlanResponse>
+for crate::proto::factory::v1::__buffa::view::ReturnPlanResponseView<'_> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self, codec)
+    }
+}
+impl ::connectrpc::Encodable<crate::proto::factory::v1::ReturnPlanResponse>
+for ::buffa::view::OwnedView<
+    crate::proto::factory::v1::__buffa::view::ReturnPlanResponseView<'static>,
+> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self.reborrow(), codec)
+    }
+}
+impl ::connectrpc::Encodable<crate::proto::factory::v1::AbandonPlanResponse>
+for crate::proto::factory::v1::__buffa::view::AbandonPlanResponseView<'_> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self, codec)
+    }
+}
+impl ::connectrpc::Encodable<crate::proto::factory::v1::AbandonPlanResponse>
+for ::buffa::view::OwnedView<
+    crate::proto::factory::v1::__buffa::view::AbandonPlanResponseView<'static>,
+> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self.reborrow(), codec)
+    }
+}
 impl ::connectrpc::Encodable<crate::proto::factory::v1::ListProfilesResponse>
 for crate::proto::factory::v1::__buffa::view::ListProfilesResponseView<'_> {
     fn encode(
@@ -1120,6 +1260,51 @@ pub const FACTORY_SERVICE_DIFF_REVISIONS_SPEC: ::connectrpc::Spec = ::connectrpc
 /// [`RequestContext::spec`](::connectrpc::RequestContext::spec).
 pub const FACTORY_SERVICE_APPROVE_REVISION_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
         "/factory.v1.FactoryService/ApproveRevision",
+        ::connectrpc::StreamType::Unary,
+    )
+    .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
+/// Static [`Spec`](::connectrpc::Spec) for the server-side `GetPlanState` RPC.
+///
+/// The dispatcher surfaces this on
+/// [`RequestContext::spec`](::connectrpc::RequestContext::spec).
+pub const FACTORY_SERVICE_GET_PLAN_STATE_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
+        "/factory.v1.FactoryService/GetPlanState",
+        ::connectrpc::StreamType::Unary,
+    )
+    .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
+/// Static [`Spec`](::connectrpc::Spec) for the server-side `SubmitPlan` RPC.
+///
+/// The dispatcher surfaces this on
+/// [`RequestContext::spec`](::connectrpc::RequestContext::spec).
+pub const FACTORY_SERVICE_SUBMIT_PLAN_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
+        "/factory.v1.FactoryService/SubmitPlan",
+        ::connectrpc::StreamType::Unary,
+    )
+    .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
+/// Static [`Spec`](::connectrpc::Spec) for the server-side `ApprovePlan` RPC.
+///
+/// The dispatcher surfaces this on
+/// [`RequestContext::spec`](::connectrpc::RequestContext::spec).
+pub const FACTORY_SERVICE_APPROVE_PLAN_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
+        "/factory.v1.FactoryService/ApprovePlan",
+        ::connectrpc::StreamType::Unary,
+    )
+    .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
+/// Static [`Spec`](::connectrpc::Spec) for the server-side `ReturnPlan` RPC.
+///
+/// The dispatcher surfaces this on
+/// [`RequestContext::spec`](::connectrpc::RequestContext::spec).
+pub const FACTORY_SERVICE_RETURN_PLAN_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
+        "/factory.v1.FactoryService/ReturnPlan",
+        ::connectrpc::StreamType::Unary,
+    )
+    .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
+/// Static [`Spec`](::connectrpc::Spec) for the server-side `AbandonPlan` RPC.
+///
+/// The dispatcher surfaces this on
+/// [`RequestContext::spec`](::connectrpc::RequestContext::spec).
+pub const FACTORY_SERVICE_ABANDON_PLAN_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
+        "/factory.v1.FactoryService/AbandonPlan",
         ::connectrpc::StreamType::Unary,
     )
     .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
@@ -1726,7 +1911,9 @@ pub trait FactoryService: Send + Sync + 'static {
             > + Send + use<'a, Self>,
         >,
     > + Send;
-    /// Approve a revision: it becomes the one dispatch checks against.
+    /// Approve a revision: it becomes the one dispatch checks against. It starts
+    /// nothing: for a plan, `ApprovePlan` approves and starts it in one call.
+    /// Kept for amendment approvals and for older clients.
     ///
     /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
     ///
@@ -1746,6 +1933,128 @@ pub trait FactoryService: Send + Sync + 'static {
         Output = ::connectrpc::ServiceResult<
             impl ::connectrpc::Encodable<
                 crate::proto::factory::v1::ApproveRevisionResponse,
+            > + Send + use<'a, Self>,
+        >,
+    > + Send;
+    /// A plan's lifecycle (docs/factory/architecture.md §1): where it is, and
+    /// the transitions between draft, submitted, returned, executing, done and
+    /// abandoned.
+    ///
+    /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
+    ///
+    /// `request` is borrowed from the request body and is valid for the
+    /// duration of the call; message fields are read directly on it
+    /// (zero-copy). The response cannot borrow from `request` — use
+    /// `.to_owned_message()` (or copy the specific fields) for anything
+    /// returned, stored, or moved into `tokio::spawn`.
+    fn get_plan_state<'a>(
+        &'a self,
+        ctx: ::connectrpc::RequestContext,
+        request: ::connectrpc::ServiceRequest<
+            '_,
+            crate::proto::factory::v1::GetPlanStateRequest,
+        >,
+    ) -> impl ::std::future::Future<
+        Output = ::connectrpc::ServiceResult<
+            impl ::connectrpc::Encodable<
+                crate::proto::factory::v1::GetPlanStateResponse,
+            > + Send + use<'a, Self>,
+        >,
+    > + Send;
+    /// Hand a draft (or returned) plan in for approval at its current revision:
+    /// raises one `approval` item. A write to the plan afterwards reopens it.
+    ///
+    /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
+    ///
+    /// `request` is borrowed from the request body and is valid for the
+    /// duration of the call; message fields are read directly on it
+    /// (zero-copy). The response cannot borrow from `request` — use
+    /// `.to_owned_message()` (or copy the specific fields) for anything
+    /// returned, stored, or moved into `tokio::spawn`.
+    fn submit_plan<'a>(
+        &'a self,
+        ctx: ::connectrpc::RequestContext,
+        request: ::connectrpc::ServiceRequest<
+            '_,
+            crate::proto::factory::v1::SubmitPlanRequest,
+        >,
+    ) -> impl ::std::future::Future<
+        Output = ::connectrpc::ServiceResult<
+            impl ::connectrpc::Encodable<
+                crate::proto::factory::v1::SubmitPlanResponse,
+            > + Send + use<'a, Self>,
+        >,
+    > + Send;
+    /// Approve the submitted revision and start executing it, with each session
+    /// placed by `choice` (empty: the placement rules' defaults). Refused unless
+    /// `revision` is the submitted one, or when a session can't be placed; a
+    /// refusal changes nothing.
+    ///
+    /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
+    ///
+    /// `request` is borrowed from the request body and is valid for the
+    /// duration of the call; message fields are read directly on it
+    /// (zero-copy). The response cannot borrow from `request` — use
+    /// `.to_owned_message()` (or copy the specific fields) for anything
+    /// returned, stored, or moved into `tokio::spawn`.
+    fn approve_plan<'a>(
+        &'a self,
+        ctx: ::connectrpc::RequestContext,
+        request: ::connectrpc::ServiceRequest<
+            '_,
+            crate::proto::factory::v1::ApprovePlanRequest,
+        >,
+    ) -> impl ::std::future::Future<
+        Output = ::connectrpc::ServiceResult<
+            impl ::connectrpc::Encodable<
+                crate::proto::factory::v1::ApprovePlanResponse,
+            > + Send + use<'a, Self>,
+        >,
+    > + Send;
+    /// Send a submitted plan back with notes. A planning run's planner gets
+    /// them and submits again.
+    ///
+    /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
+    ///
+    /// `request` is borrowed from the request body and is valid for the
+    /// duration of the call; message fields are read directly on it
+    /// (zero-copy). The response cannot borrow from `request` — use
+    /// `.to_owned_message()` (or copy the specific fields) for anything
+    /// returned, stored, or moved into `tokio::spawn`.
+    fn return_plan<'a>(
+        &'a self,
+        ctx: ::connectrpc::RequestContext,
+        request: ::connectrpc::ServiceRequest<
+            '_,
+            crate::proto::factory::v1::ReturnPlanRequest,
+        >,
+    ) -> impl ::std::future::Future<
+        Output = ::connectrpc::ServiceResult<
+            impl ::connectrpc::Encodable<
+                crate::proto::factory::v1::ReturnPlanResponse,
+            > + Send + use<'a, Self>,
+        >,
+    > + Send;
+    /// Give a plan up: its live runs are canceled, its open approvals withdrawn.
+    ///
+    /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
+    ///
+    /// `request` is borrowed from the request body and is valid for the
+    /// duration of the call; message fields are read directly on it
+    /// (zero-copy). The response cannot borrow from `request` — use
+    /// `.to_owned_message()` (or copy the specific fields) for anything
+    /// returned, stored, or moved into `tokio::spawn`.
+    fn abandon_plan<'a>(
+        &'a self,
+        ctx: ::connectrpc::RequestContext,
+        request: ::connectrpc::ServiceRequest<
+            '_,
+            crate::proto::factory::v1::AbandonPlanRequest,
+        >,
+    ) -> impl ::std::future::Future<
+        Output = ::connectrpc::ServiceResult<
+            impl ::connectrpc::Encodable<
+                crate::proto::factory::v1::AbandonPlanResponse,
             > + Send + use<'a, Self>,
         >,
     > + Send;
@@ -1866,9 +2175,10 @@ pub trait FactoryService: Send + Sync + 'static {
             > + Send + use<'a, Self>,
         >,
     > + Send;
-    /// Start executing an approved revision, with where it runs. Refused when
-    /// any node can't be placed. Until a graph has an execution, nothing in it
-    /// is dispatched.
+    /// Record where an approved revision runs. Refused when any node can't be
+    /// placed. It approves nothing: `ApprovePlan` starts a submitted plan, and
+    /// this re-places one that executes ("move it to the sandbox"). A
+    /// submitted plan whose revision is already approved starts executing.
     ///
     /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
     ///
@@ -2686,6 +2996,151 @@ impl<S: FactoryService> FactoryServiceExt for S {
             .with_spec(FACTORY_SERVICE_APPROVE_REVISION_SPEC)
             .route_view(
                 FACTORY_SERVICE_SERVICE_NAME,
+                "GetPlanState",
+                {
+                    let svc = ::std::sync::Arc::clone(&self);
+                    ::connectrpc::view_handler_fn(move |
+                        ctx,
+                        req: ::buffa::view::OwnedView<
+                            crate::proto::factory::v1::__buffa::view::GetPlanStateRequestView<
+                                'static,
+                            >,
+                        >,
+                        format|
+                    {
+                        let svc = ::std::sync::Arc::clone(&svc);
+                        async move {
+                            let sreq = ::connectrpc::ServiceRequest::<
+                                crate::proto::factory::v1::GetPlanStateRequest,
+                            >::from_parts(req.reborrow(), req.bytes());
+                            svc.get_plan_state(ctx, sreq)
+                                .await?
+                                .encode::<
+                                    crate::proto::factory::v1::GetPlanStateResponse,
+                                >(format)
+                        }
+                    })
+                },
+            )
+            .with_spec(FACTORY_SERVICE_GET_PLAN_STATE_SPEC)
+            .route_view(
+                FACTORY_SERVICE_SERVICE_NAME,
+                "SubmitPlan",
+                {
+                    let svc = ::std::sync::Arc::clone(&self);
+                    ::connectrpc::view_handler_fn(move |
+                        ctx,
+                        req: ::buffa::view::OwnedView<
+                            crate::proto::factory::v1::__buffa::view::SubmitPlanRequestView<
+                                'static,
+                            >,
+                        >,
+                        format|
+                    {
+                        let svc = ::std::sync::Arc::clone(&svc);
+                        async move {
+                            let sreq = ::connectrpc::ServiceRequest::<
+                                crate::proto::factory::v1::SubmitPlanRequest,
+                            >::from_parts(req.reborrow(), req.bytes());
+                            svc.submit_plan(ctx, sreq)
+                                .await?
+                                .encode::<
+                                    crate::proto::factory::v1::SubmitPlanResponse,
+                                >(format)
+                        }
+                    })
+                },
+            )
+            .with_spec(FACTORY_SERVICE_SUBMIT_PLAN_SPEC)
+            .route_view(
+                FACTORY_SERVICE_SERVICE_NAME,
+                "ApprovePlan",
+                {
+                    let svc = ::std::sync::Arc::clone(&self);
+                    ::connectrpc::view_handler_fn(move |
+                        ctx,
+                        req: ::buffa::view::OwnedView<
+                            crate::proto::factory::v1::__buffa::view::ApprovePlanRequestView<
+                                'static,
+                            >,
+                        >,
+                        format|
+                    {
+                        let svc = ::std::sync::Arc::clone(&svc);
+                        async move {
+                            let sreq = ::connectrpc::ServiceRequest::<
+                                crate::proto::factory::v1::ApprovePlanRequest,
+                            >::from_parts(req.reborrow(), req.bytes());
+                            svc.approve_plan(ctx, sreq)
+                                .await?
+                                .encode::<
+                                    crate::proto::factory::v1::ApprovePlanResponse,
+                                >(format)
+                        }
+                    })
+                },
+            )
+            .with_spec(FACTORY_SERVICE_APPROVE_PLAN_SPEC)
+            .route_view(
+                FACTORY_SERVICE_SERVICE_NAME,
+                "ReturnPlan",
+                {
+                    let svc = ::std::sync::Arc::clone(&self);
+                    ::connectrpc::view_handler_fn(move |
+                        ctx,
+                        req: ::buffa::view::OwnedView<
+                            crate::proto::factory::v1::__buffa::view::ReturnPlanRequestView<
+                                'static,
+                            >,
+                        >,
+                        format|
+                    {
+                        let svc = ::std::sync::Arc::clone(&svc);
+                        async move {
+                            let sreq = ::connectrpc::ServiceRequest::<
+                                crate::proto::factory::v1::ReturnPlanRequest,
+                            >::from_parts(req.reborrow(), req.bytes());
+                            svc.return_plan(ctx, sreq)
+                                .await?
+                                .encode::<
+                                    crate::proto::factory::v1::ReturnPlanResponse,
+                                >(format)
+                        }
+                    })
+                },
+            )
+            .with_spec(FACTORY_SERVICE_RETURN_PLAN_SPEC)
+            .route_view(
+                FACTORY_SERVICE_SERVICE_NAME,
+                "AbandonPlan",
+                {
+                    let svc = ::std::sync::Arc::clone(&self);
+                    ::connectrpc::view_handler_fn(move |
+                        ctx,
+                        req: ::buffa::view::OwnedView<
+                            crate::proto::factory::v1::__buffa::view::AbandonPlanRequestView<
+                                'static,
+                            >,
+                        >,
+                        format|
+                    {
+                        let svc = ::std::sync::Arc::clone(&svc);
+                        async move {
+                            let sreq = ::connectrpc::ServiceRequest::<
+                                crate::proto::factory::v1::AbandonPlanRequest,
+                            >::from_parts(req.reborrow(), req.bytes());
+                            svc.abandon_plan(ctx, sreq)
+                                .await?
+                                .encode::<
+                                    crate::proto::factory::v1::AbandonPlanResponse,
+                                >(format)
+                        }
+                    })
+                },
+            )
+            .with_spec(FACTORY_SERVICE_ABANDON_PLAN_SPEC)
+            .route_view(
+                FACTORY_SERVICE_SERVICE_NAME,
                 "ListProfiles",
                 {
                     let svc = ::std::sync::Arc::clone(&self);
@@ -3276,6 +3731,36 @@ impl<T: FactoryService> ::connectrpc::Dispatcher for FactoryServiceServer<T> {
                         .with_spec(FACTORY_SERVICE_APPROVE_REVISION_SPEC),
                 )
             }
+            "GetPlanState" => {
+                Some(
+                    ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
+                        .with_spec(FACTORY_SERVICE_GET_PLAN_STATE_SPEC),
+                )
+            }
+            "SubmitPlan" => {
+                Some(
+                    ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
+                        .with_spec(FACTORY_SERVICE_SUBMIT_PLAN_SPEC),
+                )
+            }
+            "ApprovePlan" => {
+                Some(
+                    ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
+                        .with_spec(FACTORY_SERVICE_APPROVE_PLAN_SPEC),
+                )
+            }
+            "ReturnPlan" => {
+                Some(
+                    ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
+                        .with_spec(FACTORY_SERVICE_RETURN_PLAN_SPEC),
+                )
+            }
+            "AbandonPlan" => {
+                Some(
+                    ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
+                        .with_spec(FACTORY_SERVICE_ABANDON_PLAN_SPEC),
+                )
+            }
             "ListProfiles" => {
                 Some(
                     ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
@@ -3729,6 +4214,103 @@ impl<T: FactoryService> ::connectrpc::Dispatcher for FactoryServiceServer<T> {
                         .encode::<
                             crate::proto::factory::v1::ApproveRevisionResponse,
                         >(format)
+                })
+            }
+            "GetPlanState" => {
+                let svc = ::std::sync::Arc::clone(&self.inner);
+                Box::pin(async move {
+                    let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
+                        crate::proto::factory::v1::GetPlanStateRequest,
+                    >(request.encoded()?, format)?;
+                    let req: crate::proto::factory::v1::__buffa::view::GetPlanStateRequestView<
+                        '_,
+                    > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
+                        &body,
+                    )?;
+                    let req = ::connectrpc::ServiceRequest::<
+                        crate::proto::factory::v1::GetPlanStateRequest,
+                    >::from_parts(&req, &body);
+                    svc.get_plan_state(ctx, req)
+                        .await?
+                        .encode::<
+                            crate::proto::factory::v1::GetPlanStateResponse,
+                        >(format)
+                })
+            }
+            "SubmitPlan" => {
+                let svc = ::std::sync::Arc::clone(&self.inner);
+                Box::pin(async move {
+                    let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
+                        crate::proto::factory::v1::SubmitPlanRequest,
+                    >(request.encoded()?, format)?;
+                    let req: crate::proto::factory::v1::__buffa::view::SubmitPlanRequestView<
+                        '_,
+                    > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
+                        &body,
+                    )?;
+                    let req = ::connectrpc::ServiceRequest::<
+                        crate::proto::factory::v1::SubmitPlanRequest,
+                    >::from_parts(&req, &body);
+                    svc.submit_plan(ctx, req)
+                        .await?
+                        .encode::<crate::proto::factory::v1::SubmitPlanResponse>(format)
+                })
+            }
+            "ApprovePlan" => {
+                let svc = ::std::sync::Arc::clone(&self.inner);
+                Box::pin(async move {
+                    let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
+                        crate::proto::factory::v1::ApprovePlanRequest,
+                    >(request.encoded()?, format)?;
+                    let req: crate::proto::factory::v1::__buffa::view::ApprovePlanRequestView<
+                        '_,
+                    > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
+                        &body,
+                    )?;
+                    let req = ::connectrpc::ServiceRequest::<
+                        crate::proto::factory::v1::ApprovePlanRequest,
+                    >::from_parts(&req, &body);
+                    svc.approve_plan(ctx, req)
+                        .await?
+                        .encode::<crate::proto::factory::v1::ApprovePlanResponse>(format)
+                })
+            }
+            "ReturnPlan" => {
+                let svc = ::std::sync::Arc::clone(&self.inner);
+                Box::pin(async move {
+                    let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
+                        crate::proto::factory::v1::ReturnPlanRequest,
+                    >(request.encoded()?, format)?;
+                    let req: crate::proto::factory::v1::__buffa::view::ReturnPlanRequestView<
+                        '_,
+                    > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
+                        &body,
+                    )?;
+                    let req = ::connectrpc::ServiceRequest::<
+                        crate::proto::factory::v1::ReturnPlanRequest,
+                    >::from_parts(&req, &body);
+                    svc.return_plan(ctx, req)
+                        .await?
+                        .encode::<crate::proto::factory::v1::ReturnPlanResponse>(format)
+                })
+            }
+            "AbandonPlan" => {
+                let svc = ::std::sync::Arc::clone(&self.inner);
+                Box::pin(async move {
+                    let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
+                        crate::proto::factory::v1::AbandonPlanRequest,
+                    >(request.encoded()?, format)?;
+                    let req: crate::proto::factory::v1::__buffa::view::AbandonPlanRequestView<
+                        '_,
+                    > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
+                        &body,
+                    )?;
+                    let req = ::connectrpc::ServiceRequest::<
+                        crate::proto::factory::v1::AbandonPlanRequest,
+                    >::from_parts(&req, &body);
+                    svc.abandon_plan(ctx, req)
+                        .await?
+                        .encode::<crate::proto::factory::v1::AbandonPlanResponse>(format)
                 })
             }
             "ListProfiles" => {
@@ -4970,6 +5552,223 @@ where
                 &self.config,
                 FACTORY_SERVICE_SERVICE_NAME,
                 "ApproveRevision",
+                request,
+                options,
+            )
+            .await
+    }
+    /// Call the GetPlanState RPC. Sends a request to /factory.v1.FactoryService/GetPlanState.
+    pub async fn get_plan_state(
+        &self,
+        request: crate::proto::factory::v1::GetPlanStateRequest,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::factory::v1::__buffa::view::GetPlanStateResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        self.get_plan_state_with_options(
+                request,
+                ::connectrpc::client::CallOptions::default(),
+            )
+            .await
+    }
+    /// Call the GetPlanState RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
+    pub async fn get_plan_state_with_options(
+        &self,
+        request: crate::proto::factory::v1::GetPlanStateRequest,
+        options: ::connectrpc::client::CallOptions,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::factory::v1::__buffa::view::GetPlanStateResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        ::connectrpc::client::call_unary(
+                &self.transport,
+                &self.config,
+                FACTORY_SERVICE_SERVICE_NAME,
+                "GetPlanState",
+                request,
+                options,
+            )
+            .await
+    }
+    /// Call the SubmitPlan RPC. Sends a request to /factory.v1.FactoryService/SubmitPlan.
+    pub async fn submit_plan(
+        &self,
+        request: crate::proto::factory::v1::SubmitPlanRequest,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::factory::v1::__buffa::view::SubmitPlanResponseView<'static>,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        self.submit_plan_with_options(
+                request,
+                ::connectrpc::client::CallOptions::default(),
+            )
+            .await
+    }
+    /// Call the SubmitPlan RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
+    pub async fn submit_plan_with_options(
+        &self,
+        request: crate::proto::factory::v1::SubmitPlanRequest,
+        options: ::connectrpc::client::CallOptions,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::factory::v1::__buffa::view::SubmitPlanResponseView<'static>,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        ::connectrpc::client::call_unary(
+                &self.transport,
+                &self.config,
+                FACTORY_SERVICE_SERVICE_NAME,
+                "SubmitPlan",
+                request,
+                options,
+            )
+            .await
+    }
+    /// Call the ApprovePlan RPC. Sends a request to /factory.v1.FactoryService/ApprovePlan.
+    pub async fn approve_plan(
+        &self,
+        request: crate::proto::factory::v1::ApprovePlanRequest,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::factory::v1::__buffa::view::ApprovePlanResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        self.approve_plan_with_options(
+                request,
+                ::connectrpc::client::CallOptions::default(),
+            )
+            .await
+    }
+    /// Call the ApprovePlan RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
+    pub async fn approve_plan_with_options(
+        &self,
+        request: crate::proto::factory::v1::ApprovePlanRequest,
+        options: ::connectrpc::client::CallOptions,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::factory::v1::__buffa::view::ApprovePlanResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        ::connectrpc::client::call_unary(
+                &self.transport,
+                &self.config,
+                FACTORY_SERVICE_SERVICE_NAME,
+                "ApprovePlan",
+                request,
+                options,
+            )
+            .await
+    }
+    /// Call the ReturnPlan RPC. Sends a request to /factory.v1.FactoryService/ReturnPlan.
+    pub async fn return_plan(
+        &self,
+        request: crate::proto::factory::v1::ReturnPlanRequest,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::factory::v1::__buffa::view::ReturnPlanResponseView<'static>,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        self.return_plan_with_options(
+                request,
+                ::connectrpc::client::CallOptions::default(),
+            )
+            .await
+    }
+    /// Call the ReturnPlan RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
+    pub async fn return_plan_with_options(
+        &self,
+        request: crate::proto::factory::v1::ReturnPlanRequest,
+        options: ::connectrpc::client::CallOptions,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::factory::v1::__buffa::view::ReturnPlanResponseView<'static>,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        ::connectrpc::client::call_unary(
+                &self.transport,
+                &self.config,
+                FACTORY_SERVICE_SERVICE_NAME,
+                "ReturnPlan",
+                request,
+                options,
+            )
+            .await
+    }
+    /// Call the AbandonPlan RPC. Sends a request to /factory.v1.FactoryService/AbandonPlan.
+    pub async fn abandon_plan(
+        &self,
+        request: crate::proto::factory::v1::AbandonPlanRequest,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::factory::v1::__buffa::view::AbandonPlanResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        self.abandon_plan_with_options(
+                request,
+                ::connectrpc::client::CallOptions::default(),
+            )
+            .await
+    }
+    /// Call the AbandonPlan RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
+    pub async fn abandon_plan_with_options(
+        &self,
+        request: crate::proto::factory::v1::AbandonPlanRequest,
+        options: ::connectrpc::client::CallOptions,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::factory::v1::__buffa::view::AbandonPlanResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        ::connectrpc::client::call_unary(
+                &self.transport,
+                &self.config,
+                FACTORY_SERVICE_SERVICE_NAME,
+                "AbandonPlan",
                 request,
                 options,
             )

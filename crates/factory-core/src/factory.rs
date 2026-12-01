@@ -32,6 +32,8 @@ pub struct GraphChange {
     pub run: Option<wg::Run>,
     /// The attention item, when the change raised or resolved one.
     pub attention: Option<wg::Attention>,
+    /// The plan's lifecycle, when a transition changed it.
+    pub plan: Option<wg::PlanState>,
 }
 
 /// A graph with its derived conditions and its revision state.
@@ -52,6 +54,8 @@ pub struct GraphSummary {
     pub revision: String,
     pub approved: Option<String>,
     pub drifted_count: usize,
+    /// The plan's lifecycle, stored or derived.
+    pub plan: wg::PlanState,
 }
 
 /// The conditions a node's live run (with its lease) gives it: the state
@@ -99,6 +103,8 @@ fn run_conditions(run: &wg::Run) -> Vec<wg::Condition> {
     }
     cs
 }
+
+pub mod lifecycle;
 
 /// The condition types the core derives.
 pub mod condition {
@@ -232,6 +238,14 @@ impl Factory {
         self.backend.feed(root).await
     }
 
+    /// A write changed the plan's content: reopen it if it was submitted
+    /// or returned ([`lifecycle`]), then tell watchers.
+    async fn wrote(&self, root: &str, revision: &str, provenance: &Provenance) -> Result<()> {
+        self.reopen(root, revision, provenance).await?;
+        self.notify(root, revision).await;
+        Ok(())
+    }
+
     async fn notify(&self, root: &str, revision: &str) {
         self.publish(root, revision, None, None).await;
     }
@@ -254,6 +268,7 @@ impl Factory {
                 .as_ref()
                 .map(|a| a.r#ref.clone())
                 .unwrap_or_default(),
+            plan: false,
         };
         // The change itself is committed: a failed feed write only delays
         // other processes until the graph's next change, so it isn't the
@@ -261,7 +276,23 @@ impl Factory {
         if let Err(e) = self.backend.publish(&entry).await {
             tracing::warn!(root, error = %e, "the change feed missed a change");
         }
-        self.send(root, revision, run, attention);
+        self.send(root, revision, run, attention, None);
+    }
+
+    /// Tell watchers the plan's lifecycle changed, as [`publish`](Self::publish)
+    /// does for other changes.
+    pub(crate) async fn publish_plan(&self, root: &str, revision: &str, state: &wg::PlanState) {
+        let entry = FeedEntry {
+            root: root.into(),
+            revision: revision.into(),
+            origin: self.origin.clone(),
+            plan: true,
+            ..Default::default()
+        };
+        if let Err(e) = self.backend.publish(&entry).await {
+            tracing::warn!(root, error = %e, "the change feed missed a change");
+        }
+        self.send(root, revision, None, None, Some(state.clone()));
     }
 
     pub(crate) fn send(
@@ -270,6 +301,7 @@ impl Factory {
         revision: &str,
         run: Option<wg::Run>,
         attention: Option<wg::Attention>,
+        plan: Option<wg::PlanState>,
     ) {
         let sequence = self.sequence.fetch_add(1, Ordering::SeqCst) + 1;
         // No receivers is fine.
@@ -279,6 +311,7 @@ impl Factory {
             sequence,
             run,
             attention,
+            plan,
         });
     }
 
@@ -288,6 +321,7 @@ impl Factory {
         let mut out = Vec::new();
         for root in self.backend.roots().await? {
             let state = self.graph(&root.r#ref).await?;
+            let plan = self.plan_state(&root.r#ref).await?;
             let root_node = state
                 .graph
                 .nodes
@@ -301,6 +335,7 @@ impl Factory {
                 revision: state.revision,
                 approved: state.approved,
                 drifted_count: state.drifted.len(),
+                plan,
             });
         }
         Ok(out)
@@ -703,7 +738,7 @@ impl Factory {
             .await?;
         let root = root.unwrap_or_else(|| node.r#ref.clone());
         let rev = self.record(&root, provenance).await?;
-        self.notify(&root, &rev).await;
+        self.wrote(&root, &rev, provenance).await?;
         Ok(node)
     }
 
@@ -737,7 +772,7 @@ impl Factory {
             )
             .await?;
         let rev = self.record(&root, provenance).await?;
-        self.notify(&root, &rev).await;
+        self.wrote(&root, &rev, provenance).await?;
         Ok(node)
     }
 
@@ -786,7 +821,7 @@ impl Factory {
             .move_node(node_ref, &old_parent, new_parent)
             .await?;
         let rev = self.record(&root, provenance).await?;
-        self.notify(&root, &rev).await;
+        self.wrote(&root, &rev, provenance).await?;
         self.backend.node(node_ref).await
     }
 
@@ -815,7 +850,7 @@ impl Factory {
             return Ok(());
         }
         let rev = self.record(&root, provenance).await?;
-        self.notify(&root, &rev).await;
+        self.wrote(&root, &rev, provenance).await?;
         Ok(())
     }
 
@@ -873,7 +908,7 @@ impl Factory {
         }
         self.backend.add_edge(edge).await?;
         let rev = self.record(&root, provenance).await?;
-        self.notify(&root, &rev).await;
+        self.wrote(&root, &rev, provenance).await?;
         Ok(())
     }
 
@@ -882,7 +917,7 @@ impl Factory {
         let (root, _) = self.check_edge(edge).await?;
         self.backend.remove_edge(edge).await?;
         let rev = self.record(&root, provenance).await?;
-        self.notify(&root, &rev).await;
+        self.wrote(&root, &rev, provenance).await?;
         Ok(())
     }
 
@@ -933,6 +968,20 @@ impl Factory {
         }
         let _w = self.writes.lock().await;
         let root = self.backend.root_of(node_ref).await?;
+        self.annotate_unlocked(&root, node_ref, kind, payload, provenance)
+            .await
+    }
+
+    /// [`annotate`](Self::annotate) on a node of `root`'s graph, for a caller
+    /// that holds the write lock already.
+    pub(crate) async fn annotate_unlocked(
+        &self,
+        root: &str,
+        node_ref: &str,
+        kind: &str,
+        payload: Option<Any>,
+        provenance: &Provenance,
+    ) -> Result<wg::Annotation> {
         let annotation = wg::Annotation {
             r#ref: crate::olai::new_ref(),
             node: node_ref.into(),
@@ -944,15 +993,15 @@ impl Factory {
         };
         self.backend.add_annotation(&annotation).await?;
         self.event(
-            &root,
+            root,
             node_ref,
             "annotation",
             schema::short_kind(kind).into(),
             provenance,
         )
         .await?;
-        let rev = self.record(&root, provenance).await?;
-        self.notify(&root, &rev).await;
+        let rev = self.record(root, provenance).await?;
+        self.notify(root, &rev).await;
         Ok(annotation)
     }
 
@@ -1098,10 +1147,20 @@ impl Factory {
     /// Raise an attention item (a ref and creation time are filled in).
     pub async fn raise_attention(
         &self,
-        mut item: wg::Attention,
+        item: wg::Attention,
         provenance: &Provenance,
     ) -> Result<wg::Attention> {
         let _w = self.writes.lock().await;
+        self.raise_unlocked(item, provenance).await
+    }
+
+    /// [`raise_attention`](Self::raise_attention), for a caller that holds the
+    /// write lock already.
+    pub(crate) async fn raise_unlocked(
+        &self,
+        mut item: wg::Attention,
+        provenance: &Provenance,
+    ) -> Result<wg::Attention> {
         let root = self.backend.root_of(&item.node).await?;
         if item.r#ref.is_empty() {
             item.r#ref = crate::olai::new_ref();
@@ -1202,6 +1261,17 @@ impl Factory {
         provenance: &Provenance,
     ) -> Result<()> {
         let _w = self.writes.lock().await;
+        self.put_attention_unlocked(root, item, provenance).await
+    }
+
+    /// [`update_attention`](Self::update_attention), for a caller that holds
+    /// the write lock already.
+    pub(crate) async fn put_attention_unlocked(
+        &self,
+        root: &str,
+        item: &wg::Attention,
+        provenance: &Provenance,
+    ) -> Result<()> {
         self.backend.put_attention(root, item).await?;
         let revision = self.record(root, provenance).await?;
         self.publish(root, &revision, None, Some(item.clone()))
