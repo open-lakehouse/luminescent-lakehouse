@@ -24,6 +24,10 @@ pub enum Error {
         .0.join(", ")
     )]
     MissingRepo(Vec<String>),
+    /// The caller doesn't hold the action the call needs
+    /// ([`authz::authorize`](crate::authz::authorize)).
+    #[error("permission denied: {0}")]
+    PermissionDenied(String),
     #[error("internal: {0}")]
     Internal(String),
 }

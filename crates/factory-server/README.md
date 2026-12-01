@@ -139,6 +139,7 @@ FACTORY_DB=postgres FACTORY_DB_CREDENTIALS=lakebase FACTORY_MIGRATE=1 FACTORY_DB
 FACTORY_APPS_PROXY=1 \
 FACTORY_MCP_ROLES='operator=*;planner=@read,add_item,update_item,add_edge,annotate,submit' \
 FACTORY_MCP_PRINCIPALS='group:factory-operators=operator;service-account:<factory app id>=planner' \
+FACTORY_ROLE_ACTIONS='operator=*;planner=read,draft,submit,operate' \
 FACTORY_OMNIGENT_URL="https://$DATABRICKS_HOST/api/2.0/omnigent" \
 FACTORY_OMNIGENT_CLIENT_ID=… FACTORY_OMNIGENT_CLIENT_SECRET=… \
 FACTORY_OMNIGENT_SHARE='alice@example.com=read,bob@example.com=read' \
@@ -172,6 +173,11 @@ FACTORY_GIT_CREDENTIAL_REFRESH=1 \
   empty. factory.v1
   writes are attributed to the caller (`user:<email>`, or
   `service-account:<application id>`), whatever `x-factory-actor` says.
+  Each call also needs its action (`read`, `draft`, `submit`, `approve`,
+  `operate`, `administer`), which `FACTORY_ROLE_ACTIONS` gives per role.
+  `--authz` (`FACTORY_AUTHZ`) is `log` by default, which records what it
+  would refuse, or `enforce`. A service account never holds `approve`
+  ([workgraph-mcp.md](../../docs/factory/workgraph-mcp.md#principals-from-configuration)).
   `/mcp` keeps no sessions in this mode (rmcp's stateless protocol): an
   agent's session would otherwise be lost on every App restart and after
   five idle minutes, and Omnigent's MCP client doesn't open a new one on

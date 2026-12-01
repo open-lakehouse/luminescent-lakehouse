@@ -13,6 +13,7 @@ pub fn error(e: Error) -> ConnectError {
         e @ Error::MissingRepo(_) => ConnectError::invalid_argument(e.to_string()),
         Error::FailedPrecondition(m) => ConnectError::failed_precondition(m),
         Error::Conflict(m) => ConnectError::aborted(m),
+        Error::PermissionDenied(m) => ConnectError::permission_denied(m),
         Error::Internal(m) => {
             tracing::error!(%m, "internal error");
             ConnectError::internal(m)

@@ -22,6 +22,7 @@ use async_trait::async_trait;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use buffa::Message;
+use factory_core::authz::Action;
 use factory_core::tool::{ToolCall, ToolHandler, ToolOutput, ToolSpec, UiResource};
 use factory_core::{Error, Result, payload, schema::RECONCILE_NOTE, wire};
 use factory_proto::v1;
@@ -89,6 +90,7 @@ pub fn tools() -> Vec<ToolSpec> {
             Review(Op::Approve),
         )
         .title("Approve the plan")
+        .action(Action::Approve)
         .app_only(),
         ToolSpec::new(
             "return_plan",
@@ -104,6 +106,7 @@ pub fn tools() -> Vec<ToolSpec> {
             Review(Op::Return),
         )
         .title("Return the plan")
+        .action(Action::Approve)
         .app_only(),
     ]
 }

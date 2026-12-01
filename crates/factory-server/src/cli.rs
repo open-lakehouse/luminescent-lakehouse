@@ -11,6 +11,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use clap::Parser;
+use factory_core::authz::AuthzMode;
 use factory_core::backend::Backend;
 use std::time::Duration;
 
@@ -115,6 +116,14 @@ pub struct Args {
         default_missing_value = "true"
     )]
     apps_proxy: bool,
+    /// What a call outside its caller's actions does (`read`, `draft`,
+    /// `submit`, `approve`, `operate`, `administer`; FACTORY_ROLE_ACTIONS
+    /// gives a role's): `log` records it and lets it through, `enforce`
+    /// refuses it. It applies to `/mcp`'s tokens and principals, and to
+    /// factory.v1 in Apps mode. factory.v1 without Apps mode has no callers
+    /// but its operator, and checks nothing.
+    #[arg(long, env = "FACTORY_AUTHZ", default_value_t = AuthzMode::Log)]
+    authz: AuthzMode,
     /// Seed a sample plan when the store has no graphs (`demo`).
     #[arg(long)]
     seed: Option<String>,
@@ -362,7 +371,7 @@ fn mcp(
     apps: Option<Arc<dyn CallerAuth>>,
 ) -> Result<axum::Router, Box<dyn std::error::Error>> {
     use workgraph_mcp::{Tokens, WorkgraphMcp, http};
-    let mut server = WorkgraphMcp::new(factory)?;
+    let mut server = WorkgraphMcp::new(factory)?.with_authz(args.authz);
     if let Some(url) = &args.control_room_url {
         server = server.with_control_room(url.as_str());
     }
@@ -431,13 +440,12 @@ pub fn routes(
     args: &Args,
     apps: Option<Arc<dyn CallerAuth>>,
 ) -> Result<axum::Router, Box<dyn std::error::Error>> {
-    let mut api = crate::router(factory.clone());
-    if let Some(auth) = apps.clone() {
-        api = api.layer(axum::middleware::from_fn_with_state(
-            auth,
-            apps::require_caller,
-        ));
-    }
+    let api = match apps.clone() {
+        Some(auth) => crate::router_with(factory.clone(), args.authz).layer(
+            axum::middleware::from_fn_with_state(auth, apps::require_caller),
+        ),
+        None => crate::router(factory.clone()),
+    };
     let mut app = api.merge(mcp(factory, args, apps.clone())?);
     if apps.is_none() {
         // The control room may be served from another origin (the Vite dev
