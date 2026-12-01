@@ -16,6 +16,16 @@
 // The operations, in a crate of their own so the desktop links them too.
 pub use luminescent_authz_admin::{admin, api_key};
 
+pub mod cli;
+
+/// The env release (`v*`) this binary was built for: the root Cargo.toml's
+/// `luminescent-lakehouse` version, without the `v`. Every binary's
+/// `--version` reports it.
+pub const RELEASE: &str = env!("LUMINESCENT_RELEASE");
+
+/// [`RELEASE`] as the tag names it (`v0.0.6`), for `--version`.
+pub const RELEASE_VERSION: &str = concat!("v", env!("LUMINESCENT_RELEASE"));
+
 use anyhow::Context;
 use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};

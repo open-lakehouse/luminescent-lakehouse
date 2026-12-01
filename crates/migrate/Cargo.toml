@@ -8,6 +8,8 @@ repository.workspace = true
 rust-version.workspace = true
 publish = false
 
+build = "build.rs"
+
 [[bin]]
 name = "luminescent-migrate"
 path = "src/main.rs"
@@ -47,3 +49,7 @@ tracing-subscriber = { workspace = true }
 unitycatalog-server = { workspace = true, features = ["embed", "postgres"] }
 url = "2.5"
 uuid = "1"
+
+[build-dependencies]
+serde_json = { workspace = true }
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
