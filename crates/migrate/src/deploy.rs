@@ -88,6 +88,9 @@ pub struct Options<'a> {
     pub bundles: Option<&'a Path>,
     /// The parent a missing branch is created from, over its rule's.
     pub parent: Option<&'a str>,
+    /// `neon deploy --allow-protected` even where no rule marks the branch
+    /// `protected` (one protected on Neon only). A `protected` rule implies it.
+    pub allow_protected: bool,
 }
 
 /// A step `deploy` took, in order.
@@ -195,12 +198,11 @@ pub async fn deploy(
     steps.push(Step::Migrated);
 
     println!("→ neon deploy to {}", branch.name);
+    let allow_protected = treatment.protected || options.allow_protected;
     deps.ops
-        .deploy(project, &branch.name, root, treatment.protected)
+        .deploy(project, &branch.name, root, allow_protected)
         .await?;
-    steps.push(Step::Deployed {
-        allow_protected: treatment.protected,
-    });
+    steps.push(Step::Deployed { allow_protected });
 
     let changes = crate::auth_setup::auth_setup(
         deps.ops,
@@ -489,6 +491,44 @@ authz_reset = "legacy"
         }));
         // The default branch migrates authz without resetting it.
         assert_eq!(*migrator.0.lock().unwrap(), ["authz", "headwaters"]);
+    }
+
+    #[tokio::test]
+    async fn allow_protected_is_passed_where_no_rule_says_so() {
+        let root = repo();
+        let neon = Arc::new(FakeNeon::new("p"));
+        let ops = FakeOps::new(neon.clone(), &["headwaters"]);
+        let rel = release("1.2.3", &["headwaters"]);
+        let deps = Deps {
+            neon: neon.as_ref(),
+            ops: &ops,
+            migrator: &Recorder::default(),
+            release: &rel,
+            prober: &Probes::default(),
+        };
+        let mut config = config();
+        config.function.clear();
+        for (flag, expected) in [(false, false), (true, true)] {
+            let steps = deploy(
+                &deps,
+                root.path(),
+                "p",
+                "dev",
+                &config,
+                &Options {
+                    allow_protected: flag,
+                    ..Options::default()
+                },
+            )
+            .await
+            .unwrap();
+            assert!(
+                steps.contains(&Step::Deployed {
+                    allow_protected: expected
+                }),
+                "{steps:?}"
+            );
+        }
     }
 
     #[tokio::test]

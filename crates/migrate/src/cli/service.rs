@@ -46,7 +46,7 @@ enum Reset {
     Legacy,
 }
 
-/// Over `DATABASE_URL`, which scripts/migrate.sh points at the direct URL.
+/// Over `DATABASE_URL`, which `luminescent migrate` points at the direct URL.
 async fn authz(reset: Reset) -> anyhow::Result<()> {
     let url = std::env::var("DATABASE_URL")
         .context("set DATABASE_URL to the branch's direct connection string")?;
@@ -115,7 +115,7 @@ async fn unitycatalog() -> anyhow::Result<()> {
 
 /// The work graph's olai-store schema, in the `workgraph` database (or
 /// `WORKGRAPH_NEON_DATABASE`, as the function reads it), over `DATABASE_URL`,
-/// which scripts/migrate.sh points at the direct URL.
+/// which `luminescent migrate` points at the direct URL.
 async fn workgraph() -> anyhow::Result<()> {
     let url = std::env::var("DATABASE_URL")
         .context("set DATABASE_URL to the branch's direct connection string")?;

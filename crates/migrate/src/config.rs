@@ -346,6 +346,17 @@ impl Config {
         Ok(())
     }
 
+    /// This config with `version` (`--release`) in place of the pinned
+    /// release: e.g. a candidate built from the deploy's own commit, as this
+    /// repository's CI deploys it.
+    pub fn with_release(mut self, version: Option<&str>) -> anyhow::Result<Config> {
+        if let Some(version) = version {
+            self.release.version = version.to_owned();
+            self.validate().context("`--release`")?;
+        }
+        Ok(self)
+    }
+
     /// The Neon project: `explicit` (`--project-id`), this file's, or
     /// `NEON_PROJECT_ID`.
     pub fn project_id(&self, explicit: Option<&str>) -> anyhow::Result<String> {
@@ -592,6 +603,22 @@ origin = "https://luminescent-lakehouse.vercel.app"
         assert!(with("min_cu = 0.25", "min_cu = 2").contains("above"));
         assert!(with("match = \"preview/*\"", "match = \"@default\"").contains("twice"));
         assert!(with("match = \"preview/*\"", "match = \"@preview\"").contains("only `@` match"));
+    }
+
+    #[test]
+    fn release_overrides_the_pin() {
+        let c = Config::parse(MINIMAL).unwrap();
+        assert_eq!(
+            c.clone()
+                .with_release(Some("v0.0.7"))
+                .unwrap()
+                .release
+                .version(),
+            "0.0.7"
+        );
+        assert_eq!(c.clone().with_release(None).unwrap(), c);
+        let e = c.with_release(Some("latest")).unwrap_err();
+        assert!(format!("{e:#}").contains("not a version"), "{e:#}");
     }
 
     #[test]

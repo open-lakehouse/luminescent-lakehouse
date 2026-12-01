@@ -44,15 +44,13 @@ fn main() {
     }
 }
 
-/// `GITHUB_SHA` (CI), else `git rev-parse HEAD`, else empty (unknown). Reruns
-/// when HEAD moves.
+/// `git rev-parse HEAD`, else `GITHUB_SHA` (a CI build without a checkout),
+/// else empty (unknown). The checked-out commit first, as scripts/manifest.ts
+/// takes it: a run that checks out another commit than the one it was
+/// triggered by (production.yml promoting a staged commit) builds that commit.
+/// Reruns when HEAD moves.
 fn commit() -> String {
     println!("cargo:rerun-if-env-changed=GITHUB_SHA");
-    if let Ok(sha) = std::env::var("GITHUB_SHA")
-        && !sha.is_empty()
-    {
-        return sha;
-    }
     let git = |args: &[&str]| {
         std::process::Command::new("git")
             .args(args)
@@ -72,5 +70,8 @@ fn commit() -> String {
             println!("cargo:rerun-if-changed={}", common.join(head).display());
         }
     }
-    git(&["rev-parse", "HEAD"]).unwrap_or_default()
+    git(&["rev-parse", "HEAD"])
+        .filter(|sha| !sha.is_empty())
+        .or_else(|| std::env::var("GITHUB_SHA").ok().filter(|s| !s.is_empty()))
+        .unwrap_or_default()
 }

@@ -42,6 +42,9 @@ export const triggers = {
   }
 };
 
+/** The buckets the release's functions need. */
+export const buckets = {};
+
 /** luminescent.toml's `[[branches]]`, first match wins (`pattern: null`: the default branch). */
 const rules = [
   {
@@ -73,4 +76,4 @@ export function branch(b: { name: string; isDefault: boolean }) {
   return {};
 }
 
-export default { functions, triggers, branch };
+export default { functions, triggers, buckets, branch };
