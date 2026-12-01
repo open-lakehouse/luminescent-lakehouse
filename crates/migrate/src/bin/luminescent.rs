@@ -203,6 +203,12 @@ async fn main() -> anyhow::Result<ExitCode> {
                 fetched.dir.display(),
                 luminescent_migrate::render::LAKEHOUSE_TS
             );
+            if !fetched.pending.is_empty() {
+                println!(
+                    "  without {}: they refer to function URLs, which `luminescent deploy` fills in from the branch",
+                    fetched.pending.join(", ")
+                );
+            }
         }
         Command::Migrate { branch, project } => {
             let (config, project, neon) = setup(root, &project)?;

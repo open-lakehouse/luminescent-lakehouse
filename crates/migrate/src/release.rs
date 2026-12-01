@@ -169,9 +169,27 @@ pub struct Fetched {
     pub dir: PathBuf,
     /// Each deployed function's `source`, relative to the deploy repository.
     pub sources: BTreeMap<String, String>,
+    /// The env `lakehouse.ts` leaves out until its functions' URLs are known
+    /// (`<slug>.<VAR>`; see [`render`](crate::render)).
+    pub pending: Vec<String>,
 }
 
 impl Fetched {
+    /// Write `lakehouse.ts` under `root` again, its `${<SLUG>_FUNCTION_URL}`
+    /// references resolved from `urls` (a branch's function URLs by slug).
+    /// Returns, and keeps, what is still pending.
+    pub fn render(
+        &mut self,
+        root: &Path,
+        config: &Config,
+        urls: &BTreeMap<String, String>,
+    ) -> anyhow::Result<&[String]> {
+        let rendered = lakehouse_ts(&self.manifest, config, &self.sources, urls)?;
+        std::fs::write(root.join(LAKEHOUSE_TS), rendered.ts)?;
+        self.pending = rendered.pending;
+        Ok(&self.pending)
+    }
+
     /// The function `slug`'s `source`, as a path under `root`.
     pub fn source(&self, root: &Path, slug: &str) -> Option<PathBuf> {
         self.sources.get(slug).map(|s| root.join(s))
@@ -258,16 +276,14 @@ pub async fn fetch(
         sources.insert(slug.to_owned(), relative(root, &unpacked));
     }
 
-    let ts = lakehouse_ts(&manifest, config, &sources)?;
-    std::fs::write(root.join(LAKEHOUSE_TS), ts)?;
-    Ok((
-        Fetched {
-            manifest,
-            dir,
-            sources,
-        },
-        got,
-    ))
+    let mut fetched = Fetched {
+        manifest,
+        dir,
+        sources,
+        pending: Vec::new(),
+    };
+    fetched.render(root, config, &BTreeMap::new())?;
+    Ok((fetched, got))
 }
 
 /// Unpack a function zip into `dest`, replacing it. Entries must stay inside

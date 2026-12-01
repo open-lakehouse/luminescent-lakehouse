@@ -232,6 +232,22 @@ unless `optional_secrets` names it. Secrets are set once per branch, as for
 this repository's own ([Secrets](#secrets)): `neon deploy` leaves env it doesn't
 declare alone, and child branches inherit their parent's.
 
+#### Function URLs
+
+An env value, the release's or `[function.<slug>] env`'s, can refer to
+another deployed function's URL as `${<SLUG>_FUNCTION_URL}` (the slug in
+capitals, e.g. `${AUTHZ_FUNCTION_URL}`). That is the only substitution, and
+the function must be one this deployment ships. Neon only gives a function its
+URL when the function is first deployed on a branch, so `luminescent deploy`
+reads the URLs from the branch before `neon deploy`. On a branch that doesn't
+have the function yet, it leaves the variable out, deploys, and runs `neon
+deploy` again with it set. `luminescent fetch` renders `lakehouse.ts` without
+such variables, and says so.
+
+The release's unitycatalog finds its policy decision point this way
+(`AUTHZ_URL = "${AUTHZ_FUNCTION_URL}"`), and trestle renders the same
+references for the integrations it wires.
+
 The pages at `web.origin` see the branch's Auth URL, and your branch trusts the
 JavaScript they serve. With the shared origin, that is ours; self-host the
 release's `luminescent-web` tarball to avoid both

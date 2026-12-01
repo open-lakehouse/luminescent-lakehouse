@@ -222,6 +222,11 @@ mod tests {
         }
         assert!(workflow.contains(&format!("uses: {DEFAULT_REPOSITORY}/deploy@")));
         assert!(workflow.contains("NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}"));
+        // The job needs no git token after the checkout (trestle#494's template too).
+        assert!(
+            workflow.contains("persist-credentials: false"),
+            "{workflow}"
+        );
 
         let e = init(&root, &options).unwrap_err();
         assert!(e.to_string().contains("--force"), "{e}");
