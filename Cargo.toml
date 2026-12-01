@@ -79,7 +79,7 @@ olai-pdp = { version = "0.0.1", git = "https://github.com/open-lakehouse/breakwa
 # The Neon CLI wrapper (`NeonControl`, `locate_neon`, branch ownership) the
 # `luminescent` CLI drives Neon through; `testing` adds `FakeNeon`. A git pin,
 # keeping `version`, until 0.0.20 is past the crates.io proxy delay.
-olai-stack-runtime = { version = "0.0.20", git = "https://github.com/open-lakehouse/trestle", rev = "54ec97ff8ed32b33406723a914cfa16e8b93fe78", default-features = false }
+olai-stack-runtime = { version = "0.0.20", git = "https://github.com/open-lakehouse/trestle", rev = "72f1a523ed9b2d73660347c1fc41b56ed96ed692", default-features = false }
 
 # Both hosts serve their upstream's router, so this must stay the axum major the
 # services build with.

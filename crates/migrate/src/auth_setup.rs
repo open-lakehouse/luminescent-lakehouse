@@ -16,9 +16,12 @@
 
 use anyhow::{Context, bail, ensure};
 
+use olai_stack_runtime::neon::{
+    NeonControl, NewOAuthClient, OAuthClient, OAuthClientUpdate, OAuthServerUpdate,
+};
+
 use crate::config::Config;
 use crate::manifest::Manifest;
-use crate::neon_ops::{NeonOps, OAuthServerUpdate};
 
 /// What a branch's Neon Auth should be.
 #[derive(Clone, Debug, PartialEq)]
@@ -97,18 +100,58 @@ fn same_set(a: &[String], b: &[String]) -> bool {
     a == b
 }
 
+/// What the CLI's public client needs.
+#[derive(Debug, PartialEq)]
+enum ClientChange {
+    Create,
+    /// Its redirect URIs and resources, by client id.
+    Update(String),
+    None,
+}
+
+/// The change the branch's OAuth `clients` need for `want`'s CLI client: one
+/// public client by its name, which this creates or updates but never
+/// replaces.
+fn client_change(clients: &[OAuthClient], want: &AuthSetup) -> anyhow::Result<ClientChange> {
+    let named: Vec<_> = clients.iter().filter(|c| c.name == want.cli_name).collect();
+    Ok(match named.as_slice() {
+        [] => ClientChange::Create,
+        [client] if client.kind != "public" => bail!(
+            "OAuth client '{}' is {}, not public; delete it to recreate it",
+            want.cli_name,
+            client.kind
+        ),
+        [client] => {
+            if same_set(&client.redirect_uris, &want.cli_redirect_uris)
+                && same_set(&client.resources, &want.resources)
+            {
+                ClientChange::None
+            } else {
+                ClientChange::Update(client.client_id.clone())
+            }
+        }
+        _ => bail!(
+            "more than one OAuth client is named '{}'; delete the extras",
+            want.cli_name
+        ),
+    })
+}
+
 /// Reconcile the branch; returns the number of changes made, and prints each
 /// (and the notes) as it goes.
 pub async fn auth_setup(
-    ops: &dyn NeonOps,
+    neon: &dyn NeonControl,
     project: &str,
     branch: &str,
     is_default: bool,
     config: &Config,
     manifest: &Manifest,
 ) -> anyhow::Result<usize> {
-    let auth_url = ops.auth_url(project, branch).await?;
-    let want = desired(config, manifest, &auth_url)?;
+    let auth = neon
+        .neon_auth(project, branch)
+        .await?
+        .with_context(|| format!("Neon Auth isn't enabled on {branch}"))?;
+    let want = desired(config, manifest, &auth.base_url)?;
     let mut changed = 0;
     let mut change = |what: String| {
         println!("→ {what}");
@@ -116,14 +159,14 @@ pub async fn auth_setup(
     };
 
     // Protected resources: exactly the deployed functions'.
-    let mut server = ops.oauth_server(project, branch).await?;
+    let mut server = neon.oauth_server(project, branch).await?;
     let have: Vec<String> = server
         .resources
         .iter()
         .map(|r| r.identifier.clone())
         .collect();
     if !same_set(&want.resources, &have) {
-        ops.update_oauth_server(
+        neon.update_oauth_server(
             project,
             branch,
             &OAuthServerUpdate::Resources(want.resources.clone()),
@@ -134,9 +177,9 @@ pub async fn auth_setup(
 
     // Trusted domains: added, never removed. Previews and local tools may add
     // their own.
-    let domains = ops.domains(project, branch).await?;
+    let domains = neon.auth_domains(project, branch).await?;
     for domain in want.trusted_domains.iter().filter(|d| !domains.contains(d)) {
-        ops.add_domain(project, branch, domain).await?;
+        neon.add_auth_domain(project, branch, domain).await?;
         change(format!("trusted domain {domain}"));
     }
     for domain in domains.iter().filter(|d| !want.trusted_domains.contains(d)) {
@@ -149,7 +192,7 @@ pub async fn auth_setup(
         || server.login_page.as_deref() != Some(&want.login_page)
         || server.consent_page.as_deref() != Some(&want.consent_page)
     {
-        ops.update_oauth_server(
+        neon.update_oauth_server(
             project,
             branch,
             &OAuthServerUpdate::Enable {
@@ -160,61 +203,48 @@ pub async fn auth_setup(
         )
         .await?;
         change("OAuth server: enabled".into());
-        server = ops.oauth_server(project, branch).await?;
+        server = neon.oauth_server(project, branch).await?;
     }
     ensure!(server.enabled, "the OAuth server on {branch} didn't enable");
 
-    let clients: Vec<_> = ops
-        .oauth_clients(project, branch)
-        .await?
-        .into_iter()
-        .filter(|c| c.name == want.cli_name)
-        .collect();
-    match clients.as_slice() {
-        [] => {
-            ops.create_public_client(
+    let clients = neon.oauth_clients(project, branch).await?;
+    match client_change(&clients, &want)? {
+        ClientChange::Create => {
+            neon.create_oauth_client(
                 project,
                 branch,
-                &want.cli_name,
-                &want.cli_redirect_uris,
-                &want.resources,
+                &NewOAuthClient {
+                    name: want.cli_name.clone(),
+                    redirect_uris: want.cli_redirect_uris.clone(),
+                    resources: want.resources.clone(),
+                },
             )
             .await?;
             change(format!("OAuth client '{}'", want.cli_name));
         }
-        [client] if client.kind != "public" => bail!(
-            "OAuth client '{}' is {}, not public; delete it to recreate it",
-            want.cli_name,
-            client.kind
-        ),
-        [client] => {
-            if !same_set(&client.redirect_uris, &want.cli_redirect_uris)
-                || !same_set(&client.resources, &want.resources)
-            {
-                ops.update_client(
-                    project,
-                    branch,
-                    &client.client_id,
-                    &want.cli_redirect_uris,
-                    &want.resources,
-                )
-                .await?;
-                change(format!(
-                    "OAuth client '{}': redirect URIs and resources",
-                    want.cli_name
-                ));
-            }
+        ClientChange::Update(client_id) => {
+            neon.update_oauth_client(
+                project,
+                branch,
+                &client_id,
+                &OAuthClientUpdate {
+                    redirect_uris: Some(want.cli_redirect_uris.clone()),
+                    resources: Some(want.resources.clone()),
+                },
+            )
+            .await?;
+            change(format!(
+                "OAuth client '{}': redirect URIs and resources",
+                want.cli_name
+            ));
         }
-        _ => bail!(
-            "more than one OAuth client is named '{}'; delete the extras",
-            want.cli_name
-        ),
+        ClientChange::None => {}
     }
 
     // Production checklist items that need credentials or a decision, so only
     // reported (https://neon.com/docs/auth/production-checklist.md).
     if is_default {
-        let providers = ops.oauth_providers(project, branch).await?;
+        let providers = neon.oauth_providers(project, branch).await?;
         if !providers
             .iter()
             .any(|p| p.id == "github" && p.kind != "shared")
@@ -241,13 +271,9 @@ pub async fn auth_setup(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
-    use olai_stack_runtime::neon::FakeNeon;
+    use olai_stack_runtime::neon::{CreateBranch, FakeNeon, NeonCall};
 
     use super::*;
-    use crate::neon_ops::OAuthClient;
-    use crate::neon_ops::fake::{FakeOps, OpsCall};
 
     const V006: &[u8] = include_bytes!("../tests/fixtures/manifest-v0.0.6.json");
 
@@ -301,79 +327,148 @@ mod tests {
         assert_eq!(want.trusted_domains, ["https://pages.example.com"]);
     }
 
+    /// A project with a `dev` branch that has Neon Auth, trusting `localhost`.
+    async fn dev_with_auth() -> FakeNeon {
+        let neon = FakeNeon::new("p");
+        neon.create_branch(
+            "p",
+            &CreateBranch {
+                name: "dev".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        neon.enable_neon_auth("p", "dev", "neondb").await.unwrap();
+        neon.add_auth_domain("p", "dev", "http://localhost:4322")
+            .await
+            .unwrap();
+        neon
+    }
+
+    /// The changes since the setup's.
+    fn changes(neon: &FakeNeon, since: usize) -> Vec<NeonCall> {
+        neon.calls()[since..].to_vec()
+    }
+
     #[tokio::test]
     async fn a_second_run_changes_nothing() {
         let manifest = Manifest::parse(V006).unwrap();
-        let ops = FakeOps::new(Arc::new(FakeNeon::new("p")), &[]);
-        ops.auth
-            .lock()
-            .unwrap()
-            .entry("dev".into())
-            .or_default()
-            .domains = vec!["http://localhost:4322".into()];
-        let first = auth_setup(&ops, "p", "dev", false, &config(), &manifest)
+        let neon = dev_with_auth().await;
+        let setup = neon.calls().len();
+        let first = auth_setup(&neon, "p", "dev", false, &config(), &manifest)
             .await
             .unwrap();
         // Resources, the domain, the server, the client.
-        assert_eq!(first, 4, "{:?}", ops.calls());
-        let calls = ops.calls();
-        assert!(matches!(
-            calls[0],
-            OpsCall::UpdateOAuthServer(OAuthServerUpdate::Resources(_))
-        ));
-        assert_eq!(
-            calls[1],
-            OpsCall::AddDomain("https://pages.example.com".into())
+        assert_eq!(first, 4, "{:?}", changes(&neon, setup));
+        let id = |c: &NeonCall| match c {
+            NeonCall::CreateBranch(_) => unreachable!(),
+            c => format!("{c:?}"),
+        };
+        let calls: Vec<String> = changes(&neon, setup).iter().map(id).collect();
+        assert!(calls[0].starts_with("UpdateOAuthServer"), "{calls:?}");
+        assert!(
+            calls[1].contains("AddAuthDomain") && calls[1].contains("https://pages.example.com"),
+            "{calls:?}"
         );
-        assert!(matches!(
-            calls[2],
-            OpsCall::UpdateOAuthServer(OAuthServerUpdate::Enable { .. })
-        ));
-        assert_eq!(calls[3], OpsCall::CreateClient("luminescent CLI".into()));
+        assert!(calls[2].starts_with("UpdateOAuthServer"), "{calls:?}");
+        assert!(
+            calls[3].contains("CreateOAuthClient") && calls[3].contains("luminescent CLI"),
+            "{calls:?}"
+        );
+        // The two server updates: the resources, then the pages.
+        let server = neon.oauth_server("p", "dev").await.unwrap();
+        let resources: Vec<_> = server
+            .resources
+            .iter()
+            .map(|r| r.identifier.as_str())
+            .collect();
+        assert_eq!(
+            resources,
+            [
+                "https://headwaters.luminescent-lakehouse.dev",
+                "https://unitycatalog.luminescent-lakehouse.dev",
+                "https://workgraph.luminescent-lakehouse.dev",
+            ]
+        );
+        assert!(server.enabled);
+        assert!(
+            server.login_page.as_deref().is_some_and(|p| p
+                .starts_with("https://pages.example.com/a/ep-")
+                && p.ends_with("/sign-in")),
+            "{server:?}"
+        );
 
-        let second = auth_setup(&ops, "p", "dev", false, &config(), &manifest)
+        let second = auth_setup(&neon, "p", "dev", false, &config(), &manifest)
             .await
             .unwrap();
         assert_eq!(second, 0);
-        assert_eq!(ops.calls().len(), 4);
+        assert_eq!(changes(&neon, setup).len(), 4);
 
         // Fewer functions: the resources and the client follow.
         let mut fewer = config();
         fewer.functions = Some(vec!["authz".into(), "headwaters".into()]);
-        let third = auth_setup(&ops, "p", "dev", false, &fewer, &manifest)
+        let third = auth_setup(&neon, "p", "dev", false, &fewer, &manifest)
             .await
             .unwrap();
-        assert_eq!(third, 2, "{:?}", ops.calls());
-        assert!(matches!(ops.calls()[5], OpsCall::UpdateClient(_)));
+        assert_eq!(third, 2, "{:?}", changes(&neon, setup));
+        assert!(matches!(
+            changes(&neon, setup)[5],
+            NeonCall::UpdateOAuthClient(..)
+        ));
+        let client = &neon.oauth_clients("p", "dev").await.unwrap()[0];
+        assert_eq!(
+            client.resources,
+            ["https://headwaters.luminescent-lakehouse.dev"]
+        );
     }
 
     #[tokio::test]
-    async fn refuses_ambiguous_or_confidential_clients() {
+    async fn refuses_ambiguous_clients() {
         let manifest = Manifest::parse(V006).unwrap();
-        let ops = FakeOps::new(Arc::new(FakeNeon::new("p")), &[]);
-        let client = |id: &str, kind: &str| OAuthClient {
-            client_id: id.into(),
-            name: "luminescent CLI".into(),
-            kind: kind.into(),
-            redirect_uris: vec![],
-            resources: vec![],
-        };
-        ops.auth
-            .lock()
-            .unwrap()
-            .entry("dev".into())
-            .or_default()
-            .clients = vec![client("a", "public"), client("b", "public")];
-        let e = auth_setup(&ops, "p", "dev", false, &config(), &manifest)
+        let neon = dev_with_auth().await;
+        for _ in 0..2 {
+            neon.create_oauth_client(
+                "p",
+                "dev",
+                &NewOAuthClient {
+                    name: "luminescent CLI".into(),
+                    redirect_uris: vec!["http://127.0.0.1/callback".into()],
+                    resources: vec!["https://x.example.com".into()],
+                },
+            )
+            .await
+            .unwrap();
+        }
+        let e = auth_setup(&neon, "p", "dev", false, &config(), &manifest)
             .await
             .unwrap_err();
         assert!(e.to_string().contains("more than one"), "{e}");
+    }
 
-        ops.auth.lock().unwrap().get_mut("dev").unwrap().clients =
-            vec![client("a", "confidential")];
-        let e = auth_setup(&ops, "p", "dev", false, &config(), &manifest)
-            .await
-            .unwrap_err();
+    #[test]
+    fn refuses_a_confidential_client_and_updates_a_stale_one() {
+        // FakeNeon only makes public clients; a confidential one is the
+        // CLI's listing.
+        let manifest = Manifest::parse(V006).unwrap();
+        let want = desired(&config(), &manifest, "https://ep-x.neon.tech/neondb/auth").unwrap();
+        let client = |kind: &str, resources: &[String]| OAuthClient {
+            client_id: "a".into(),
+            name: want.cli_name.clone(),
+            kind: kind.into(),
+            redirect_uris: want.cli_redirect_uris.clone(),
+            resources: resources.to_vec(),
+        };
+        let e = client_change(&[client("confidential", &want.resources)], &want).unwrap_err();
         assert!(e.to_string().contains("not public"), "{e}");
+        assert_eq!(
+            client_change(&[client("public", &want.resources)], &want).unwrap(),
+            ClientChange::None
+        );
+        assert_eq!(
+            client_change(&[client("public", &[])], &want).unwrap(),
+            ClientChange::Update("a".into())
+        );
+        assert_eq!(client_change(&[], &want).unwrap(), ClientChange::Create);
     }
 }

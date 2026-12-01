@@ -24,7 +24,7 @@ use clap::{Args, Parser, Subcommand};
 use luminescent_migrate::cli::{admin, service};
 use luminescent_migrate::config::Config;
 use luminescent_migrate::release::{DirRelease, GithubRelease, ReleaseSource};
-use luminescent_migrate::{auth_setup, deploy, init, migrate_branch, neon_ops, release, secrets};
+use luminescent_migrate::{auth_setup, deploy, init, migrate_branch, release, secrets};
 use olai_stack_runtime::neon::{self, NeonCli};
 use tracing_subscriber::EnvFilter;
 
@@ -222,15 +222,13 @@ async fn main() -> anyhow::Result<ExitCode> {
         Command::AuthSetup { branch, project } => {
             let (config, project, neon) = setup(root, &project)?;
             let manifest = fetched_manifest(root, &config)?;
-            let ops = neon_ops::NeonOpsCli::new(neon.program());
             let b = neon::find_branch(&neon, &project, &branch).await?;
-            auth_setup::auth_setup(&ops, &project, &b.name, b.default, &config, &manifest).await?;
+            auth_setup::auth_setup(&neon, &project, &b.name, b.default, &config, &manifest).await?;
         }
         Command::Secrets(SecretsCmd::Check { branch, project }) => {
             let (config, project, neon) = setup(root, &project)?;
             let manifest = fetched_manifest(root, &config)?;
-            let ops = neon_ops::NeonOpsCli::new(neon.program());
-            let missing = secrets::check(&ops, &project, &branch, &config, &manifest).await?;
+            let missing = secrets::check(&neon, &project, &branch, &config, &manifest).await?;
             let dist = Path::new(release::STATE_DIR)
                 .join(format!("v{}", config.release.version()))
                 .join("dist");
@@ -246,14 +244,12 @@ async fn main() -> anyhow::Result<ExitCode> {
             allow_protected,
         } => {
             let (config, project, neon) = setup(root, &project)?;
-            let ops = neon_ops::NeonOpsCli::new(neon.program());
             let assets = release_source(&config, source.assets.as_deref())?;
             let prober = deploy::HttpProber::new()?;
             let migrate = migrate_branch::Exec::from_env()?;
             deploy::deploy(
                 &deploy::Deps {
                     neon: &neon,
-                    ops: &ops,
                     migrator: &migrate,
                     release: assets.as_ref(),
                     prober: &prober,
@@ -293,8 +289,18 @@ async fn main() -> anyhow::Result<ExitCode> {
 fn setup(root: &Path, project: &Project) -> anyhow::Result<(Config, String, NeonCli)> {
     let config = Config::load(root)?.with_release(project.release.version.as_deref())?;
     let project = config.project_id(project.project_id.as_deref())?;
-    let neon = NeonCli::with_program(neon_ops::locate(root)?);
+    let neon = NeonCli::with_program(locate_neon(root)?);
     Ok((config, project, neon))
+}
+
+/// The `neon` the deploy repository pins (`node_modules/.bin/neon`, which
+/// `neon deploy` needs anyway to load neon.ts's `@neon/config`), else one
+/// trestle's `locate_neon` finds.
+fn locate_neon(root: &Path) -> anyhow::Result<PathBuf> {
+    let pinned = root.join("node_modules/.bin/neon");
+    neon::locate_neon(pinned.is_file().then_some(pinned.as_path())).context(
+        "the Neon CLI isn't installed: run `npm install` (or `bun install`) in the deploy repository, or set NEON_CLI",
+    )
 }
 
 fn release_source(

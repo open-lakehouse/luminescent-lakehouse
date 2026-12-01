@@ -6,9 +6,10 @@
 
 use std::path::Path;
 
+use olai_stack_runtime::neon::NeonControl;
+
 use crate::config::Config;
 use crate::manifest::Manifest;
-use crate::neon_ops::NeonOps;
 
 /// A secret a function on the branch lacks.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,7 +24,7 @@ pub struct Missing {
 
 /// What the branch lacks, in deploy order.
 pub async fn check(
-    ops: &dyn NeonOps,
+    neon: &dyn NeonControl,
     project: &str,
     branch: &str,
     config: &Config,
@@ -36,7 +37,7 @@ pub async fn check(
             continue;
         }
         let optional = config.settings(slug).optional_secrets;
-        let have = ops.function_env(project, branch, slug).await?;
+        let have = neon.function_env(project, branch, slug).await?;
         for secret in secrets {
             if have.as_ref().is_some_and(|h| h.contains(secret)) {
                 continue;
@@ -107,12 +108,9 @@ pub fn report(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
-    use olai_stack_runtime::neon::FakeNeon;
+    use olai_stack_runtime::neon::{DeployOptions, FakeNeon};
 
     use super::*;
-    use crate::neon_ops::fake::FakeOps;
 
     const V006: &[u8] = include_bytes!("../tests/fixtures/manifest-v0.0.6.json");
 
@@ -132,10 +130,10 @@ optional_secrets = ["NEON_API_KEY"]
 "#,
         )
         .unwrap();
-        let ops = FakeOps::new(Arc::new(FakeNeon::new("p")), &[]);
+        let neon = FakeNeon::new("p");
 
         // Not deployed: everything it needs is missing.
-        let missing = check(&ops, "p", "dev", &config, &manifest).await.unwrap();
+        let missing = check(&neon, "p", "main", &config, &manifest).await.unwrap();
         assert_eq!(missing.len(), 3);
         assert!(
             missing
@@ -143,11 +141,11 @@ optional_secrets = ["NEON_API_KEY"]
                 .all(|m| m.undeployed && m.function == "unitycatalog")
         );
 
-        ops.env.lock().unwrap().insert(
-            ("dev".into(), "unitycatalog".into()),
-            vec!["AUTHZ_TOKEN_UNITYCATALOG".into(), "OTHER".into()],
-        );
-        let missing = check(&ops, "p", "dev", &config, &manifest).await.unwrap();
+        neon.on_deploy(&[("unitycatalog", &["AUTHZ_TOKEN_UNITYCATALOG", "OTHER"])]);
+        neon.deploy("p", "main", &DeployOptions::default())
+            .await
+            .unwrap();
+        let missing = check(&neon, "p", "main", &config, &manifest).await.unwrap();
         assert_eq!(
             missing,
             [

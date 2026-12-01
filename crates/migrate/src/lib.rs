@@ -26,7 +26,6 @@ pub mod deploy;
 pub mod init;
 pub mod manifest;
 pub mod migrate_branch;
-pub mod neon_ops;
 pub mod release;
 pub mod render;
 pub mod secrets;

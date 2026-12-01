@@ -36,10 +36,10 @@ this repository holds the Neon hosts and the shared harness:
   `init` writes `luminescent.toml` (schema 1, the contract trestle#364 will
   render), and `fetch` puts the release in `.luminescent/` and writes
   `lakehouse.ts`. `migrate`, `auth-setup` and `secrets check` act on a branch,
-  and `deploy` chains them around `neon deploy`. It drives Neon through
-  trestle's `olai-stack-runtime` (`NeonControl`), plus a local `NeonOps` for
-  what that lacks (`neon deploy`, function env, Neon Auth). Its aliases keep
-  their behavior. `luminescent-migrate <fn|authz>` (`luminescent
+  and `deploy` chains them around `neon deploy`. It drives Neon (branches,
+  `neon deploy`, function env, Neon Auth) through trestle's
+  `olai-stack-runtime` (`NeonControl`; its tests use `FakeNeon`). Its aliases
+  keep their behavior. `luminescent-migrate <fn|authz>` (`luminescent
   migrate-service`) applies a service's migrations, or those of the shared
   `authz` permission schema. The functions never migrate; they only check the
   schema at startup. `luminescent-admin` (`luminescent admin`) manages the

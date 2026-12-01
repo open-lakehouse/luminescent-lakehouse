@@ -3446,7 +3446,7 @@ dependencies = [
 [[package]]
 name = "olai-stack-runtime"
 version = "0.0.20"
-source = "git+https://github.com/open-lakehouse/trestle?rev=54ec97ff8ed32b33406723a914cfa16e8b93fe78#54ec97ff8ed32b33406723a914cfa16e8b93fe78"
+source = "git+https://github.com/open-lakehouse/trestle?rev=72f1a523ed9b2d73660347c1fc41b56ed96ed692#72f1a523ed9b2d73660347c1fc41b56ed96ed692"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3457,6 +3457,7 @@ dependencies = [
  "olai-stack-topology",
  "serde",
  "serde_json",
+ "sqlx",
  "thiserror 2.0.21",
  "tokio",
  "zeroize",
@@ -3465,7 +3466,7 @@ dependencies = [
 [[package]]
 name = "olai-stack-state"
 version = "0.0.19"
-source = "git+https://github.com/open-lakehouse/trestle?rev=54ec97ff8ed32b33406723a914cfa16e8b93fe78#54ec97ff8ed32b33406723a914cfa16e8b93fe78"
+source = "git+https://github.com/open-lakehouse/trestle?rev=72f1a523ed9b2d73660347c1fc41b56ed96ed692#72f1a523ed9b2d73660347c1fc41b56ed96ed692"
 dependencies = [
  "dirs",
  "futures",
@@ -3484,7 +3485,7 @@ dependencies = [
 [[package]]
 name = "olai-stack-topology"
 version = "0.0.29"
-source = "git+https://github.com/open-lakehouse/trestle?rev=54ec97ff8ed32b33406723a914cfa16e8b93fe78#54ec97ff8ed32b33406723a914cfa16e8b93fe78"
+source = "git+https://github.com/open-lakehouse/trestle?rev=72f1a523ed9b2d73660347c1fc41b56ed96ed692#72f1a523ed9b2d73660347c1fc41b56ed96ed692"
 dependencies = [
  "minijinja",
  "serde",

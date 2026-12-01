@@ -20,11 +20,10 @@ use std::time::Duration;
 
 use anyhow::{Context, bail};
 use async_trait::async_trait;
-use olai_stack_runtime::neon::{self, NeonControl, NeonError};
+use olai_stack_runtime::neon::{self, DeployOptions, NeonControl, NeonError};
 
 use crate::config::Config;
 use crate::migrate_branch::{ServiceMigrator, migrate_branch};
-use crate::neon_ops::NeonOps;
 use crate::release::{Fetched, Got, ReleaseSource, fetch};
 
 /// Checks a function's health.
@@ -75,7 +74,6 @@ impl Prober for HttpProber {
 /// What `deploy` drives.
 pub struct Deps<'a> {
     pub neon: &'a dyn NeonControl,
-    pub ops: &'a dyn NeonOps,
     pub migrator: &'a dyn ServiceMigrator,
     pub release: &'a dyn ReleaseSource,
     pub prober: &'a dyn Prober,
@@ -177,10 +175,10 @@ pub async fn deploy(
     };
     let treatment = crate::branch::treatment(config, &branch.name, branch.default);
 
-    if !deps.ops.auth_enabled(project, &branch.name).await? {
+    if deps.neon.neon_auth(project, &branch.name).await?.is_none() {
         println!("→ enabling Neon Auth on {}", branch.name);
-        deps.ops
-            .enable_auth(project, &branch.name, crate::migrate_branch::MAIN_DATABASE)
+        deps.neon
+            .enable_neon_auth(project, &branch.name, crate::migrate_branch::MAIN_DATABASE)
             .await?;
         steps.push(Step::EnabledAuth);
     }
@@ -199,13 +197,11 @@ pub async fn deploy(
 
     println!("→ neon deploy to {}", branch.name);
     let allow_protected = treatment.protected || options.allow_protected;
-    deps.ops
-        .deploy(project, &branch.name, root, allow_protected)
-        .await?;
+    neon_deploy(deps.neon, project, &branch.name, root, allow_protected).await?;
     steps.push(Step::Deployed { allow_protected });
 
     let changes = crate::auth_setup::auth_setup(
-        deps.ops,
+        deps.neon,
         project,
         &branch.name,
         branch.default,
@@ -216,7 +212,7 @@ pub async fn deploy(
     steps.push(Step::AuthSetup { changes });
 
     let missing =
-        crate::secrets::check(deps.ops, project, &branch.name, config, &fetched.manifest).await?;
+        crate::secrets::check(deps.neon, project, &branch.name, config, &fetched.manifest).await?;
     let required = missing.iter().filter(|m| !m.optional).count();
     if !missing.is_empty() {
         crate::secrets::report(&missing, project, &branch.name, |slug| {
@@ -253,6 +249,36 @@ pub async fn deploy(
     Ok(steps)
 }
 
+/// `neon deploy --update-existing` of the deploy repository at `root` (its
+/// neon.ts) to `branch`, printing what the CLI reported.
+async fn neon_deploy(
+    neon: &dyn NeonControl,
+    project: &str,
+    branch: &str,
+    root: &Path,
+    allow_protected: bool,
+) -> anyhow::Result<()> {
+    let out = neon
+        .deploy(
+            project,
+            branch,
+            &DeployOptions {
+                dir: root.to_owned(),
+                update_existing: true,
+                allow_protected,
+                // neon.ts may read it (as the lakehouse's own does, for
+                // per-branch settings).
+                env: [("LUMINESCENT_NEON_BRANCH".to_owned(), branch.to_owned())].into(),
+            },
+        )
+        .await
+        .with_context(|| format!("`neon deploy` to {branch}"))?;
+    for line in out.lines().filter(|l| !l.trim().is_empty()) {
+        println!("  {line}");
+    }
+    Ok(())
+}
+
 /// The function `slug`'s source in the deploy repository, for printed commands.
 pub fn source(root: &Path, fetched: &Fetched, slug: &str) -> std::path::PathBuf {
     let path = fetched
@@ -270,7 +296,6 @@ mod tests {
     use olai_stack_runtime::neon::{FakeNeon, NeonCall};
 
     use super::*;
-    use crate::neon_ops::fake::{FakeOps, OpsCall};
     use crate::release::tests::release;
 
     #[derive(Default)]
@@ -352,13 +377,12 @@ authz_reset = "legacy"
         )
         .await
         .unwrap();
-        let ops = FakeOps::new(neon.clone(), &SLUGS);
+        neon.on_deploy(&SLUGS.map(|s| (s, &[][..])));
         let migrator = Recorder::default();
         let probes = Probes::default();
         let rel = release("1.2.3", &SLUGS);
         let deps = Deps {
             neon: neon.as_ref(),
-            ops: &ops,
             migrator: &migrator,
             release: &rel,
             prober: &probes,
@@ -388,7 +412,7 @@ authz_reset = "legacy"
                     allow_protected: false
                 },
                 Step::AuthSetup { changes: 4 },
-                // FakeOps deploys with no env: UC's KEK and token, authz's
+                // The fake deploys with no env: UC's KEK and token, authz's
                 // and workgraph's.
                 Step::SecretsMissing(9),
                 Step::Healthy("authz".into()),
@@ -430,8 +454,15 @@ authz_reset = "legacy"
             ]
         );
 
-        // Again: no branch or database created, Neon Auth up to date.
-        let calls = neon.calls().len();
+        // Again: no branch or database created, Neon Auth up to date; only
+        // the deploy.
+        let changes = || -> Vec<NeonCall> {
+            neon.calls()
+                .into_iter()
+                .filter(|c| !matches!(c, NeonCall::Deploy(..)))
+                .collect()
+        };
+        let calls = changes().len();
         let steps = deploy(
             &deps,
             root.path(),
@@ -449,11 +480,11 @@ authz_reset = "legacy"
         );
         assert!(steps.contains(&Step::AuthSetup { changes: 0 }));
         assert!(!steps.contains(&Step::EnabledAuth));
-        assert_eq!(neon.calls().len(), calls, "{:?}", &neon.calls()[calls..]);
+        assert_eq!(changes().len(), calls, "{:?}", &changes()[calls..]);
         assert_eq!(
-            ops.calls()
+            neon.calls()
                 .iter()
-                .filter(|c| matches!(c, OpsCall::Deploy { .. }))
+                .filter(|c| matches!(c, NeonCall::Deploy(..)))
                 .count(),
             2
         );
@@ -463,13 +494,12 @@ authz_reset = "legacy"
     async fn the_default_branch_is_protected() {
         let root = repo();
         let neon = Arc::new(FakeNeon::new("p"));
-        let ops = FakeOps::new(neon.clone(), &["headwaters"]);
+        neon.on_deploy(&[("headwaters", &[])]);
         let migrator = Recorder::default();
         let probes = Probes::default();
         let rel = release("1.2.3", &["headwaters"]);
         let deps = Deps {
             neon: neon.as_ref(),
-            ops: &ops,
             migrator: &migrator,
             release: &rel,
             prober: &probes,
@@ -497,11 +527,10 @@ authz_reset = "legacy"
     async fn allow_protected_is_passed_where_no_rule_says_so() {
         let root = repo();
         let neon = Arc::new(FakeNeon::new("p"));
-        let ops = FakeOps::new(neon.clone(), &["headwaters"]);
+        neon.on_deploy(&[("headwaters", &[])]);
         let rel = release("1.2.3", &["headwaters"]);
         let deps = Deps {
             neon: neon.as_ref(),
-            ops: &ops,
             migrator: &Recorder::default(),
             release: &rel,
             prober: &Probes::default(),
@@ -535,11 +564,9 @@ authz_reset = "legacy"
     async fn needs_a_neon_ts() {
         let root = tempfile::tempdir().unwrap();
         let neon = FakeNeon::new("p");
-        let ops = FakeOps::new(Arc::new(FakeNeon::new("p")), &[]);
         let rel = release("1.2.3", &[]);
         let deps = Deps {
             neon: &neon,
-            ops: &ops,
             migrator: &Recorder::default(),
             release: &rel,
             prober: &Probes::default(),
