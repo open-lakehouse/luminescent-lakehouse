@@ -66,18 +66,70 @@ async fn keeps_its_own_ledger_and_reapplies_as_a_no_op() {
     assert_eq!(foreign, 0, "the service ledger must stay untouched");
 }
 
+/// Run the role statement `sql` (`CREATE ROLE`, `GRANT <role> TO`) unless
+/// another test already did. Roles are the cluster's, not the database's, so
+/// tests on their own databases race on them: an `IF NOT EXISTS` check can
+/// pass in two at once, and the loser fails with 23505 on
+/// `pg_authid_rolname_index`. Catch that instead, as olai-auth's migration does
+/// for `authz_reader`. (Advisory locks are per database, so they can't
+/// serialize these.)
+async fn once(pool: &PgPool, sql: &str) {
+    sqlx::query(&format!(
+        "DO $$ BEGIN {sql}; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$"
+    ))
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// `once` holds where `IF NOT EXISTS` raced (CI on main, 23505 on
+/// `pg_authid_rolname_index`): many sessions creating one new role at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn role_setup_survives_concurrent_tests() {
+    let Some((url, pool)) = fresh_db().await else {
+        return;
+    };
+    let role = format!("authz_test_race_{}", Uuid::new_v4().simple());
+    let mut tasks = tokio::task::JoinSet::new();
+    for _ in 0..16 {
+        let (url, role) = (url.clone(), role.clone());
+        tasks.spawn(async move {
+            // A session each: a pool of one would run them in turn.
+            let pool = connect(&url).await.unwrap();
+            once(&pool, &format!("CREATE ROLE {role} NOLOGIN")).await;
+        });
+    }
+    while let Some(done) = tasks.join_next().await {
+        done.unwrap();
+    }
+    let n: i64 = scalar(
+        &pool,
+        &format!("SELECT count(*) FROM pg_roles WHERE rolname = '{role}'"),
+    )
+    .await;
+    assert_eq!(n, 1);
+    sqlx::query(&format!("DROP ROLE {role}"))
+        .execute(&pool)
+        .await
+        .unwrap();
+}
+
 /// Neon Auth's layout: tables owned by `neon_auth`, in schema `neon_auth`,
 /// and a login role to act as the reader.
 async fn neon_auth_layout(pool: &PgPool) {
+    once(pool, "CREATE ROLE neon_auth NOLOGIN").await;
+    once(
+        pool,
+        "CREATE ROLE authz_test_login LOGIN PASSWORD 'authz-test-login'",
+    )
+    .await;
     for sql in [
-        "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'neon_auth') THEN CREATE ROLE neon_auth NOLOGIN; END IF; END $$",
         "CREATE SCHEMA neon_auth AUTHORIZATION neon_auth",
         r#"CREATE TABLE neon_auth."user" (id uuid PRIMARY KEY, email text, "emailVerified" bool, role text, banned bool, "banReason" text, "banExpires" timestamptz)"#,
         r#"CREATE TABLE neon_auth.account ("userId" uuid, "providerId" text, "accountId" text, "accessToken" text, password text)"#,
         r#"ALTER TABLE neon_auth."user" OWNER TO neon_auth"#,
         "ALTER TABLE neon_auth.account OWNER TO neon_auth",
         r#"INSERT INTO neon_auth."user" VALUES ('00000000-0000-0000-0000-000000000001', 'a@example.com', true, 'admin', false, NULL, NULL)"#,
-        "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'authz_test_login') THEN CREATE ROLE authz_test_login LOGIN PASSWORD 'authz-test-login'; END IF; END $$",
     ] {
         sqlx::query(sql).execute(pool).await.unwrap();
     }
@@ -85,10 +137,7 @@ async fn neon_auth_layout(pool: &PgPool) {
 
 /// Connect as `authz_test_login`, granted `authz_reader`.
 async fn reader(url: &str, pool: &PgPool) -> PgPool {
-    sqlx::query("GRANT authz_reader TO authz_test_login")
-        .execute(pool)
-        .await
-        .unwrap();
+    once(pool, "GRANT authz_reader TO authz_test_login").await;
     let (scheme, rest) = url.split_once("://").unwrap();
     let host = rest.split_once('@').unwrap().1;
     connect(&format!(
@@ -126,10 +175,7 @@ async fn reader_role_sees_only_what_the_services_need() {
     };
     neon_auth_layout(&pool).await;
     migrate(&url).await.unwrap();
-    sqlx::query("GRANT authz_reader TO authz_test_login")
-        .execute(&pool)
-        .await
-        .unwrap();
+    once(&pool, "GRANT authz_reader TO authz_test_login").await;
     admin::create_group(&pool, "data", None).await.unwrap();
 
     let (scheme, rest) = url.split_once("://").unwrap();
