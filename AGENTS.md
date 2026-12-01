@@ -30,12 +30,23 @@ this repository holds the Neon hosts and the shared harness:
   the agents' keys; the desktop's interim apps token never goes on a route).
   Its SSE responses stream through the addon. [docs/factory/workgraph-mcp.md](docs/factory/workgraph-mcp.md#hosted-the-workgraph-function)
   covers it.
-- `crates/migrate`: `luminescent-migrate <fn|authz>`, applies a service's
-  migrations, or those of the shared `authz` permission schema. The functions
-  never migrate; they only check the schema at startup. `luminescent-admin`
-  manages the `authz` data ([docs/auth.md](docs/auth.md)), through
-  `crates/authz-admin` (`luminescent-authz-admin`), which the desktop also
-  links to provision an environment's agents.
+- `crates/migrate`: the `luminescent` CLI, which deploys a release from
+  someone else's repository and Neon project
+  ([docs/deployment.md](docs/deployment.md#deploying-from-your-own-repository)).
+  `init` writes `luminescent.toml` (schema 1, the contract trestle#364 will
+  render), and `fetch` puts the release in `.luminescent/` and writes
+  `lakehouse.ts`. `migrate`, `auth-setup` and `secrets check` act on a branch,
+  and `deploy` chains them around `neon deploy`. It drives Neon through
+  trestle's `olai-stack-runtime` (`NeonControl`), plus a local `NeonOps` for
+  what that lacks (`neon deploy`, function env, Neon Auth). Its aliases keep
+  their behavior. `luminescent-migrate <fn|authz>` (`luminescent
+  migrate-service`) applies a service's migrations, or those of the shared
+  `authz` permission schema. The functions never migrate; they only check the
+  schema at startup. `luminescent-admin` (`luminescent admin`) manages the
+  `authz` data ([docs/auth.md](docs/auth.md)), through `crates/authz-admin`
+  (`luminescent-authz-admin`), which the desktop also links to provision an
+  environment's agents. Every binary's `--version` is the env release (the
+  root placeholder's version, read by its `build.rs`).
 - `apps/web`: the Neon Auth pages (OAuth sign-in and consent) for every Neon
   branch, of any Neon project, as one static Vite + React app on Vercel; the
   branch's Auth server comes from the path (`/a/<auth-host>/<db>/…`), so the
@@ -124,7 +135,8 @@ or https://neon.com/prompts/agent-setup.md.
 | `just web-build` | `apps/web`: typecheck + production build into `apps/web/dist` |
 | `just web-bundle [version]` | `apps/web`'s self-hosting tarball (`target/release-assets/luminescent-web-<version>.tar.gz`) |
 | `just release-assets <version>` | A release's assets in `target/release-assets/`: the function zips (after `just build`), the web tarball, `manifest.json`, `SHA256SUMS` ([docs/deployment.md](docs/deployment.md#release-assets)) |
-| `just cli-archive <version> <target>` | A release's `luminescent-migrate` + `luminescent-admin` tarball for one target |
+| `just cli-archive <version> <target>` | A release's `luminescent` (+ the `luminescent-migrate`, `luminescent-admin` aliases) tarball for one target |
+| `cargo run -p luminescent-migrate --bin luminescent -- <cmd>` | The `luminescent` CLI from source: `init`, `fetch`, `migrate`/`auth-setup`/`secrets check`/`deploy <branch>` in a deploy repository (`-C <dir>`) |
 | `just tooling-test` | `bun test` of the deploy tooling: `neon.ts`'s Neon Auth settings, the release manifest |
 | `just desktop-dev [query]` | The desktop shell against its Vite dev server (`localhost:4323`); `query` builds in the query engine |
 | `just desktop-check` | `apps/desktop`: Biome, typecheck, `bun test`, fmt, clippy, `cargo test`, bindings current |

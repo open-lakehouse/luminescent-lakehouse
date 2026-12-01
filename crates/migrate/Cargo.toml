@@ -1,13 +1,21 @@
 [package]
 name = "luminescent-migrate"
 version = "0.0.0"
-description = "Applies a hosted service's database migrations to a Neon branch"
+description = "The luminescent CLI: deploys a lakehouse release to a Neon branch, and applies its migrations"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 publish = false
 
+build = "build.rs"
+
+# The CLI: init, fetch, migrate, auth-setup, secrets, deploy, admin.
+[[bin]]
+name = "luminescent"
+path = "src/bin/luminescent.rs"
+
+# `luminescent migrate-service`, as it always was: one service over DATABASE_URL.
 [[bin]]
 name = "luminescent-migrate"
 path = "src/main.rs"
@@ -19,6 +27,7 @@ path = "src/bin/luminescent-admin.rs"
 
 [dependencies]
 anyhow = "1"
+async-trait = { workspace = true }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 clap = { version = "4", features = ["derive"] }
 # The work graph's olai-store schema (`luminescent-migrate workgraph`).
@@ -29,7 +38,14 @@ luminescent-authz-admin = { path = "../authz-admin" }
 # The shared `authz` migrations (`olai_auth::migrate`) and the grant store the
 # admin CLI writes grants through.
 olai-auth = { workspace = true, features = ["postgres"] }
+# The Neon CLI (`NeonControl`): branches, connection strings, databases, functions.
+olai-stack-runtime = { workspace = true, features = ["neon"] }
 opensharing-server = { workspace = true }
+# `fetch`: the release's assets from GitHub.
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
 # The features the services already build sqlx with, so nothing new links.
 sqlx = { version = "0.8", default-features = false, features = [
   "runtime-tokio",
@@ -40,10 +56,21 @@ sqlx = { version = "0.8", default-features = false, features = [
   "chrono",
   "uuid",
 ] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "process", "time"] }
+toml = { version = "1", default-features = false, features = ["parse", "display", "serde", "std"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 # Its migrator only: `embed::migrate` on the Postgres backend.
 unitycatalog-server = { workspace = true, features = ["embed", "postgres"] }
 url = "2.5"
 uuid = "1"
+# The function zips `fetch` unpacks.
+zip = { version = "4", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[dev-dependencies]
+olai-stack-runtime = { workspace = true, features = ["neon", "testing"] }
+tempfile = "3"
+
+[build-dependencies]
+serde_json = { workspace = true }
+toml = { version = "1", default-features = false, features = ["parse", "display", "serde", "std"] }

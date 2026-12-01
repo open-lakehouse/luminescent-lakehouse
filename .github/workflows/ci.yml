@@ -308,12 +308,14 @@ jobs:
         with:
           tool: just,cargo-zigbuild
 
-      # Without arguments each binary prints its usage (and exits non-zero).
+      # Without arguments each binary prints its usage (and exits non-zero);
+      # `luminescent --version` names the env release.
       - name: Build, unpack and run
         run: |
           just cli-archive ci aarch64-unknown-linux-gnu
           tar -xzf target/release-assets/luminescent-ci-aarch64-unknown-linux-gnu.tar.gz -C "$RUNNER_TEMP"
-          for bin in luminescent-migrate luminescent-admin; do
+          "$RUNNER_TEMP/luminescent-ci-aarch64-unknown-linux-gnu/luminescent" --version | grep -q '^luminescent v'
+          for bin in luminescent luminescent-migrate luminescent-admin; do
             out=$("$RUNNER_TEMP/luminescent-ci-aarch64-unknown-linux-gnu/$bin" 2>&1 || true)
             echo "$bin: $out"
             grep -qi usage <<< "$out"

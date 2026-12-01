@@ -79,7 +79,7 @@ from another repository and another Neon account
 | Asset | What |
 |---|---|
 | `<fn>-<version>-linux-arm64.zip` | Each `neon.ts` function's `dist/`: the bundle that staged in the same run, as `neon deploy` ships it (unbundled) |
-| `luminescent-<version>-<target>.tar.gz` | `luminescent-migrate` and `luminescent-admin` for `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` (glibc 2.28 or newer) and `aarch64-apple-darwin`. The migrations are embedded, so they apply the schema the release's functions check |
+| `luminescent-<version>-<target>.tar.gz` | The [`luminescent` CLI](#deploying-from-your-own-repository), and its aliases `luminescent-migrate` and `luminescent-admin`, for `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` (glibc 2.28 or newer) and `aarch64-apple-darwin`. The migrations are embedded, so they apply the schema the release's functions check. `luminescent --version` names the release (`v<version>`) |
 | `luminescent-web-<version>.tar.gz` | The self-hostable auth pages ([web.md](web.md#self-hosting)) |
 | `manifest.json` | Per function: its asset and sha256, `env`, secrets, database, whether it migrates, OAuth resource and triggers; the CLI tarballs by target; the web tarball; the upstream pins and the commit |
 | `SHA256SUMS` | All of the above, for `sha256sum -c` |
@@ -98,6 +98,117 @@ for a change a reader has to handle. To assemble the assets locally, after
 ```bash
 just release-assets <version>    # into target/release-assets/
 ```
+
+## Deploying from your own repository
+
+The `luminescent` CLI deploys a release to a branch of your own Neon project
+from a repository of your own, with nothing to build
+([#110](https://github.com/open-lakehouse/luminescent-lakehouse/issues/110)).
+The repository holds a `luminescent.toml`, a `neon.ts` and a short workflow.
+
+```bash
+# The CLI: from a release's luminescent-<version>-<target>.tar.gz (or `cargo
+# run -p luminescent-migrate --bin luminescent --` in this repository).
+luminescent init --project-id <neon-project>   # luminescent.toml, neon.ts, package.json, .gitignore, workflow
+npm install                                    # the Neon CLI and @neon/config it pins
+npx neon login                                 # or NEON_API_KEY
+luminescent deploy dev                         # creates `dev` if missing
+luminescent secrets check dev                  # then set what it lists
+```
+
+| Command | What |
+|---|---|
+| `luminescent init` | Writes `luminescent.toml` (pinned to the CLI's release), a starter `neon.ts`, `package.json` (`neon`, `@neon/config`), `.gitignore` and `.github/workflows/deploy.yml`. Refuses to overwrite without `--force` |
+| `luminescent fetch` | Downloads the pinned release's `manifest.json`, `SHA256SUMS` and function zips into `.luminescent/v<version>/` (gitignored). It checks each zip against `SHA256SUMS` and the manifest, unpacks it, and writes `.luminescent/lakehouse.ts`. A zip already unpacked isn't fetched again. `--assets <dir>` reads a release's assets from a directory (`just release-assets`), `--bundles <dir>` takes locally built `dist/`s (`<dir>/<fn>/index.mjs`) |
+| `luminescent migrate <branch>` | `authz`, then the schema of each deployed function that has one, over the branch's direct connection string, creating a function's database when missing (the port of `scripts/migrate.sh`) |
+| `luminescent auth-setup <branch>` | The branch's Neon Auth: OAuth resources, trusted domains, the OAuth server with the web origin's pages, the CLI's client (the port of `scripts/auth-setup.ts`). A second run changes nothing |
+| `luminescent secrets check <branch>` | The manifest's secrets the deployed functions lack, with the command that sets each; exits 1 when a required one is missing |
+| `luminescent deploy <branch>` | `fetch`, the branch created when missing (from its rule's `parent`, `--parent`, or the default branch), Neon Auth enabled when the branch has none (before `migrate`, which grants the PDP read access to Neon Auth's users), `migrate`, `neon deploy --update-existing` (`--allow-protected` for a protected rule), `auth-setup`, `secrets check` (a warning), and `GET /health` on each function |
+| `luminescent admin …` | The branch's `authz` data over `DATABASE_URL`; the same as `luminescent-admin` ([auth.md](auth.md)) |
+| `luminescent migrate-service <fn>` | One service's migrations over `DATABASE_URL`; the same as `luminescent-migrate <fn>` |
+
+`-C <dir>` runs any of them on another directory. The Neon project is
+`--project-id`, `neon.project_id` or `NEON_PROJECT_ID`, in that order. The CLI
+drives Neon through the repository's own `neon` (`node_modules/.bin/neon`), or
+the one on `PATH` or `NEON_CLI`.
+
+The CLI's migrations must be the ones the release's functions expect: a
+function refuses a schema with a migration it doesn't know. A release's CLI is
+built from the commit its `manifest.json` names, so `migrate` and `deploy`
+refuse a CLI built from another commit (a development build, or another
+release's). To deploy a release with a development build anyway, point
+`LUMINESCENT_MIGRATE` at the release's own `luminescent-migrate`, which then
+runs the migrations.
+
+`.luminescent/lakehouse.ts` holds the release's functions (with `source`
+pointing at the unpacked `dist/`s), its triggers, and a `branch` hook built
+from `[[branches]]`. The starter `neon.ts` spreads it:
+
+```ts
+import { defineConfig } from "@neon/config/v1";
+import lakehouse from "./.luminescent/lakehouse.ts";
+
+export default defineConfig({ auth: true, ...lakehouse });
+```
+
+`@neon/config` loads `neon.ts` with jiti, which resolves the gitignored import
+like any other, and `neon deploy` zips each `bundler: "none"` source from disk.
+So no npm package of ours is needed, and upgrading is a pin bump.
+
+### `luminescent.toml`
+
+The contract a deployment is described by, which trestle's Neon renderer
+([trestle#364](https://github.com/open-lakehouse/trestle/issues/364)) will
+emit from a plan. It is typed and strict: unknown keys are errors, and a
+`schema` other than `1` is refused before anything else.
+
+```toml
+schema = 1
+# The functions to deploy; all of the release's when absent.
+functions = ["headwaters", "authz", "unitycatalog", "workgraph"]
+
+[release]
+version = "0.0.6"                                    # the env release (a leading `v` is fine)
+repository = "open-lakehouse/luminescent-lakehouse"  # whose GitHub releases; this one by default
+
+[neon]
+project_id = "cool-poetry-28343550"                  # else --project-id or NEON_PROJECT_ID
+
+[web]
+origin = "https://luminescent-lakehouse.vercel.app"  # the auth pages: https, no path or port
+
+[function.unitycatalog]                              # per function, all optional
+oauth_resource = "https://uc.example.com"            # the `aud` of its tokens, over the release's
+env = { KEY = "value" }                              # non-secret env, over the release's
+optional_secrets = ["NEON_API_KEY"]                  # `secrets check` notes these instead of failing
+
+[auth]
+trusted_domains = ["http://localhost:4322"]          # besides web.origin
+cli_client = { name = "luminescent CLI", redirect_uris = ["http://127.0.0.1:8765/callback"] }
+
+# The branch policy, first match wins: `match` is a glob over the name (`*`
+# matches anything) or `@default`, the project's default branch.
+[[branches]]
+match = "@default"
+protected = true                                     # Neon's protection; deploy passes --allow-protected
+
+[[branches]]
+match = "preview/*"
+parent = "staging"                                   # deploy creates a missing branch from it
+ttl = "7d"                                           # its expiry when created, and neon.ts's ttl
+authz_reset = "legacy"                               # migrate: reset an authz from before olai-auth's migrations
+compute = { min_cu = 0.25, max_cu = 1, suspend_timeout = "5m" }
+```
+
+Every secret the manifest lists for a deployed function counts as required,
+unless `optional_secrets` names it. Secrets are set once per branch, as for
+this repository's own ([Secrets](#secrets)): `neon deploy` leaves env it doesn't
+declare alone, and child branches inherit their parent's.
+
+The pages at `web.origin` see the branch's Auth URL, and your branch trusts the
+JavaScript they serve. With the shared origin, that is ours; self-host the
+release's `luminescent-web` tarball to avoid both
+([web.md](web.md#self-hosting)).
 
 ## Promoting to production by hand
 

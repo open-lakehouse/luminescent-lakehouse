@@ -66,12 +66,9 @@ async fn keeps_its_own_ledger_and_reapplies_as_a_no_op() {
     assert_eq!(foreign, 0, "the service ledger must stay untouched");
 }
 
-#[tokio::test]
-async fn reader_role_sees_only_what_the_services_need() {
-    let Some((url, pool)) = fresh_db().await else {
-        return;
-    };
-    // Neon Auth's layout: tables owned by `neon_auth`, in schema `neon_auth`.
+/// Neon Auth's layout: tables owned by `neon_auth`, in schema `neon_auth`,
+/// and a login role to act as the reader.
+async fn neon_auth_layout(pool: &PgPool) {
     for sql in [
         "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'neon_auth') THEN CREATE ROLE neon_auth NOLOGIN; END IF; END $$",
         "CREATE SCHEMA neon_auth AUTHORIZATION neon_auth",
@@ -82,8 +79,52 @@ async fn reader_role_sees_only_what_the_services_need() {
         r#"INSERT INTO neon_auth."user" VALUES ('00000000-0000-0000-0000-000000000001', 'a@example.com', true, 'admin', false, NULL, NULL)"#,
         "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'authz_test_login') THEN CREATE ROLE authz_test_login LOGIN PASSWORD 'authz-test-login'; END IF; END $$",
     ] {
-        sqlx::query(sql).execute(&pool).await.unwrap();
+        sqlx::query(sql).execute(pool).await.unwrap();
     }
+}
+
+/// Connect as `authz_test_login`, granted `authz_reader`.
+async fn reader(url: &str, pool: &PgPool) -> PgPool {
+    sqlx::query("GRANT authz_reader TO authz_test_login")
+        .execute(pool)
+        .await
+        .unwrap();
+    let (scheme, rest) = url.split_once("://").unwrap();
+    let host = rest.split_once('@').unwrap().1;
+    connect(&format!(
+        "{scheme}://authz_test_login:authz-test-login@{host}"
+    ))
+    .await
+    .unwrap()
+}
+
+/// A branch that gets Neon Auth after its first migration (a fresh project:
+/// `luminescent deploy` used to migrate before `neon deploy` enabled it): the
+/// next migration grants the reader its users.
+#[tokio::test]
+async fn grants_neon_auth_that_arrives_later() {
+    let Some((url, pool)) = fresh_db().await else {
+        return;
+    };
+    migrate(&url).await.unwrap();
+    neon_auth_layout(&pool).await;
+    migrate(&url).await.unwrap();
+    let reader = reader(&url, &pool).await;
+    let role: String = scalar(&reader, r#"SELECT role FROM neon_auth."user""#).await;
+    assert_eq!(role, "admin");
+    let err = sqlx::query(r#"SELECT email FROM neon_auth."user""#)
+        .execute(&reader)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("permission denied"), "{err}");
+}
+
+#[tokio::test]
+async fn reader_role_sees_only_what_the_services_need() {
+    let Some((url, pool)) = fresh_db().await else {
+        return;
+    };
+    neon_auth_layout(&pool).await;
     migrate(&url).await.unwrap();
     sqlx::query("GRANT authz_reader TO authz_test_login")
         .execute(&pool)
