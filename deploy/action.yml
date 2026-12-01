@@ -102,7 +102,15 @@ runs:
       run: |
         set -euo pipefail
         if [ -f bun.lock ]; then
-          bun install --frozen-lockfile --ignore-scripts
+          # A workspace root installs its own dependencies only (the Neon CLI
+          # and @neon/config), not every workspace's: the deploy needs no
+          # app's, and each is another download that can fail.
+          filter=()
+          name=$(node -e 'const p = require("./package.json"); if (p.workspaces && p.name) process.stdout.write(p.name)')
+          if [ -n "$name" ]; then
+            filter=(--filter "$name")
+          fi
+          bun install --frozen-lockfile --ignore-scripts ${filter[@]+"${filter[@]}"}
         elif [ -f package-lock.json ]; then
           npm ci --ignore-scripts --no-audit --no-fund
         else
