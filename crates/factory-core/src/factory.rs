@@ -1209,7 +1209,8 @@ impl Factory {
         Ok(())
     }
 
-    async fn find_attention(&self, item_ref: &str) -> Result<(String, wg::Attention)> {
+    /// The attention item `item_ref`, with the root it's on.
+    pub async fn find_attention(&self, item_ref: &str) -> Result<(String, wg::Attention)> {
         for root in self.backend.roots().await? {
             if let Some(item) = self
                 .backend

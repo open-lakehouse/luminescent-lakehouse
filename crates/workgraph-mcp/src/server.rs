@@ -16,6 +16,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::http::request::Parts;
+use factory_core::authz::{self, AuthzMode};
 use factory_core::tool::{
     Client, MCP_APP_MIME_TYPE, ToolCall, ToolOutput, ToolSpec, UiResource, Visibility,
 };
@@ -71,6 +72,9 @@ pub struct WorkgraphMcp {
     /// The control room's base URL, linked from results for clients that
     /// can't show plan review.
     control_room: Option<Arc<str>>,
+    /// What a call outside the caller's actions does
+    /// ([`factory_core::authz`]): logged by default.
+    authz: AuthzMode,
 }
 
 impl std::fmt::Debug for WorkgraphMcp {
@@ -108,6 +112,7 @@ impl WorkgraphMcp {
             resources: resources.into(),
             fixed: None,
             control_room: None,
+            authz: AuthzMode::default(),
         })
     }
 
@@ -124,6 +129,15 @@ impl WorkgraphMcp {
     pub fn with_control_room(mut self, url: impl Into<String>) -> Self {
         let url: String = url.into();
         self.control_room = (!url.is_empty()).then(|| url.into());
+        self
+    }
+
+    /// What a call outside the caller's actions does: logged
+    /// ([`AuthzMode::Log`], the default) or refused ([`AuthzMode::Enforce`]).
+    /// The tool policy is checked first either way.
+    #[must_use]
+    pub fn with_authz(mut self, mode: AuthzMode) -> Self {
+        self.authz = mode;
         self
     }
 
@@ -257,7 +271,8 @@ pub fn tool_error(err: CoreError) -> Result<CallToolResult, McpError> {
         | CoreError::InvalidArgument(_)
         | CoreError::MissingRepo(_)
         | CoreError::FailedPrecondition(_)
-        | CoreError::Conflict(_) => Err(McpError::invalid_params(err.to_string(), None)),
+        | CoreError::Conflict(_)
+        | CoreError::PermissionDenied(_) => Err(McpError::invalid_params(err.to_string(), None)),
         CoreError::Internal(_) => Ok(tool_result(ToolOutput::error(err.to_string()))),
     }
 }
@@ -322,6 +337,20 @@ impl ServerHandler for WorkgraphMcp {
             ));
         };
         let caller = grant.caller();
+        let arguments = request
+            .arguments
+            .clone()
+            .map(Value::Object)
+            .unwrap_or_else(|| json!({}));
+        let plan = arguments
+            .get("root")
+            .and_then(Value::as_str)
+            .or(caller.root.as_deref());
+        if let Err(err) =
+            authz::authorize(&caller.actor, caller.actions, spec.action, plan, self.authz)
+        {
+            return tool_error(err).map(Into::into);
+        }
         let client = Client {
             apps: apps && grant.apps,
             control_room: self.control_room.as_deref().map(str::to_owned),
@@ -330,11 +359,7 @@ impl ServerHandler for WorkgraphMcp {
             factory: &self.factory,
             caller: &caller,
             client: &client,
-            arguments: request
-                .arguments
-                .clone()
-                .map(Value::Object)
-                .unwrap_or_else(|| json!({})),
+            arguments,
         };
         let result = match spec.handler.call(call).await {
             Ok(output) => Ok(tool_result(output)),

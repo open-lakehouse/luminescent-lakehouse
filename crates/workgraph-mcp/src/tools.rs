@@ -12,6 +12,7 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use buffa_types::google::protobuf::Any;
+use factory_core::authz::Action;
 use factory_core::canonical::Indexed;
 use factory_core::schema::{self, LEARNING, RECONCILE_NOTE, short_kind};
 use factory_core::tool::{ToolCall, ToolHandler, ToolOutput, ToolSpec};
@@ -279,7 +280,8 @@ fn graph() -> Vec<ToolSpec> {
                 }),
                 &[],
             ),
-        ),
+        )
+        .action(Action::Operate),
         t(
             Op::ListRepos,
             "list_repos",
@@ -309,7 +311,8 @@ fn graph() -> Vec<ToolSpec> {
                 }),
                 &[],
             ),
-        ),
+        )
+        .action(Action::Submit),
     ]
 }
 

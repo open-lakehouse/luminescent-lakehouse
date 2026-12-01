@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use factory_core::authz::{Action, ActionSet, AuthzMode};
 use factory_core::tool::{
     MCP_APP_MIME_TYPE, ToolCall, ToolHandler, ToolOutput, ToolSpec, UiResource,
 };
@@ -102,11 +103,16 @@ async fn serve() -> Served {
 
 /// The demo, served with `control_room` as the control room's URL.
 async fn serve_with(control_room: Option<&str>) -> Served {
+    serve_authz(control_room, AuthzMode::default()).await
+}
+
+/// The demo, checking each tool's action in `mode`.
+async fn serve_authz(control_room: Option<&str>, mode: AuthzMode) -> Served {
     let factory = factory(FactoryBuilder::new().extension(Audit)).await;
     let root = factory_core::demo::seed(&factory).await.unwrap();
     let run = factory.runs(&root).await.unwrap().remove(0);
     let tokens = Tokens::new();
-    let mut server = WorkgraphMcp::new(factory.clone()).unwrap();
+    let mut server = WorkgraphMcp::new(factory.clone()).unwrap().with_authz(mode);
     if let Some(url) = control_room {
         server = server.with_control_room(url);
     }
@@ -1094,6 +1100,56 @@ async fn a_plan_review_shows_the_drift_and_approves_what_was_reviewed() {
             && a.resolution == "accept"
             && a.resolved_by == "person@example.com")
     );
+}
+
+#[tokio::test]
+async fn tools_need_their_action_when_enforced() {
+    let served = serve_authz(None, AuthzMode::Enforce).await;
+    let root = served.root.as_str();
+    // An apps grant whose actions leave out `approve` sees approve_revision
+    // (the tool policy allows it) but can't call it.
+    let reviewer = served.tokens.mint(
+        Grant::new("person@example.com", ToolPolicy::all())
+            .apps()
+            .actions(ActionSet::agent()),
+    );
+    let host = connect(&served, &reviewer, true).await;
+    let revision = call(&host, "plan_read", json!({ "root": root })).await["revision"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let err = call_err(
+        &host,
+        "approve_revision",
+        json!({ "root": root, "revision": revision }),
+    )
+    .await;
+    assert!(err.contains("may not approve"), "{err}");
+    // A reader can read and can't write.
+    let reader = served
+        .tokens
+        .mint(Grant::new("reader", ToolPolicy::all()).actions(ActionSet::of([Action::Read])));
+    let reader = connect(&served, &reader, false).await;
+    call(&reader, "plan_read", json!({ "root": root })).await;
+    let err = call_err(
+        &reader,
+        "annotate",
+        json!({ "root": root, "node": root, "kind": "note", "text": "hi" }),
+    )
+    .await;
+    assert!(err.contains("may not draft"), "{err}");
+    // A person's apps grant approves.
+    let person = served
+        .tokens
+        .mint(Grant::new("person@example.com", ToolPolicy::all()).apps());
+    let host = connect(&served, &person, true).await;
+    let done = call(
+        &host,
+        "approve_revision",
+        json!({ "root": root, "revision": revision }),
+    )
+    .await;
+    assert_eq!(done["status"], "approved");
 }
 
 #[tokio::test]

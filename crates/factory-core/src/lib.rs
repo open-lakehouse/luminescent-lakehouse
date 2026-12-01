@@ -22,6 +22,8 @@
 //!   ([`TokenSource`](token::TokenSource)), and [`databricks`] (feature
 //!   `databricks`) a Databricks service principal's OAuth token, renewed
 //!   before it expires: the Lakebase password and hosted Omnigent's token.
+//! - [`authz`] is who may do what: the [`authorize`](authz::authorize) seam
+//!   every RPC and tool calls, over a caller's [`ActionSet`](authz::ActionSet).
 //! - [`canonical`] turns a graph into the tree a revision hashes and the text
 //!   a diff shows.
 //!
@@ -29,6 +31,7 @@
 
 pub mod amendment;
 pub mod artifact;
+pub mod authz;
 pub mod backend;
 pub mod builtin;
 pub mod canonical;

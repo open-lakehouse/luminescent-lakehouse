@@ -19,6 +19,7 @@ use std::str::FromStr;
 
 use async_trait::async_trait;
 use axum::http::request::Parts;
+use factory_core::authz::{Action, ActionSet};
 use factory_core::tool::{ToolSpec, Visibility};
 use serde::Serialize;
 
@@ -134,6 +135,8 @@ pub trait Authenticate: Send + Sync + 'static {
 
 /// The roles' variable, as [`Roles::from_env`] reads it.
 pub const ROLES_ENV: &str = "FACTORY_MCP_ROLES";
+/// The roles' actions, as [`Roles::from_env`] reads them.
+pub const ROLE_ACTIONS_ENV: &str = "FACTORY_ROLE_ACTIONS";
 
 /// Named tool policies: `NAME=POLICY` entries (`planner=@read,add_item`).
 ///
@@ -142,9 +145,15 @@ pub const ROLES_ENV: &str = "FACTORY_MCP_ROLES";
 /// [catalog](Self::catalog) publishes them, so the server's enforcement and
 /// what a host builds on it (a gateway route per role, an agent's tool
 /// allowlist) come from one declaration.
+///
+/// Each role also has an [`ActionSet`], what it may do on factory.v1 and
+/// which workgraph-mcp tools' actions it holds: `NAME=ACTIONS` entries of
+/// `FACTORY_ROLE_ACTIONS` (`operator=*`, `planner=read,draft,submit`). A
+/// role without one gets [`ActionSet::agent`].
 #[derive(Debug, Clone, Default)]
 pub struct Roles {
     roles: BTreeMap<String, ToolPolicy>,
+    actions: BTreeMap<String, ActionSet>,
 }
 
 impl Roles {
@@ -166,13 +175,51 @@ impl Roles {
                 return Err(format!("role {name} is defined twice"));
             }
         }
-        Ok(Self { roles: out })
+        Ok(Self {
+            roles: out,
+            actions: BTreeMap::new(),
+        })
     }
 
-    /// [`from_config`](Self::from_config) over `FACTORY_MCP_ROLES`,
-    /// `;`-separated. Unset is none.
+    /// The roles' actions: `NAME=ACTIONS` entries, `ACTIONS` a
+    /// comma-separated [`ActionSet`] or `*`. A role named here needn't have
+    /// a tool policy: factory.v1's callers (the control room's people) use
+    /// no tools.
+    pub fn with_actions(mut self, actions: &[String]) -> Result<Self, String> {
+        for spec in actions {
+            let (name, set) = spec
+                .split_once('=')
+                .ok_or_else(|| format!("{spec:?} wants NAME=ACTIONS, got no `=`"))?;
+            let name = name.trim();
+            if !valid_role(name) {
+                return Err(format!("invalid role name {name:?}"));
+            }
+            let set: ActionSet = set
+                .parse()
+                .map_err(|e| format!("role {name}'s actions: {e}"))?;
+            if self.actions.insert(name.to_owned(), set).is_some() {
+                return Err(format!("role {name}'s actions are given twice"));
+            }
+        }
+        Ok(self)
+    }
+
+    /// [`from_config`](Self::from_config) over `FACTORY_MCP_ROLES`, and
+    /// [`with_actions`](Self::with_actions) over `FACTORY_ROLE_ACTIONS`,
+    /// each `;`-separated. Unset is none.
     pub fn from_env() -> Result<Self, String> {
-        Self::from_config(&env_list(ROLES_ENV)).map_err(|e| format!("{ROLES_ENV}: {e}"))
+        Self::from_config(&env_list(ROLES_ENV))
+            .map_err(|e| format!("{ROLES_ENV}: {e}"))?
+            .with_actions(&env_list(ROLE_ACTIONS_ENV))
+            .map_err(|e| format!("{ROLE_ACTIONS_ENV}: {e}"))
+    }
+
+    /// What `role` may do: its configured actions, or an agent's.
+    pub fn actions(&self, role: &str) -> ActionSet {
+        self.actions
+            .get(role)
+            .copied()
+            .unwrap_or(ActionSet::agent())
     }
 
     pub fn get(&self, name: &str) -> Option<&ToolPolicy> {
@@ -322,25 +369,49 @@ impl Principals {
                 }
                 None => {
                     let role = rest.trim();
-                    let policy = roles.get(role).cloned().ok_or_else(|| {
-                        format!(
-                            "{subject} names role {role:?}, which {ROLES_ENV} doesn't define \
-                             (or give ROLE:POLICY)"
-                        )
-                    })?;
+                    let policy = match roles.get(role) {
+                        Some(policy) => policy.clone(),
+                        // A role with actions alone: factory.v1, no tools.
+                        None if roles.actions.contains_key(role) => ToolPolicy::default(),
+                        None => {
+                            return Err(format!(
+                                "{subject} names role {role:?}, which {ROLES_ENV} doesn't define \
+                                 and {ROLE_ACTIONS_ENV} gives no actions (or give ROLE:POLICY)"
+                            ));
+                        }
+                    };
                     (role, policy)
                 }
             };
+            let actions = roles.actions(role);
+            // Agents never approve: a service account's own entry can't
+            // name a role that may (its groups' are stripped in `resolve`).
+            if let Subject::Principal(p) = &subject
+                && p.kind == PrincipalKind::ServiceAccount
+                && actions.contains(Action::Approve)
+            {
+                return Err(format!(
+                    "{subject} has role {role}, which may approve: a service account never can"
+                ));
+            }
             if !valid_role(role) {
                 return Err(format!("{subject} has an invalid role {role:?}"));
             }
             let twice = match &subject {
                 Subject::Principal(p) => grants
-                    .insert(p.clone(), Grant::new(p.to_string(), policy).role(role))
+                    .insert(
+                        p.clone(),
+                        Grant::new(p.to_string(), policy)
+                            .role(role)
+                            .actions(actions),
+                    )
                     .is_some(),
                 // The actor is filled in with the member's own name.
                 Subject::Group(g) => groups
-                    .insert(g.clone(), Grant::new("", policy).role(role))
+                    .insert(
+                        g.clone(),
+                        Grant::new("", policy).role(role).actions(actions),
+                    )
                     .is_some(),
             };
             if twice {
@@ -359,7 +430,9 @@ impl Principals {
                     "{principal} is an app principal without an entry of its own"
                 ));
             };
+            // A person who approves in plan review approves on factory.v1 too.
             grant.apps = true;
+            grant.actions = grant.actions.with(Action::Approve);
         }
         Ok(Self {
             grants,
@@ -385,7 +458,7 @@ impl Principals {
     pub fn lookup(&self, principal: &Principal) -> Option<Grant> {
         let mut grant = self.grants.get(principal)?.clone();
         grant.apps &= principal.kind == PrincipalKind::User;
-        Some(grant)
+        Some(never_approves(principal, grant))
     }
 
     /// The caller's grant: its own entry, or else its groups'. Groups whose
@@ -413,7 +486,7 @@ impl Principals {
         }
         let mut grant = found?.clone();
         grant.actor = identity.principal.to_string();
-        Some(grant)
+        Some(never_approves(&identity.principal, grant))
     }
 
     /// Whether any entry is a group's, so a caller's groups are worth asking for.
@@ -434,6 +507,16 @@ impl Principals {
     pub fn is_empty(&self) -> bool {
         self.grants.is_empty() && self.groups.is_empty()
     }
+}
+
+/// A service account's grant without `approve`, whatever gave it: agents
+/// never approve (a group a service account is in may hold it for its people).
+fn never_approves(principal: &Principal, mut grant: Grant) -> Grant {
+    if principal.kind != PrincipalKind::User {
+        grant.actions = grant.actions.without(Action::Approve);
+        grant.apps = false;
+    }
+    grant
 }
 
 /// An [`Authenticate`] and the [`Principals`] map behind it: an
@@ -645,6 +728,62 @@ mod tests {
         let own_entry = identity("service-account:special", &["factory-planners"]);
         assert_eq!(set.resolve(&own_entry).unwrap().role, "reviewer");
         assert!(set.resolve(&identity("service-account:x", &[])).is_none());
+    }
+
+    #[test]
+    fn roles_carry_actions_and_service_accounts_never_approve() {
+        let roles = roles()
+            .with_actions(&own(&["operator=*", "planner=read,draft,submit"]))
+            .unwrap();
+        assert_eq!(roles.actions("operator"), ActionSet::all());
+        assert_eq!(roles.actions("reviewer"), ActionSet::agent());
+        let set = Principals::with_roles(
+            roles.clone(),
+            &own(&[
+                "user:u1=operator",
+                "group:operators=operator",
+                "service-account:factory-planner-e1=planner",
+            ]),
+            &[],
+        )
+        .unwrap();
+        // A role with actions alone needs no tool policy.
+        let person = set.lookup(&"user:u1".parse().unwrap()).unwrap();
+        assert_eq!(person.actions, ActionSet::all());
+        assert!(person.policy.allow.is_empty());
+        let planner = set
+            .lookup(&Principal::service_account("factory-planner-e1"))
+            .unwrap();
+        assert!(planner.actions.contains(Action::Submit));
+        assert!(!planner.actions.contains(Action::Approve));
+        // A service account in a group that may approve gets the rest.
+        let member = set
+            .resolve(&identity("service-account:bot", &["operators"]))
+            .unwrap();
+        assert!(!member.actions.contains(Action::Approve));
+        assert!(member.actions.contains(Action::Administer));
+        assert!(
+            set.resolve(&identity("user:u2", &["operators"]))
+                .unwrap()
+                .actions
+                .contains(Action::Approve)
+        );
+        // Its own entry can't name a role that approves.
+        let refused = Principals::with_roles(roles, &own(&["service-account:bot=operator"]), &[])
+            .unwrap_err();
+        assert!(refused.contains("never can"), "{refused}");
+        let bad = Roles::default()
+            .with_actions(&own(&["p=read,merge"]))
+            .unwrap_err();
+        assert!(bad.contains("unknown action"), "{bad}");
+    }
+
+    #[test]
+    fn app_principals_may_approve() {
+        let set = Principals::with_roles(roles(), &own(&["user:u1=reviewer"]), &own(&["user:u1"]))
+            .unwrap();
+        let grant = set.lookup(&"user:u1".parse().unwrap()).unwrap();
+        assert!(grant.apps && grant.actions.contains(Action::Approve));
     }
 
     #[test]

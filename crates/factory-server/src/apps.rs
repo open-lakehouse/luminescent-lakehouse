@@ -52,7 +52,8 @@ const ACTOR_HEADER: &str = "x-factory-actor";
 
 /// factory.v1 behind `auth`: a request without a grant gets its rejection;
 /// one with a grant is attributed to the grant's actor, replacing any
-/// `x-factory-actor` the client sent.
+/// `x-factory-actor` the client sent, and carries the grant's
+/// [`Caller`](factory_core::tool::Caller) (its actions) in its extensions.
 pub async fn require_caller(
     State(auth): State<Arc<dyn CallerAuth>>,
     req: Request,
@@ -68,6 +69,8 @@ pub async fn require_caller(
                     .unwrap_or_default();
             };
             parts.headers.insert(ACTOR_HEADER, actor);
+            // What the caller may do, for factory.v1's action checks.
+            parts.extensions.insert(grant.caller());
             next.run(Request::from_parts(parts, body)).await
         }
         Err(rejection) => rejection.into_response(),

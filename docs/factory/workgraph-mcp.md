@@ -142,6 +142,7 @@ way). `SUBJECT` is a principal, or `group:<name>` for every member of an
 FACTORY_MCP_ROLES='planner=@read,add_item,update_item,add_edge,annotate,submit;executor=@read,add_item,add_edge,annotate,propose,report_change;reviewer=@read,annotate'
 FACTORY_MCP_PRINCIPALS='group:factory-planners=planner;group:factory-executors=executor;group:factory-reviewers=reviewer;user:5e1f…=operator:*'
 FACTORY_MCP_APP_PRINCIPALS='user:5e1f…'
+FACTORY_ROLE_ACTIONS='operator=*;planner=read,draft,submit;executor=read,draft,operate;reviewer=read,draft'
 ```
 
 **The role catalog.** `Roles::catalog(tools)` lists each role with the
@@ -159,6 +160,43 @@ turns an environment's chosen roles into egress routes whose tool allowlist
 is the catalog's ([below](#agents-never-hold-a-credential-the-gateway-injects-it)),
 so a route can't ask for more than the server grants, and a policy change on
 the server shows up as drift rather than staying hidden.
+
+**Actions.** A tool policy says which tools a caller sees. Its *actions*
+say what it may do, on `/mcp` and on factory.v1 alike, through one seam,
+`factory_core::authz::authorize(caller, action, plan)`
+([architecture.md §7](architecture.md#7-authorization)). Each tool and RPC
+needs one action:
+
+| Action | Covers |
+|---|---|
+| `read` | the read tools and RPCs, `WatchGraph` |
+| `draft` | `add_item`, `update_item`, `add_edge`, `annotate`, `propose`; factory.v1's node, edge and phase writes, `Annotate`, `StartPlanning` |
+| `submit` | `submit` |
+| `approve` | `approve_revision`, `return_plan`; `ApproveRevision`, and accepting or declining an `approval` item |
+| `operate` | `report_change`; run control (`StartExecution`, `StartRun`, `CancelRun`, `PauseRun`, `ResumeRun`, `RetryRun`, `ReportArtifact`) and resolving any other inbox item |
+| `administer` | nothing yet (abandoning a plan) |
+
+`FACTORY_ROLE_ACTIONS` gives each role its actions, `NAME=ACTIONS` with
+`ACTIONS` a comma-separated list or `*` (`operator=*;planner=read,draft,submit`).
+A role without an entry gets an agent's: `read,draft,submit,operate`. A
+role may have actions and no tool policy, for factory.v1's callers (the
+control room's people), who use no tools. A token from `--mcp-token` without
+a role is the operator's, with every action, and a role's token gets an
+agent's. An apps grant ([below](#mcp-apps-and-the-side-channel)) adds
+`approve`, since only a person approves in plan review.
+
+**Agents never approve.** A `service-account:` entry whose role has
+`approve` is refused when the configuration loads. A service account that a
+group maps to such a role gets the role without `approve`, whatever its
+groups say, so the people of a group can approve and its agents can't.
+
+**Log mode first.** factory-server's `--authz` (`FACTORY_AUTHZ`) says what a
+call outside its caller's actions does: `log` (the default, for one
+release) records it and lets it through, and `enforce` refuses it (a
+JSON-RPC error on `/mcp`, `permission_denied` on factory.v1). It applies to
+`/mcp` and, in Apps mode, to factory.v1. Without Apps mode factory.v1 has no
+caller but its operator, and checks nothing. Cedar (olai-pdp's `Factory`
+namespace) later replaces the check behind the same seam.
 
 `FACTORY_MCP_APP_PRINCIPALS` names the people who get the right to MCP Apps
 ([below](#mcp-apps-and-the-side-channel)). Each needs an entry of its own
@@ -638,7 +676,12 @@ map decides what each caller may do:
 FACTORY_MCP_ROLES='operator=*;planner=@read,add_item,update_item,add_edge,annotate,submit'
 FACTORY_MCP_PRINCIPALS='group:factory-operators=operator;service-account:6f0e5b9c-…=planner'
 FACTORY_MCP_APP_PRINCIPALS='user:ada@example.com'
+FACTORY_ROLE_ACTIONS='operator=*;planner=read,draft,submit,operate'
 ```
+
+The operators' group holds `approve`. On hosted, every agent arrives as the
+App's service principal, so even if that principal were in the group it
+still couldn't approve: a service account's grant never carries `approve`.
 
 The headers are only trustworthy behind the proxy: anyone who reaches the
 port directly can send them. So nothing reads them unless the server runs

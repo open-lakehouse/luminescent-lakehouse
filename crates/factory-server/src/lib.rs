@@ -19,12 +19,15 @@
 //! is dispatched until a reconciler runs over the same factory). See
 //! docs/factory/execution.md.
 //!
-//! The router itself has no authorization (Cedar comes later). The actor
-//! comes from the `x-factory-actor` header, defaulting to `operator`, and the
-//! path from `x-factory-via`, defaulting to `control-room`. A host that
-//! authenticates its callers sets the actor itself: the standalone binary's
-//! Apps mode ([`apps::require_caller`]) replaces it with the caller the
-//! Databricks Apps proxy forwarded.
+//! Every RPC needs one action ([`factory_core::authz`]: `read`, `draft`,
+//! `approve`, `operate`, …), which [`router_with`] checks against the
+//! request's [`Caller`] in log or enforce mode. [`router`] checks nothing,
+//! for a host whose only caller is its operator. The actor comes from the
+//! `x-factory-actor` header, defaulting to `operator`, and the path from
+//! `x-factory-via`, defaulting to `control-room`. A host that authenticates
+//! its callers sets both the actor and the [`Caller`] itself: the standalone
+//! binary's Apps mode ([`apps::require_caller`]) replaces them with the
+//! caller the Databricks Apps proxy forwarded and its grant.
 
 #[cfg(feature = "bin")]
 pub mod apps;
@@ -41,6 +44,8 @@ use std::sync::Arc;
 use connectrpc::{
     ConnectError, RequestContext, Response, ServiceRequest, ServiceResult, ServiceStream,
 };
+use factory_core::authz::{self, Action, ActionSet, AuthzMode};
+use factory_core::tool::Caller;
 use factory_core::{Factory, Provenance};
 use factory_proto::connect_gen::factory::v1::{FactoryService, FactoryServiceExt};
 use factory_proto::v1;
@@ -52,9 +57,22 @@ pub use convert::error;
 /// The path prefix the Connect service routes under.
 pub const SERVICE_PATH: &str = "/factory.v1.FactoryService";
 
-/// The axum router serving `FactoryService` for `factory`.
+/// The axum router serving `FactoryService` for `factory`, without
+/// authorization ([`AuthzMode::Off`]): for a host whose only caller is its
+/// operator (the desktop in-process, a local server).
 pub fn router(factory: Arc<Factory>) -> axum::Router {
-    let connect = Arc::new(FactoryApi { factory }).register(connectrpc::Router::new());
+    router_with(factory, AuthzMode::Off)
+}
+
+/// The axum router serving `FactoryService` for `factory`, checking each
+/// call's action against its caller ([`factory_core::authz`]) in `mode`.
+///
+/// The caller is the [`Caller`] in the request's extensions, which the
+/// host's authentication puts there ([`apps::require_caller`] in Apps
+/// mode). A request without one is the local operator's, with every action.
+pub fn router_with(factory: Arc<Factory>, mode: AuthzMode) -> axum::Router {
+    let connect =
+        Arc::new(FactoryApi::new(factory).with_authz(mode)).register(connectrpc::Router::new());
     axum::Router::new().route_service(
         &format!("{SERVICE_PATH}/{{*rest}}"),
         connect.into_axum_service(),
@@ -64,11 +82,36 @@ pub fn router(factory: Arc<Factory>) -> axum::Router {
 /// The `FactoryService` implementation.
 pub struct FactoryApi {
     factory: Arc<Factory>,
+    authz: AuthzMode,
 }
 
 impl FactoryApi {
     pub fn new(factory: Arc<Factory>) -> Self {
-        Self { factory }
+        Self {
+            factory,
+            authz: AuthzMode::Off,
+        }
+    }
+
+    /// Check each call's action in `mode` (see [`router_with`]).
+    #[must_use]
+    pub fn with_authz(mut self, mode: AuthzMode) -> Self {
+        self.authz = mode;
+        self
+    }
+
+    /// Whether the caller may do `action` (on `plan`, when the call names one).
+    fn check(
+        &self,
+        ctx: &RequestContext,
+        action: Action,
+        plan: Option<&str>,
+    ) -> Result<(), ConnectError> {
+        let (actor, actions) = match ctx.extensions().get::<Caller>() {
+            Some(caller) => (caller.actor.as_str(), caller.actions),
+            None => ("operator", ActionSet::all()),
+        };
+        authz::authorize(actor, actions, action, plan, self.authz).map_err(error)
     }
 }
 
@@ -106,9 +149,10 @@ type R<T> = ServiceResult<T>;
 impl FactoryService for FactoryApi {
     async fn get_schema(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         _req: ServiceRequest<'_, v1::GetSchemaRequest>,
     ) -> R<v1::GetSchemaResponse> {
+        self.check(&ctx, Action::Read, None)?;
         Response::ok(factory_core::wire::schema_response(
             self.factory.extensions(),
         ))
@@ -116,9 +160,10 @@ impl FactoryService for FactoryApi {
 
     async fn list_graphs(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         _req: ServiceRequest<'_, v1::ListGraphsRequest>,
     ) -> R<v1::ListGraphsResponse> {
+        self.check(&ctx, Action::Read, None)?;
         let graphs = self.factory.list_graphs().await.map_err(error)?;
         Response::ok(v1::ListGraphsResponse {
             graphs: graphs.into_iter().map(convert::summary).collect(),
@@ -128,10 +173,11 @@ impl FactoryService for FactoryApi {
 
     async fn get_graph(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         req: ServiceRequest<'_, v1::GetGraphRequest>,
     ) -> R<v1::GetGraphResponse> {
         let req = req.to_owned_message();
+        self.check(&ctx, Action::Read, opt(&req.root))?;
         let state = self
             .factory
             .graph(required("root", &req.root)?)
@@ -142,9 +188,10 @@ impl FactoryService for FactoryApi {
 
     async fn watch_graph(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         req: ServiceRequest<'_, v1::WatchGraphRequest>,
     ) -> R<ServiceStream<v1::WatchGraphResponse>> {
+        self.check(&ctx, Action::Read, None)?;
         let req = req.to_owned_message();
         let root = required("root", &req.root)?.to_owned();
         // Subscribe before reading, so no change between the two is lost.
@@ -192,6 +239,7 @@ impl FactoryService for FactoryApi {
         ctx: RequestContext,
         req: ServiceRequest<'_, v1::CreateNodeRequest>,
     ) -> R<v1::CreateNodeResponse> {
+        self.check(&ctx, Action::Draft, None)?;
         let req = req.to_owned_message();
         let spec = req.spec.into_option().unwrap_or_default();
         let node = self
@@ -216,6 +264,7 @@ impl FactoryService for FactoryApi {
         ctx: RequestContext,
         req: ServiceRequest<'_, v1::UpdateNodeRequest>,
     ) -> R<v1::UpdateNodeResponse> {
+        self.check(&ctx, Action::Draft, None)?;
         let req = req.to_owned_message();
         let labels = (!req.labels.is_empty()).then(|| req.labels.into_iter().collect());
         let node = self
@@ -240,6 +289,7 @@ impl FactoryService for FactoryApi {
         ctx: RequestContext,
         req: ServiceRequest<'_, v1::MoveNodeRequest>,
     ) -> R<v1::MoveNodeResponse> {
+        self.check(&ctx, Action::Draft, None)?;
         let req = req.to_owned_message();
         let node = self
             .factory
@@ -261,6 +311,7 @@ impl FactoryService for FactoryApi {
         ctx: RequestContext,
         req: ServiceRequest<'_, v1::DeleteNodeRequest>,
     ) -> R<v1::DeleteNodeResponse> {
+        self.check(&ctx, Action::Draft, None)?;
         let req = req.to_owned_message();
         self.factory
             .delete_node(
@@ -278,6 +329,7 @@ impl FactoryService for FactoryApi {
         ctx: RequestContext,
         req: ServiceRequest<'_, v1::AddEdgeRequest>,
     ) -> R<v1::AddEdgeResponse> {
+        self.check(&ctx, Action::Draft, None)?;
         let edge: wg::Edge = req
             .to_owned_message()
             .edge
@@ -295,6 +347,7 @@ impl FactoryService for FactoryApi {
         ctx: RequestContext,
         req: ServiceRequest<'_, v1::RemoveEdgeRequest>,
     ) -> R<v1::RemoveEdgeResponse> {
+        self.check(&ctx, Action::Draft, None)?;
         let edge: wg::Edge = req
             .to_owned_message()
             .edge
@@ -312,6 +365,7 @@ impl FactoryService for FactoryApi {
         ctx: RequestContext,
         req: ServiceRequest<'_, v1::SetPhaseRequest>,
     ) -> R<v1::SetPhaseResponse> {
+        self.check(&ctx, Action::Draft, None)?;
         let req = req.to_owned_message();
         let phase = req
             .phase
@@ -333,6 +387,7 @@ impl FactoryService for FactoryApi {
         ctx: RequestContext,
         req: ServiceRequest<'_, v1::AnnotateRequest>,
     ) -> R<v1::AnnotateResponse> {
+        self.check(&ctx, Action::Draft, None)?;
         let req = req.to_owned_message();
         let annotation = self
             .factory
@@ -352,9 +407,10 @@ impl FactoryService for FactoryApi {
 
     async fn list_annotations(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         req: ServiceRequest<'_, v1::ListAnnotationsRequest>,
     ) -> R<v1::ListAnnotationsResponse> {
+        self.check(&ctx, Action::Read, None)?;
         let req = req.to_owned_message();
         let annotations = self
             .factory
@@ -369,9 +425,10 @@ impl FactoryService for FactoryApi {
 
     async fn list_runs(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         req: ServiceRequest<'_, v1::ListRunsRequest>,
     ) -> R<v1::ListRunsResponse> {
+        self.check(&ctx, Action::Read, None)?;
         let req = req.to_owned_message();
         let runs = self
             .factory
@@ -386,9 +443,10 @@ impl FactoryService for FactoryApi {
 
     async fn list_places(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         _req: ServiceRequest<'_, v1::ListPlacesRequest>,
     ) -> R<v1::ListPlacesResponse> {
+        self.check(&ctx, Action::Read, None)?;
         let capped: Vec<_> = self
             .factory
             .registry()
@@ -441,10 +499,11 @@ impl FactoryService for FactoryApi {
 
     async fn list_revisions(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         req: ServiceRequest<'_, v1::ListRevisionsRequest>,
     ) -> R<v1::ListRevisionsResponse> {
         let req = req.to_owned_message();
+        self.check(&ctx, Action::Read, opt(&req.root))?;
         let root = required("root", &req.root)?;
         let approved = self.factory.graph(root).await.map_err(error)?.approved;
         let revisions = self.factory.revisions(root).await.map_err(error)?;
@@ -459,9 +518,10 @@ impl FactoryService for FactoryApi {
 
     async fn get_revision(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         req: ServiceRequest<'_, v1::GetRevisionRequest>,
     ) -> R<v1::GetRevisionResponse> {
+        self.check(&ctx, Action::Read, None)?;
         let req = req.to_owned_message();
         let root = required("root", &req.root)?;
         let approved = self.factory.graph(root).await.map_err(error)?.approved;
@@ -478,9 +538,10 @@ impl FactoryService for FactoryApi {
 
     async fn diff_revisions(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         req: ServiceRequest<'_, v1::DiffRevisionsRequest>,
     ) -> R<v1::DiffRevisionsResponse> {
+        self.check(&ctx, Action::Read, None)?;
         let req = req.to_owned_message();
         let entries = self
             .factory
@@ -504,6 +565,7 @@ impl FactoryService for FactoryApi {
         req: ServiceRequest<'_, v1::ApproveRevisionRequest>,
     ) -> R<v1::ApproveRevisionResponse> {
         let req = req.to_owned_message();
+        self.check(&ctx, Action::Approve, opt(&req.root))?;
         let rev = self
             .factory
             .approve(
@@ -521,9 +583,10 @@ impl FactoryService for FactoryApi {
 
     async fn list_profiles(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         _req: ServiceRequest<'_, v1::ListProfilesRequest>,
     ) -> R<v1::ListProfilesResponse> {
+        self.check(&ctx, Action::Read, None)?;
         Response::ok(v1::ListProfilesResponse {
             profiles: self.factory.registry().profiles().to_vec(),
             ..Default::default()
@@ -532,9 +595,10 @@ impl FactoryService for FactoryApi {
 
     async fn list_repos(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         _req: ServiceRequest<'_, v1::ListReposRequest>,
     ) -> R<v1::ListReposResponse> {
+        self.check(&ctx, Action::Read, None)?;
         Response::ok(v1::ListReposResponse {
             repos: self.factory.registry().repos().to_vec(),
             ..Default::default()
@@ -543,9 +607,10 @@ impl FactoryService for FactoryApi {
 
     async fn list_environments(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         _req: ServiceRequest<'_, v1::ListEnvironmentsRequest>,
     ) -> R<v1::ListEnvironmentsResponse> {
+        self.check(&ctx, Action::Read, None)?;
         let registry = self.factory.registry();
         Response::ok(v1::ListEnvironmentsResponse {
             environments: registry.environments().to_vec(),
@@ -556,10 +621,11 @@ impl FactoryService for FactoryApi {
 
     async fn resolve_placements(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         req: ServiceRequest<'_, v1::ResolvePlacementsRequest>,
     ) -> R<v1::ResolvePlacementsResponse> {
         let req = req.to_owned_message();
+        self.check(&ctx, Action::Read, opt(&req.root))?;
         let choice = req.choice.into_option().unwrap_or_default();
         let placements = self
             .factory
@@ -579,6 +645,7 @@ impl FactoryService for FactoryApi {
         req: ServiceRequest<'_, v1::StartExecutionRequest>,
     ) -> R<v1::StartExecutionResponse> {
         let req = req.to_owned_message();
+        self.check(&ctx, Action::Operate, opt(&req.root))?;
         let root = required("root", &req.root)?;
         let state = self.factory.graph(root).await.map_err(error)?;
         match state.approved.as_deref() {
@@ -629,9 +696,10 @@ impl FactoryService for FactoryApi {
 
     async fn get_run(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         req: ServiceRequest<'_, v1::GetRunRequest>,
     ) -> R<v1::GetRunResponse> {
+        self.check(&ctx, Action::Read, None)?;
         let req = req.to_owned_message();
         let run = self
             .factory
@@ -649,6 +717,7 @@ impl FactoryService for FactoryApi {
         ctx: RequestContext,
         req: ServiceRequest<'_, v1::StartPlanningRequest>,
     ) -> R<v1::StartPlanningResponse> {
+        self.check(&ctx, Action::Draft, None)?;
         let req = req.to_owned_message();
         let goal = required("goal", &req.goal)?;
         let registry = self.factory.registry();
@@ -714,6 +783,7 @@ impl FactoryService for FactoryApi {
         ctx: RequestContext,
         req: ServiceRequest<'_, v1::StartRunRequest>,
     ) -> R<v1::StartRunResponse> {
+        self.check(&ctx, Action::Operate, None)?;
         let req = req.to_owned_message();
         let node_ref = required("node", &req.node)?;
         let node = self.factory.node(node_ref).await.map_err(error)?;
@@ -751,6 +821,7 @@ impl FactoryService for FactoryApi {
         ctx: RequestContext,
         req: ServiceRequest<'_, v1::CancelRunRequest>,
     ) -> R<v1::CancelRunResponse> {
+        self.check(&ctx, Action::Operate, None)?;
         let req = req.to_owned_message();
         let (_, mut run) = self
             .factory
@@ -784,6 +855,7 @@ impl FactoryService for FactoryApi {
         ctx: RequestContext,
         req: ServiceRequest<'_, v1::PauseRunRequest>,
     ) -> R<v1::PauseRunResponse> {
+        self.check(&ctx, Action::Operate, None)?;
         let req = req.to_owned_message();
         let (root, mut run) = self
             .factory
@@ -822,6 +894,7 @@ impl FactoryService for FactoryApi {
         ctx: RequestContext,
         req: ServiceRequest<'_, v1::ResumeRunRequest>,
     ) -> R<v1::ResumeRunResponse> {
+        self.check(&ctx, Action::Operate, None)?;
         let req = req.to_owned_message();
         let (root, run) = self
             .factory
@@ -883,6 +956,7 @@ impl FactoryService for FactoryApi {
         ctx: RequestContext,
         req: ServiceRequest<'_, v1::RetryRunRequest>,
     ) -> R<v1::RetryRunResponse> {
+        self.check(&ctx, Action::Operate, None)?;
         let req = req.to_owned_message();
         let (root, run) = self
             .factory
@@ -903,6 +977,7 @@ impl FactoryService for FactoryApi {
         ctx: RequestContext,
         req: ServiceRequest<'_, v1::ReportArtifactRequest>,
     ) -> R<v1::ReportArtifactResponse> {
+        self.check(&ctx, Action::Operate, None)?;
         let req = req.to_owned_message();
         let run = self
             .factory
@@ -921,9 +996,10 @@ impl FactoryService for FactoryApi {
 
     async fn list_attention(
         &self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         req: ServiceRequest<'_, v1::ListAttentionRequest>,
     ) -> R<v1::ListAttentionResponse> {
+        self.check(&ctx, Action::Read, None)?;
         let req = req.to_owned_message();
         let items = self
             .factory
@@ -951,6 +1027,21 @@ impl FactoryService for FactoryApi {
             Some(v1::Resolution::RESOLUTION_CANCEL) => "cancel",
             _ => return Err(ConnectError::invalid_argument("resolution is required")),
         };
+        // Accepting or declining an approval decides a plan: `approve`.
+        // Everything else the inbox resolves is operating it.
+        let (root, found) = self
+            .factory
+            .find_attention(required("ref", &req.r#ref)?)
+            .await
+            .map_err(error)?;
+        let approval = found.kind.as_known() == Some(wg::AttentionKind::ATTENTION_KIND_APPROVAL)
+            && matches!(resolution, "accept" | "decline");
+        let action = if approval {
+            Action::Approve
+        } else {
+            Action::Operate
+        };
+        self.check(&ctx, action, Some(&root))?;
         let item = self
             .factory
             .resolve_attention_with(

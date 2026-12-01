@@ -22,6 +22,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::Value;
 
+use crate::authz::{Action, ActionSet};
 use crate::{Factory, Provenance, Result};
 
 /// The `via` of every write made through a tool.
@@ -59,6 +60,9 @@ pub struct Caller {
     /// The node the caller works on, if any: the subtree an amendment scope
     /// will be checked against (Cedar, later).
     pub node: Option<String>,
+    /// What the caller may do ([`authz`](crate::authz)): each tool needs
+    /// its [`ToolSpec::action`].
+    pub actions: ActionSet,
 }
 
 impl Caller {
@@ -152,6 +156,11 @@ pub struct ToolSpec {
     /// Changes nothing. Policies can select read-only tools as a class
     /// (`@read`), and hosts may re-run them (an MCP App's side channel).
     pub read_only: bool,
+    /// What calling it does, as authorization sees it: the action the
+    /// caller must hold ([`authz::authorize`](crate::authz::authorize)).
+    /// [`new`](Self::new) makes it [`Action::Draft`], and
+    /// [`read_only`](Self::read_only) makes it [`Action::Read`].
+    pub action: Action,
     pub visibility: Visibility,
     /// An MCP App's `ui://` view the tool opens (`_meta.ui.resourceUri`).
     pub ui_resource: Option<String>,
@@ -163,6 +172,7 @@ impl fmt::Debug for ToolSpec {
         f.debug_struct("ToolSpec")
             .field("name", &self.name)
             .field("read_only", &self.read_only)
+            .field("action", &self.action)
             .field("visibility", &self.visibility)
             .field("ui_resource", &self.ui_resource)
             .finish_non_exhaustive()
@@ -184,6 +194,7 @@ impl ToolSpec {
             description: description.into(),
             input_schema,
             read_only: false,
+            action: Action::Draft,
             visibility: Visibility::Both,
             ui_resource: None,
             handler: Arc::new(handler),
@@ -199,6 +210,14 @@ impl ToolSpec {
     #[must_use]
     pub fn read_only(mut self) -> Self {
         self.read_only = true;
+        self.action = Action::Read;
+        self
+    }
+
+    /// The action a caller needs to call it (see [`ToolSpec::action`]).
+    #[must_use]
+    pub fn action(mut self, action: Action) -> Self {
+        self.action = action;
         self
     }
 

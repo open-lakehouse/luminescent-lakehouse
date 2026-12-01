@@ -36,7 +36,7 @@ pub use apps::{AppsProxy, GroupSource};
 
 pub use principals::{
     APP_PRINCIPALS_ENV, Authenticate, CatalogRole, Identity, PRINCIPALS_ENV, Principal,
-    PrincipalAuth, PrincipalKind, Principals, ROLES_ENV, RoleCatalog, Roles,
+    PrincipalAuth, PrincipalKind, Principals, ROLE_ACTIONS_ENV, ROLES_ENV, RoleCatalog, Roles,
 };
 
 use std::collections::HashMap;
@@ -48,6 +48,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use factory_core::authz::{Action, ActionSet};
 use factory_core::tool::Caller;
 use sha2::{Digest, Sha256};
 
@@ -74,6 +75,11 @@ pub struct Grant {
     /// channel), never an agent's token, so no agent can approve its own
     /// work, whatever its client declares.
     pub apps: bool,
+    /// What the caller may do ([`factory_core::authz`]), checked beside
+    /// the tool policy on every call. [`Grant::new`] gives an agent's
+    /// ([`ActionSet::agent`]: never `approve`), and [`Grant::apps`] adds
+    /// `approve`, which only a person's grant can carry.
+    pub actions: ActionSet,
 }
 
 impl Grant {
@@ -82,8 +88,16 @@ impl Grant {
         Self {
             actor: actor.into(),
             policy,
+            actions: ActionSet::agent(),
             ..Default::default()
         }
+    }
+
+    /// The caller may do `actions` (see [`Grant::actions`]).
+    #[must_use]
+    pub fn actions(mut self, actions: ActionSet) -> Self {
+        self.actions = actions;
+        self
     }
 
     #[must_use]
@@ -114,6 +128,7 @@ impl Grant {
     #[must_use]
     pub fn apps(mut self) -> Self {
         self.apps = true;
+        self.actions = self.actions.with(Action::Approve);
         self
     }
 
@@ -125,6 +140,7 @@ impl Grant {
             root: self.root.clone(),
             run: self.run.clone(),
             node: self.node.clone(),
+            actions: self.actions,
         }
     }
 }
@@ -298,10 +314,16 @@ impl Entry {
             None if secret.is_empty() => return Err(format!("{kind} has an empty secret")),
             None => digest(secret),
         };
+        // A role's token is an agent's (a gateway route's); one without a
+        // role is the operator's own, for development, with every action.
         let grant = match role {
             Some(role) => Grant::new(role, policy).role(role),
-            None if apps => Grant::new("operator", policy).role("app"),
-            None => Grant::new("operator", policy).role("dev"),
+            None if apps => Grant::new("operator", policy)
+                .role("app")
+                .actions(ActionSet::all()),
+            None => Grant::new("operator", policy)
+                .role("dev")
+                .actions(ActionSet::all()),
         };
         let grant = if apps { grant.apps() } else { grant };
         Ok(Self { digest, grant })
