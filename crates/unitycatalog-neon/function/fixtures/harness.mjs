@@ -71,8 +71,8 @@ export async function standIns(decide) {
   const authUrl = `${origin}/neondb/auth`;
 
   // What Neon sets for the function, with a throwaway KEK in place of the
-  // branch secret. On Neon, function/index.ts derives AUTHZ_URL from the
-  // request's host.
+  // branch secret, and the AUTHZ_URL `luminescent deploy` sets (the branch's
+  // authz function).
   process.env.NEON_AUTH_BASE_URL = authUrl;
   process.env.NEON_AUTH_JWKS_URL = `${authUrl}/.well-known/jwks.json`;
   process.env.UC_SERVER_KEK ??= Buffer.alloc(32, 7).toString("base64");
