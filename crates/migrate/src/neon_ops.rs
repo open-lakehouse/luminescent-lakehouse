@@ -96,8 +96,14 @@ pub trait NeonOps: Send + Sync {
         slug: &str,
     ) -> anyhow::Result<Option<Vec<String>>>;
 
-    /// `neon-auth status`'s `base_url`. (trestle: the `neon-auth` verbs below,
-    /// as an `auth` sub-trait.)
+    /// Whether Neon Auth is on for the branch (`neon-auth status`). (trestle:
+    /// the `neon-auth` verbs below, as an `auth` sub-trait.)
+    async fn auth_enabled(&self, project: &str, branch: &str) -> anyhow::Result<bool>;
+    /// `neon-auth enable`, its data in `database`. neon.ts's `auth: true` does
+    /// it too, but only at `neon deploy`, after the migrations that grant the
+    /// PDP access to Neon Auth's users.
+    async fn enable_auth(&self, project: &str, branch: &str, database: &str) -> anyhow::Result<()>;
+    /// `neon-auth status`'s `base_url`.
     async fn auth_url(&self, project: &str, branch: &str) -> anyhow::Result<String>;
     async fn oauth_server(&self, project: &str, branch: &str) -> anyhow::Result<OAuthServer>;
     async fn update_oauth_server(
@@ -199,26 +205,32 @@ fn first_json<T: DeserializeOwned>(out: &str) -> anyhow::Result<T> {
     stream.next().context("no JSON in it")?.map_err(Into::into)
 }
 
-/// The env names in `neon functions get <slug> --list-env-variables -o json`.
-/// With more than one section, the CLI prints one object keyed by each
-/// section's snake-cased title (`{"function": …, "environment": [{"name":
-/// …}]}`); with only the env section, its array.
-fn env_names(out: &str) -> anyhow::Result<Vec<String>> {
-    #[derive(Deserialize)]
-    struct Name {
-        name: String,
+/// Whether `neon-auth status -o json`'s output says Neon Auth is on: its
+/// status as JSON, or (exit 0, no JSON) "Neon Auth is not configured for this
+/// branch".
+fn auth_status_enabled(out: &str) -> anyhow::Result<bool> {
+    if out.contains("not configured") {
+        return Ok(false);
     }
-    let value: serde_json::Value = first_json(out)?;
-    let section = match &value {
-        serde_json::Value::Array(_) => value.clone(),
-        serde_json::Value::Object(o) => o
-            .get("environment")
-            .cloned()
-            .context("no `environment` section (an older Neon CLI?)")?,
-        _ => anyhow::bail!("not an object or array"),
-    };
-    let names: Vec<Name> = serde_json::from_value(section)?;
-    Ok(names.into_iter().map(|n| n.name).collect())
+    let status: serde_json::Value = first_json(out).context("`neon neon-auth status`'s output")?;
+    Ok(status.get("base_url").is_some())
+}
+
+/// The env names of the active deployment in `neon functions get <slug>
+/// --list-env-variables -o json`: in JSON mode the CLI prints the function
+/// itself, `{"slug": …, "active_deployment": {"environment": ["NAME", …]},
+/// …}` (neon 8.16.0); the current deployment's when none is active yet.
+fn env_names(out: &str) -> anyhow::Result<Vec<String>> {
+    let function: serde_json::Value = first_json(out)?;
+    let deployment = ["active_deployment", "current_deployment"]
+        .iter()
+        .find_map(|k| function.get(k).filter(|d| !d.is_null()))
+        .context("no deployment in it")?;
+    let names = deployment
+        .get("environment")
+        .cloned()
+        .unwrap_or(serde_json::Value::Array(vec![]));
+    serde_json::from_value(names).context("its `environment` is not a list of names")
 }
 
 /// `args` with `--env K=V` values hidden.
@@ -321,6 +333,27 @@ impl NeonOps for NeonOpsCli {
         Ok(Some(
             env_names(&out).context("`neon functions get`'s output")?,
         ))
+    }
+
+    async fn auth_enabled(&self, project: &str, branch: &str) -> anyhow::Result<bool> {
+        let out = self
+            .output(&[
+                "neon-auth",
+                "status",
+                "--project-id",
+                project,
+                "--branch",
+                branch,
+                "-o",
+                "json",
+            ])
+            .await?;
+        auth_status_enabled(&out)
+    }
+
+    async fn enable_auth(&self, project: &str, branch: &str, database: &str) -> anyhow::Result<()> {
+        self.auth_change(project, branch, &["enable", "--database-name", database])
+            .await
     }
 
     async fn auth_url(&self, project: &str, branch: &str) -> anyhow::Result<String> {
@@ -457,6 +490,7 @@ pub(crate) mod fake {
             branch: String,
             allow_protected: bool,
         },
+        EnableAuth(String),
         UpdateOAuthServer(OAuthServerUpdate),
         AddDomain(String),
         CreateClient(String),
@@ -465,6 +499,7 @@ pub(crate) mod fake {
 
     #[derive(Default)]
     pub struct AuthState {
+        pub enabled: bool,
         pub server: OAuthServer,
         pub domains: Vec<String>,
         pub clients: Vec<OAuthClient>,
@@ -546,6 +581,21 @@ pub(crate) mod fake {
                 .unwrap()
                 .get(&(branch.to_owned(), slug.to_owned()))
                 .cloned())
+        }
+
+        async fn auth_enabled(&self, _project: &str, branch: &str) -> anyhow::Result<bool> {
+            Ok(self.with_auth(branch, |a| a.enabled))
+        }
+
+        async fn enable_auth(
+            &self,
+            _project: &str,
+            branch: &str,
+            _database: &str,
+        ) -> anyhow::Result<()> {
+            self.with_auth(branch, |a| a.enabled = true);
+            self.log(OpsCall::EnableAuth(branch.to_owned()));
+            Ok(())
         }
 
         async fn auth_url(&self, _project: &str, _branch: &str) -> anyhow::Result<String> {
@@ -683,19 +733,33 @@ mod tests {
 
     #[test]
     fn reads_env_names() {
-        // As neon 8.16.0's `functions get -E -o json` prints them.
+        // The shape neon 8.16.0's `functions get -E -o json` printed on a live
+        // branch (values elided).
         let out = r#"{
-  "function": { "slug": "unitycatalog", "invocation_url": "https://x" },
-  "deployment_(current,_active)": { "id": "d1", "status": "ready" },
-  "environment": [ { "name": "UC_SERVER_KEK" }, { "name": "UC_SERVER_CONFIG_YAML" } ]
+  "id": "f1", "slug": "unitycatalog", "name": "Unity Catalog", "invocation_url": "https://x",
+  "current_deployment": { "id": 2, "status": "building", "environment": ["UC_SERVER_CONFIG_YAML", "UC_SERVER_KEK", "NEW"] },
+  "active_deployment": { "id": 1, "status": "ready", "environment": ["UC_SERVER_CONFIG_YAML", "UC_SERVER_KEK"] },
+  "created_at": "2026-12-01T12:30:00Z"
 }
 "#;
         assert_eq!(
             env_names(out).unwrap(),
-            ["UC_SERVER_KEK", "UC_SERVER_CONFIG_YAML"]
+            ["UC_SERVER_CONFIG_YAML", "UC_SERVER_KEK"]
         );
-        assert_eq!(env_names(r#"[{"name":"A"}]"#).unwrap(), ["A"]);
-        assert!(env_names(r#"{"function":{}}"#).is_err());
+        let building = r#"{"slug": "a", "current_deployment": {"environment": ["A"]}, "active_deployment": null}"#;
+        assert_eq!(env_names(building).unwrap(), ["A"]);
+        assert!(env_names(r#"{"slug": "a"}"#).is_err());
+    }
+
+    #[test]
+    fn reads_auth_status() {
+        // neon 8.16.0 on a branch without Neon Auth: exit 0, no JSON.
+        assert!(!auth_status_enabled("\nNeon Auth is not configured for this branch\n").unwrap());
+        assert!(
+            auth_status_enabled(r#"{"base_url": "https://ep-x.neonauth.c-2.eu-central-1.aws.neon.tech/neondb/auth"}"#)
+                .unwrap()
+        );
+        assert!(auth_status_enabled("something else").is_err());
     }
 
     #[test]

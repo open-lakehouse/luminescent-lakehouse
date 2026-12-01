@@ -191,7 +191,7 @@ async fn main() -> anyhow::Result<ExitCode> {
             let b = neon::find_branch(&neon, &project, &branch).await?;
             migrate_branch::migrate_branch(
                 &neon,
-                &migrate_branch::SelfExec,
+                &migrate_branch::Exec::from_env()?,
                 &project,
                 &b.name,
                 b.default,
@@ -229,11 +229,12 @@ async fn main() -> anyhow::Result<ExitCode> {
             let ops = neon_ops::NeonOpsCli::new(neon.program());
             let assets = release_source(&config, source.assets.as_deref())?;
             let prober = deploy::HttpProber::new()?;
+            let migrate = migrate_branch::Exec::from_env()?;
             deploy::deploy(
                 &deploy::Deps {
                     neon: &neon,
                     ops: &ops,
-                    migrator: &migrate_branch::SelfExec,
+                    migrator: &migrate,
                     release: assets.as_ref(),
                     prober: &prober,
                 },

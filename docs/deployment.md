@@ -123,7 +123,7 @@ luminescent secrets check dev                  # then set what it lists
 | `luminescent migrate <branch>` | `authz`, then the schema of each deployed function that has one, over the branch's direct connection string, creating a function's database when missing (the port of `scripts/migrate.sh`) |
 | `luminescent auth-setup <branch>` | The branch's Neon Auth: OAuth resources, trusted domains, the OAuth server with the web origin's pages, the CLI's client (the port of `scripts/auth-setup.ts`). A second run changes nothing |
 | `luminescent secrets check <branch>` | The manifest's secrets the deployed functions lack, with the command that sets each; exits 1 when a required one is missing |
-| `luminescent deploy <branch>` | `fetch`, the branch created when missing (from its rule's `parent`, `--parent`, or the default branch), `migrate`, `neon deploy --update-existing` (`--allow-protected` for a protected rule), `auth-setup`, `secrets check` (a warning), and `GET /health` on each function |
+| `luminescent deploy <branch>` | `fetch`, the branch created when missing (from its rule's `parent`, `--parent`, or the default branch), Neon Auth enabled when the branch has none (before `migrate`, which grants the PDP read access to Neon Auth's users), `migrate`, `neon deploy --update-existing` (`--allow-protected` for a protected rule), `auth-setup`, `secrets check` (a warning), and `GET /health` on each function |
 | `luminescent admin …` | The branch's `authz` data over `DATABASE_URL`; the same as `luminescent-admin` ([auth.md](auth.md)) |
 | `luminescent migrate-service <fn>` | One service's migrations over `DATABASE_URL`; the same as `luminescent-migrate <fn>` |
 
@@ -131,6 +131,14 @@ luminescent secrets check dev                  # then set what it lists
 `--project-id`, `neon.project_id` or `NEON_PROJECT_ID`, in that order. The CLI
 drives Neon through the repository's own `neon` (`node_modules/.bin/neon`), or
 the one on `PATH` or `NEON_CLI`.
+
+The CLI's migrations must be the ones the release's functions expect: a
+function refuses a schema with a migration it doesn't know. A release's CLI is
+built from the commit its `manifest.json` names, so `migrate` and `deploy`
+refuse a CLI built from another commit (a development build, or another
+release's). To deploy a release with a development build anyway, point
+`LUMINESCENT_MIGRATE` at the release's own `luminescent-migrate`, which then
+runs the migrations.
 
 `.luminescent/lakehouse.ts` holds the release's functions (with `source`
 pointing at the unpacked `dist/`s), its triggers, and a `branch` hook built

@@ -24,6 +24,11 @@ fn main() {
         .expect("its version");
     println!("cargo:rustc-env=LUMINESCENT_RELEASE={version}");
 
+    // The commit it is built from: the release's (`manifest.json`'s `commit`)
+    // for a release's CLI. `migrate` refuses a release built from another
+    // commit, whose migrations its functions may not know.
+    println!("cargo:rustc-env=LUMINESCENT_COMMIT={}", commit());
+
     let package = concat!(env!("CARGO_MANIFEST_DIR"), "/../../package.json");
     println!("cargo:rerun-if-changed={package}");
     let text = std::fs::read_to_string(package).expect("the root package.json");
@@ -37,4 +42,35 @@ fn main() {
             .unwrap_or_else(|| panic!("package.json pins {name}"));
         println!("cargo:rustc-env=LUMINESCENT_{var}={v}");
     }
+}
+
+/// `GITHUB_SHA` (CI), else `git rev-parse HEAD`, else empty (unknown). Reruns
+/// when HEAD moves.
+fn commit() -> String {
+    println!("cargo:rerun-if-env-changed=GITHUB_SHA");
+    if let Ok(sha) = std::env::var("GITHUB_SHA")
+        && !sha.is_empty()
+    {
+        return sha;
+    }
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+    };
+    if let Some(dir) = git(&["rev-parse", "--absolute-git-dir"]) {
+        println!("cargo:rerun-if-changed={dir}/HEAD");
+        if let (Some(common), Some(head)) = (
+            git(&["rev-parse", "--git-common-dir"]),
+            git(&["symbolic-ref", "-q", "HEAD"]),
+        ) {
+            let common = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(common);
+            println!("cargo:rerun-if-changed={}", common.join(head).display());
+        }
+    }
+    git(&["rev-parse", "HEAD"]).unwrap_or_default()
 }

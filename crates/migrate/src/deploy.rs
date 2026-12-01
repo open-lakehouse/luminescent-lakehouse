@@ -3,12 +3,15 @@
 //! 1. `fetch`: the release into `.luminescent/`, and `lakehouse.ts`;
 //! 2. the branch, created when missing (from its rule's `parent`, with its
 //!    `ttl`), owned by trestle's annotation;
-//! 3. `migrate`: `authz`, then each service's schema;
-//! 4. `neon deploy --update-existing` of the repository's neon.ts;
-//! 5. `auth-setup`: the branch's Neon Auth;
-//! 6. `secrets check` (a warning here: the functions that need them fail
+//! 3. Neon Auth, enabled when the branch has none yet, so `neon_auth` exists
+//!    for the `authz` migration that grants the PDP its users (neon.ts's
+//!    `auth: true` would only enable it at step 5);
+//! 4. `migrate`: `authz`, then each service's schema;
+//! 5. `neon deploy --update-existing` of the repository's neon.ts;
+//! 6. `auth-setup`: the branch's Neon Auth;
+//! 7. `secrets check` (a warning here: the functions that need them fail
 //!    their health check below);
-//! 7. `GET /health` of each deployed function.
+//! 8. `GET /health` of each deployed function.
 //!
 //! Each step is idempotent, so a failed deploy is retried by running it again.
 
@@ -92,6 +95,7 @@ pub struct Options<'a> {
 pub enum Step {
     Fetched,
     CreatedBranch { parent: Option<String> },
+    EnabledAuth,
     Migrated,
     Deployed { allow_protected: bool },
     AuthSetup { changes: usize },
@@ -169,6 +173,14 @@ pub async fn deploy(
         Err(e) => return Err(e.into()),
     };
     let treatment = crate::branch::treatment(config, &branch.name, branch.default);
+
+    if !deps.ops.auth_enabled(project, &branch.name).await? {
+        println!("→ enabling Neon Auth on {}", branch.name);
+        deps.ops
+            .enable_auth(project, &branch.name, crate::migrate_branch::MAIN_DATABASE)
+            .await?;
+        steps.push(Step::EnabledAuth);
+    }
 
     migrate_branch(
         deps.neon,
@@ -264,10 +276,19 @@ mod tests {
 
     #[async_trait]
     impl ServiceMigrator for Recorder {
+        fn commit(&self) -> Option<&str> {
+            None
+        }
+
         async fn migrate(&self, url: &str, args: &[&str]) -> anyhow::Result<()> {
             assert!(!url.contains("-pooler"), "a direct URL: {url}");
             assert!(url.contains("/neondb"), "the main database: {url}");
             self.0.lock().unwrap().push(args.join(" "));
+            Ok(())
+        }
+
+        async fn wait_for_database(&self, _url: &str, database: &str) -> anyhow::Result<()> {
+            self.0.lock().unwrap().push(format!("wait {database}"));
             Ok(())
         }
     }
@@ -359,6 +380,7 @@ authz_reset = "legacy"
                 Step::CreatedBranch {
                     parent: Some("staging".into())
                 },
+                Step::EnabledAuth,
                 Step::Migrated,
                 Step::Deployed {
                     allow_protected: false
@@ -380,7 +402,9 @@ authz_reset = "legacy"
             [
                 "authz --reset-legacy",
                 "headwaters",
+                "wait unitycatalog",
                 "unitycatalog",
+                "wait workgraph",
                 "workgraph"
             ]
         );
@@ -422,6 +446,7 @@ authz_reset = "legacy"
                 .any(|s| matches!(s, Step::CreatedBranch { .. }))
         );
         assert!(steps.contains(&Step::AuthSetup { changes: 0 }));
+        assert!(!steps.contains(&Step::EnabledAuth));
         assert_eq!(neon.calls().len(), calls, "{:?}", &neon.calls()[calls..]);
         assert_eq!(
             ops.calls()
