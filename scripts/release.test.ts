@@ -99,6 +99,11 @@ describe("unitycatalog", () => {
     expect(yaml).not.toContain("constant");
   });
 
+  test("gets the authz function's URL from the deploy", () => {
+    // `luminescent deploy` resolves it from the branch (crates/migrate/src/render.rs).
+    expect(release.functions.unitycatalog.env.AUTHZ_URL).toBe("${AUTHZ_FUNCTION_URL}");
+  });
+
   test("reads the identity tables from the branch's neondb, not its own database", () => {
     expect(yaml).toContain("database-url: { env: DATABASE_URL }");
   });

@@ -304,6 +304,10 @@ impl Config {
                 url::Url::parse(resource)
                     .with_context(|| format!("`function.{slug}.oauth_resource` is not a URL"))?;
             }
+            for (name, value) in &settings.env {
+                crate::render::function_refs(value)
+                    .with_context(|| format!("`function.{slug}.env.{name}`"))?;
+            }
         }
         for domain in &self.auth.trusted_domains {
             url::Url::parse(domain)
@@ -603,6 +607,10 @@ origin = "https://luminescent-lakehouse.vercel.app"
         assert!(with("min_cu = 0.25", "min_cu = 2").contains("above"));
         assert!(with("match = \"preview/*\"", "match = \"@default\"").contains("twice"));
         assert!(with("match = \"preview/*\"", "match = \"@preview\"").contains("only `@` match"));
+        let e = with("EXTRA = \"1\"", "EXTRA = \"${AUTHZ_URL}\"");
+        assert!(e.contains("`function.unitycatalog.env.EXTRA`"), "{e}");
+        Config::parse(&FULL.replace("EXTRA = \"1\"", "AUTHZ_URL = \"${AUTHZ_FUNCTION_URL}\""))
+            .unwrap();
     }
 
     #[test]

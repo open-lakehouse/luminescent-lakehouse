@@ -7,7 +7,10 @@
 //!    for the `authz` migration that grants the PDP its users (neon.ts's
 //!    `auth: true` would only enable it at step 5);
 //! 4. `migrate`: `authz`, then each service's schema;
-//! 5. `neon deploy --update-existing` of the repository's neon.ts;
+//! 5. `neon deploy --update-existing` of the repository's neon.ts, its env's
+//!    `${<SLUG>_FUNCTION_URL}` references resolved from the branch's
+//!    functions; again when one of them was only deployed by it (a new
+//!    branch), so the env that waited on its URL is set;
 //! 6. `auth-setup`: the branch's Neon Auth;
 //! 7. `secrets check` (a warning here: the functions that need them fail
 //!    their health check below);
@@ -18,7 +21,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use anyhow::{Context, bail};
+use anyhow::{Context, bail, ensure};
 use async_trait::async_trait;
 use olai_stack_runtime::neon::{self, DeployOptions, NeonControl, NeonError};
 
@@ -95,11 +98,22 @@ pub struct Options<'a> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Step {
     Fetched,
-    CreatedBranch { parent: Option<String> },
+    CreatedBranch {
+        parent: Option<String>,
+    },
     EnabledAuth,
     Migrated,
-    Deployed { allow_protected: bool },
-    AuthSetup { changes: usize },
+    Deployed {
+        allow_protected: bool,
+    },
+    /// `neon deploy` again, with the env (`<slug>.<VAR>`) that referred to
+    /// functions the first one created.
+    Redeployed {
+        resolved: Vec<String>,
+    },
+    AuthSetup {
+        changes: usize,
+    },
     SecretsMissing(usize),
     Healthy(String),
 }
@@ -130,7 +144,7 @@ pub async fn deploy(
         config.release.version(),
         deps.release.describe()
     );
-    let (fetched, got) = fetch(root, config, deps.release, options.bundles).await?;
+    let (mut fetched, got) = fetch(root, config, deps.release, options.bundles).await?;
     for (slug, how) in &got {
         let how = match how {
             Got::Downloaded => "downloaded",
@@ -197,8 +211,27 @@ pub async fn deploy(
 
     println!("→ neon deploy to {}", branch.name);
     let allow_protected = treatment.protected || options.allow_protected;
+    let urls = function_urls(deps.neon, project, &branch.name).await?;
+    let pending = fetched.render(root, config, &urls)?.to_vec();
     neon_deploy(deps.neon, project, &branch.name, root, allow_protected).await?;
     steps.push(Step::Deployed { allow_protected });
+    if !pending.is_empty() {
+        let urls = function_urls(deps.neon, project, &branch.name).await?;
+        let still = fetched.render(root, config, &urls)?;
+        ensure!(
+            still.is_empty(),
+            "{} refer to functions that aren't on {} after `neon deploy`",
+            still.join(", "),
+            branch.name
+        );
+        println!(
+            "→ neon deploy to {} again, with {} (the functions' URLs are new)",
+            branch.name,
+            pending.join(", ")
+        );
+        neon_deploy(deps.neon, project, &branch.name, root, allow_protected).await?;
+        steps.push(Step::Redeployed { resolved: pending });
+    }
 
     let changes = crate::auth_setup::auth_setup(
         deps.neon,
@@ -247,6 +280,20 @@ pub async fn deploy(
         fetched.manifest.version, branch.name
     );
     Ok(steps)
+}
+
+/// The branch's function URLs, by slug.
+async fn function_urls(
+    neon: &dyn NeonControl,
+    project: &str,
+    branch: &str,
+) -> anyhow::Result<std::collections::BTreeMap<String, String>> {
+    Ok(neon
+        .functions(project, branch)
+        .await?
+        .into_iter()
+        .map(|f| (f.slug, f.invocation_url))
+        .collect())
 }
 
 /// `neon deploy --update-existing` of the deploy repository at `root` (its
@@ -343,6 +390,7 @@ version = "1.2.3"
 origin = "https://pages.example.com"
 [function.unitycatalog]
 optional_secrets = ["NEON_API_KEY"]
+env = { AUTHZ_URL = "${AUTHZ_FUNCTION_URL}" }
 [[branches]]
 match = "@default"
 protected = true
@@ -411,6 +459,10 @@ authz_reset = "legacy"
                 Step::Deployed {
                     allow_protected: false
                 },
+                // A new branch: authz's URL is only known after the first.
+                Step::Redeployed {
+                    resolved: vec!["unitycatalog.AUTHZ_URL".into()]
+                },
                 Step::AuthSetup { changes: 4 },
                 // The fake deploys with no env: UC's KEK and token, authz's
                 // and workgraph's.
@@ -437,6 +489,14 @@ authz_reset = "legacy"
         let preview = neon::find_branch(neon.as_ref(), "p", "preview/pr-7")
             .await
             .unwrap();
+        let ts = std::fs::read_to_string(root.path().join(crate::render::LAKEHOUSE_TS)).unwrap();
+        assert!(
+            ts.contains(&format!(
+                r#""AUTHZ_URL": "https://{}-authz.compute.fake.neon.tech""#,
+                preview.id
+            )),
+            "{ts}"
+        );
         assert!(preview.is_owned());
         assert!(preview.expires_at.is_some());
         let created: Vec<_> = neon
@@ -479,6 +539,12 @@ authz_reset = "legacy"
                 .any(|s| matches!(s, Step::CreatedBranch { .. }))
         );
         assert!(steps.contains(&Step::AuthSetup { changes: 0 }));
+        // authz is there now: one `neon deploy`, with the same file.
+        assert!(!steps.iter().any(|s| matches!(s, Step::Redeployed { .. })));
+        assert_eq!(
+            std::fs::read_to_string(root.path().join(crate::render::LAKEHOUSE_TS)).unwrap(),
+            ts
+        );
         assert!(!steps.contains(&Step::EnabledAuth));
         assert_eq!(changes().len(), calls, "{:?}", &changes()[calls..]);
         assert_eq!(
@@ -486,7 +552,7 @@ authz_reset = "legacy"
                 .iter()
                 .filter(|c| matches!(c, NeonCall::Deploy(..)))
                 .count(),
-            2
+            3
         );
     }
 

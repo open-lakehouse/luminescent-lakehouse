@@ -268,8 +268,7 @@ export const release = {
         //
         // The `authz` function decides every request (policies in
         // crates/authz-neon/function/policies/unitycatalog.cedar). AUTHZ_URL
-        // is that branch's own `authz`, which function/index.ts derives from
-        // the request's host unless it is set; AUTHZ_TOKEN_UNITYCATALOG is a
+        // (below) is that branch's own `authz`; AUTHZ_TOKEN_UNITYCATALOG is a
         // secret, the same value on both functions (docs/deployment.md).
         //
         // With vending on (staging and previews, `vending` above, which
@@ -279,6 +278,9 @@ export const release = {
         // NEON_API_KEY, a project-scoped Neon API key set once per branch
         // like the KEK (docs/deployment.md, "Secrets").
         UC_SERVER_CONFIG_YAML: unityCatalogConfig(vending(undefined)),
+        // The branch's `authz` function: `luminescent deploy` puts its URL in
+        // (docs/deployment.md, "Function URLs"), as trestle wires a PDP.
+        AUTHZ_URL: "${AUTHZ_FUNCTION_URL}",
       },
     },
   },
