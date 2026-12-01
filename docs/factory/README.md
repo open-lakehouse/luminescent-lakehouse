@@ -35,6 +35,9 @@ pools of hosts the factory provisions itself later.
 [operating.md](operating.md) designs how people operate runs: answering an
 agent's question, what happens to a run's sessions, and pausing a run when a
 person steps in.
+[architecture.md](architecture.md) is the target design: plans with a
+lifecycle and one approval, workflows that lay out each node's stages as a
+physical plan, and the autonomy envelope an approved plan grants.
 The reconciler (`factory_server::reconciler`) runs plans on Omnigent through
 `factory_core::driver::OmnigentDriver`, whose adapter is over
 [`omnigent-client`](../desktop.md#omnigent-client), and follows their PRs on
