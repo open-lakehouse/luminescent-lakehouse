@@ -15,7 +15,7 @@
 # packages/scripts/pack.ts stamps the version at pack time.
 [package]
 name = "luminescent-factory-packages"
-version = "0.0.3"
+version = "0.0.4"
 description = "Release placeholder for the factory's npm packages"
 publish = false
 readme = false
