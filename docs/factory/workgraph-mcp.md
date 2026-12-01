@@ -260,7 +260,7 @@ the principals); agents only ever reach the server through their routes.
 ## Hosted: the `workgraph` function
 
 [`crates/workgraph-neon`](../../crates/workgraph-neon) serves the same tools
-as a Neon Function (`workgraph` in `neon.ts`), built like the other hosts: a
+as a Neon Function (`workgraph` in `release.ts`), built like the other hosts: a
 napi addon over `workgraph_mcp::http::hosted_router` and a fetch handler
 (`function/index.ts`). Neon evicts an isolate at any time and runs several
 side by side, so nothing lives in one:

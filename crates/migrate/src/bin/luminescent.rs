@@ -9,6 +9,9 @@
 //! luminescent auth-setup <branch>      the branch's Neon Auth
 //! luminescent secrets check <branch>   the secrets the branch lacks
 //! luminescent deploy <branch>          all of the above, then `neon deploy` and /health
+//!
+//! `--release <version>` (fetch and the branch commands) deploys another release
+//! than luminescent.toml pins.
 //! luminescent admin …                  the authz data (luminescent-admin)
 //! luminescent migrate-service <fn>     one service over DATABASE_URL (luminescent-migrate)
 //! ```
@@ -44,6 +47,16 @@ struct Project {
     /// The Neon project, over luminescent.toml's and NEON_PROJECT_ID.
     #[arg(long)]
     project_id: Option<String>,
+    #[command(flatten)]
+    release: ReleaseArg,
+}
+
+#[derive(Args)]
+struct ReleaseArg {
+    /// The release, over luminescent.toml's pin (e.g. one built from this
+    /// commit, with `--assets`).
+    #[arg(long = "release", value_name = "VERSION")]
+    version: Option<String>,
 }
 
 #[derive(Args)]
@@ -81,6 +94,8 @@ enum Command {
     Fetch {
         #[command(flatten)]
         source: Source,
+        #[command(flatten)]
+        release: ReleaseArg,
     },
     /// Apply the migrations of the deployed functions to a branch, `authz`
     /// first.
@@ -110,6 +125,10 @@ enum Command {
         /// rule.
         #[arg(long)]
         parent: Option<String>,
+        /// Pass `--allow-protected` to `neon deploy` even where no rule marks
+        /// the branch `protected`.
+        #[arg(long)]
+        allow_protected: bool,
     },
     /// Manage the authz permission data of a Neon branch (DATABASE_URL); the
     /// same as `luminescent-admin`.
@@ -170,8 +189,8 @@ async fn main() -> anyhow::Result<ExitCode> {
             }
             println!("next: `npm install`, then `luminescent deploy <branch>`");
         }
-        Command::Fetch { source } => {
-            let config = Config::load(root)?;
+        Command::Fetch { source, release } => {
+            let config = Config::load(root)?.with_release(release.version.as_deref())?;
             let assets = release_source(&config, source.assets.as_deref())?;
             let (fetched, got) =
                 release::fetch(root, &config, assets.as_ref(), source.bundles.as_deref()).await?;
@@ -224,6 +243,7 @@ async fn main() -> anyhow::Result<ExitCode> {
             project,
             source,
             parent,
+            allow_protected,
         } => {
             let (config, project, neon) = setup(root, &project)?;
             let ops = neon_ops::NeonOpsCli::new(neon.program());
@@ -245,6 +265,7 @@ async fn main() -> anyhow::Result<ExitCode> {
                 &deploy::Options {
                     bundles: source.bundles.as_deref(),
                     parent: parent.as_deref(),
+                    allow_protected,
                 },
             )
             .await?;
@@ -270,7 +291,7 @@ async fn main() -> anyhow::Result<ExitCode> {
 
 /// luminescent.toml, the Neon project, and the Neon CLI.
 fn setup(root: &Path, project: &Project) -> anyhow::Result<(Config, String, NeonCli)> {
-    let config = Config::load(root)?;
+    let config = Config::load(root)?.with_release(project.release.version.as_deref())?;
     let project = config.project_id(project.project_id.as_deref())?;
     let neon = NeonCli::with_program(neon_ops::locate(root)?);
     Ok((config, project, neon))

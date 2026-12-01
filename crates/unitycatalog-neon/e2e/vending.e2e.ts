@@ -16,7 +16,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { S3Client } from "bun";
-import { LAKEHOUSE_BUCKET, TENANT } from "../../../neon.ts";
+import { LAKEHOUSE_BUCKET, TENANT } from "../../../release.ts";
 
 const API = "/api/2.1/unity-catalog";
 /** The minter garbage-collects at most every 10 min, after a mint; plus slack. */

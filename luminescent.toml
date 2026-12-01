@@ -1,0 +1,49 @@
+# This repository's own deployment, as `luminescent deploy` reads it: the same
+# file a deploy repository has (docs/deployment.md, "Deploying from your own
+# repository"). neon.ts spreads the `.luminescent/lakehouse.ts` it renders.
+#
+# CI (neon-deploy.yml) and `just deploy` deploy the release built from the
+# checked-out commit: `--release <the root Cargo.toml's version> --assets
+# target/release-assets`. The pin below is the latest published release, which
+# a bare `luminescent deploy <branch>` here deploys, as a user's would.
+schema = 1
+# Every function release.ts ships (`just tooling-test` checks it).
+functions = ["headwaters", "authz", "workgraph", "unitycatalog"]
+
+[release]
+version = "0.0.6"
+
+[neon]
+project_id = "cool-poetry-28343550"
+
+[web]
+# release.ts's TENANT.webOrigin. The CLI's client is the CLI's default, which
+# is TENANT.cliClient, so there is no [auth].
+origin = "https://luminescent-lakehouse.vercel.app"
+
+[function.unitycatalog]
+# Its vending key: vending is on for staging and previews only (release.ts).
+optional_secrets = ["NEON_API_KEY"]
+
+# The branch policy, first match wins.
+
+# Production. Children of a protected branch get fresh Postgres credentials, so
+# staging and previews never hold production's.
+[[branches]]
+match = "@default"
+protected = true
+
+# Long-lived, off production (deploy.yml creates it on its first run). Its
+# `authz` is reset by hand only (docs/auth.md).
+[[branches]]
+match = "staging"
+
+# Per-PR branches (preview.yml) off staging, deleted when the PR closes; the
+# TTL is the backstop. They may inherit an `authz` from before olai-auth's
+# migrations, which is dropped and recreated (they're throwaway).
+[[branches]]
+match = "preview/*"
+parent = "staging"
+ttl = "7d"
+authz_reset = "legacy"
+compute = { min_cu = 0.25, max_cu = 1, suspend_timeout = "5m" }

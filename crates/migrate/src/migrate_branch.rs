@@ -1,4 +1,4 @@
-//! `luminescent migrate <branch>`: the port of `scripts/migrate.sh`. It applies
+//! `luminescent migrate <branch>`: what `scripts/migrate.sh` did. It applies
 //! the migrations of every deployed function that has a schema, after the
 //! `authz` schema they share, over the branch's direct connection string (the
 //! migrators hold a session advisory lock, which the pooler can't keep). It

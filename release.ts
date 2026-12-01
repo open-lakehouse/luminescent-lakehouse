@@ -1,0 +1,376 @@
+// What a release ships: its functions, their non-secret env and triggers, the
+// buckets they need, and what makes the lakehouse this one (`TENANT`).
+// scripts/manifest.ts writes it into the release's `manifest.json`, which
+// `luminescent fetch` renders into `.luminescent/lakehouse.ts` for neon.ts
+// (this repository's own deploys included; see neon.ts and
+// docs/deployment.md).
+//
+// Each function ships the prebuilt `dist/` from `just build <fn>` as-is
+// (`bundler: "none"`): the native addon can't go through esbuild. Adding a
+// service here is what makes CI build and deploy it (scripts/deployed.mjs).
+//
+// Function `env` is for non-secret tuning only. A secret is never declared
+// here: `neon deploy` leaves undeclared keys alone, so secrets are set once
+// per branch on Neon and never pass through GitHub (scripts/function.sh lists
+// them for the manifest).
+//
+// Neon Auth (Managed Better Auth) is on for every branch; `authSetup` below is
+// what `luminescent auth-setup` makes true on it (see docs/auth.md).
+
+/** A function as `@neon/config` takes it, of the fields a release sets. */
+export interface ReleaseFunction {
+  name?: string;
+  source: string;
+  bundler: "none";
+  env?: Record<string, string>;
+}
+
+/** What a release ships, in `@neon/config`'s shapes. */
+export interface Release {
+  functions: Record<string, ReleaseFunction>;
+  triggers: Record<string, { type: string; function: string; [key: string]: unknown }>;
+  buckets: Record<string, Record<string, unknown>>;
+}
+
+/**
+ * What makes a lakehouse this one, rather than another deployed from its own
+ * repository: the origin of the web pages its OAuth server sends users to, the
+ * OAuth resource identifiers, and the CLI's client. A deployer sets their own
+ * here (docs/web.md, "Self-hosting"); the rest of `authSetup` follows from it.
+ */
+export interface Tenant {
+  /**
+   * The origin serving apps/web's pages: the shared deployment, or one of the
+   * deployer's (the release's `luminescent-web` tarball on any static host).
+   * The pages keep nothing; the users and their sessions stay in each
+   * branch's Neon Auth.
+   */
+  webOrigin: string;
+  /**
+   * The OAuth protected resource of each function, by slug: the `aud` of the
+   * tokens it accepts. An identifier, so it needn't resolve. Every branch, and
+   * every lakehouse, has its own issuer, so sharing these is safe.
+   */
+  resources: Record<string, string>;
+  /** The CLI's public client (see `AuthSetup.cliClient`). */
+  cliClient: { name: string; redirectUris: string[] };
+  /**
+   * The Neon project the branches are in. Unity Catalog's credential vending
+   * needs it (`vending.neon.project-id`): Neon Functions get their branch id,
+   * but not their project's.
+   */
+  neonProjectId: string;
+  /**
+   * The compute the catalog trusts to enforce governance itself, so its
+   * requests get credentials without EXTERNAL USE (docs/auth.md, "Trusted
+   * compute"). Unset, or with no issuer, nothing is trusted compute.
+   */
+  trustedCompute?: TrustedCompute;
+}
+
+/**
+ * Unity Catalog's `auth.olai.trusted-compute`: who may vouch for a workload,
+ * and which workloads are trusted compute. A request names its workload with
+ * that workload's own token (`X-Olai-Actor-Token`); the user's grants still
+ * decide everything else. Never list compute that runs on a user's machine,
+ * such as the in-browser engine.
+ */
+export interface TrustedCompute {
+  /** The longest accepted `exp - iat` of a workload token (server default 3600). */
+  maxLifetimeSecs?: number;
+  /** The workload token issuers, never the branch's Neon Auth. */
+  issuers: { issuer: string; jwksUrl: string; audiences?: string[] }[];
+  /**
+   * The trusted compute: an id (`context.actor.compute` in the policies) and
+   * the workload ids it covers (a SPIFFE ID, or `<iss>#<sub>`). A `spiffe://`
+   * match names its `issuer` when there are several.
+   */
+  compute: { id: string; match: { exact: string } | { prefix: string }; issuer?: string }[];
+}
+
+/**
+ * Functions only the other functions call, with a per-service secret: no
+ * OAuth resource, and no user ever holds a token for them.
+ */
+export const INTERNAL_FUNCTIONS: ReadonlySet<string> = new Set(["authz"]);
+
+/** The functions with no OAuth resource in `TENANT.resources`. */
+export const NO_OAUTH_RESOURCE: ReadonlySet<string> = INTERNAL_FUNCTIONS;
+
+/** This repository's lakehouse. */
+export const TENANT: Tenant = {
+  webOrigin: "https://luminescent-lakehouse.vercel.app",
+  resources: {
+    headwaters: "https://headwaters.luminescent-lakehouse.dev",
+    opensharing: "https://opensharing.luminescent-lakehouse.dev",
+    unitycatalog: "https://unitycatalog.luminescent-lakehouse.dev",
+    workgraph: "https://workgraph.luminescent-lakehouse.dev",
+  },
+  cliClient: { name: "luminescent CLI", redirectUris: ["http://127.0.0.1:8765/callback"] },
+  neonProjectId: "cool-poetry-28343550",
+};
+
+/**
+ * The bucket every branch has for its tables: Unity Catalog's managed storage
+ * root and the external location the deploy registers over it
+ * (scripts/storage-seed.ts). A child branch inherits its parent's objects,
+ * copy-on-write.
+ */
+export const LAKEHOUSE_BUCKET = "lakehouse";
+
+/** Unity Catalog's credential for the branch's storage (scripts/storage-seed.ts). */
+export const STORAGE_CREDENTIAL = "neon";
+
+/** Trusted Neon credential vending on one branch: `vending.neon` of the catalog's config. */
+export interface Vending {
+  enabled: boolean;
+  /** How long a vended key lives (900 to 43200). Revocation lags, so this is the control. */
+  ttlSecs: number;
+}
+
+/**
+ * Whether the `unitycatalog` function vends Neon storage keys on a branch
+ * (docs/auth.md, "Credential vending on Neon"). A key reaches all of the
+ * branch's storage, so it's on only where that is meant: staging, and the
+ * previews off it, with a short TTL so expired keys show up across runs.
+ * Production, and a deploy that doesn't name its branch, stay off.
+ *
+ * Function env can't vary per branch in neon.ts (the `branch` closure only
+ * tunes runtimes and domains), nor in luminescent.toml's `[[branches]]`, so
+ * the release ships it off and neon.ts turns it on (`deployment`) for the
+ * branch `luminescent deploy` names in LUMINESCENT_NEON_BRANCH.
+ */
+export function vending(branchName: string | undefined): Vending {
+  if (branchName === "staging") return { enabled: true, ttlSecs: 3600 };
+  if (branchName?.startsWith("preview/")) return { enabled: true, ttlSecs: 900 };
+  return { enabled: false, ttlSecs: 3600 };
+}
+
+/**
+ * The Unity Catalog server's configuration document (UC_SERVER_CONFIG_YAML)
+ * for a branch. The same document trestle deploys `unity-catalog-rs` with
+ * (stack-topology's templates/modules/unity-catalog-rs/uc-server.yaml,
+ * `NeonRequirements.functions[].env`); keep the two in step.
+ */
+export function unityCatalogConfig(v: Vending, tenant: Tenant = TENANT): string {
+  const trusted = tenant.trustedCompute?.issuers.length ? tenant.trustedCompute : undefined;
+  return [
+    `managed_storage_root: s3://${LAKEHOUSE_BUCKET}/managed`,
+    `managed_storage_root_credential: ${STORAGE_CREDENTIAL}`,
+    "ui: { serve: false }",
+    "auth:",
+    "  mode: olai-auth",
+    "  olai:",
+    "    issuer: { env: NEON_AUTH_BASE_URL }",
+    "    jwks-url: { env: NEON_AUTH_JWKS_URL }",
+    `    audiences: [${JSON.stringify(tenant.resources.unitycatalog)}]`,
+    "    accept-session-tokens: true",
+    "    database-url: { env: DATABASE_URL }",
+    `    resource: ${JSON.stringify(tenant.resources.unitycatalog)}`,
+    ...(trusted ? trustedComputeConfig(trusted) : []),
+    "policy:",
+    "  kind: authorizer",
+    "  url: { env: AUTHZ_URL }",
+    "  token: { env: AUTHZ_TOKEN_UNITYCATALOG }",
+    "encryption:",
+    "  active: { id: kek-1, key: { env: UC_SERVER_KEK } }",
+    "vending:",
+    "  neon:",
+    `    enabled: ${v.enabled}`,
+    `    project-id: ${JSON.stringify(tenant.neonProjectId)}`,
+    "    api-key: { env: NEON_API_KEY }",
+    "    branch-id: { env: NEON_BRANCH_ID }",
+    `    ttl-secs: ${v.ttlSecs}`,
+  ].join("\n");
+}
+
+/** `trusted-compute` under `auth.olai`, in flow style (JSON is YAML). */
+function trustedComputeConfig(trusted: TrustedCompute): string[] {
+  const j = JSON.stringify;
+  const issuer = (i: TrustedCompute["issuers"][number]) =>
+    `{ issuer: ${j(i.issuer)}, jwks-url: ${j(i.jwksUrl)}${i.audiences ? `, audiences: ${j(i.audiences)}` : ""} }`;
+  const rule = (c: TrustedCompute["compute"][number]) => {
+    const match = "exact" in c.match ? `{ exact: ${j(c.match.exact)} }` : `{ prefix: ${j(c.match.prefix)} }`;
+    return `{ id: ${j(c.id)}, match: ${match}${c.issuer ? `, issuer: ${j(c.issuer)}` : ""} }`;
+  };
+  return [
+    "    trusted-compute:",
+    ...(trusted.maxLifetimeSecs ? [`      max-lifetime-secs: ${trusted.maxLifetimeSecs}`] : []),
+    "      issuers:",
+    ...trusted.issuers.map((i) => `        - ${issuer(i)}`),
+    ...(trusted.compute.length
+      ? ["      compute:", ...trusted.compute.map((c) => `        - ${rule(c)}`)]
+      : ["      compute: []"]),
+  ];
+}
+
+export const release = {
+  buckets: {
+    // Private: only the functions' own key and vended keys reach it.
+    [LAKEHOUSE_BUCKET]: {},
+  },
+
+  functions: {
+    headwaters: {
+      name: "headwaters (OpenLineage)",
+      source: "crates/headwaters-neon/function/dist",
+      bundler: "none",
+    },
+    authz: {
+      // The Cedar policy decision point the other functions ask
+      // (crates/authz-neon). No secret here: each calling service's
+      // AUTHZ_TOKEN_<SERVICE> is set once per branch on Neon
+      // (docs/deployment.md, "Secrets"); with none set, it answers every
+      // request with a 401.
+      name: "authz (Cedar PDP)",
+      source: "crates/authz-neon/function/dist",
+      bundler: "none",
+    },
+    workgraph: {
+      // The factory's work-graph MCP server for agents (crates/workgraph-neon,
+      // docs/factory/workgraph-mcp.md "Hosted"), in the branch's `workgraph`
+      // database.
+      //
+      // Callers authenticate like unitycatalog's: the branch's Neon Auth (an
+      // OAuth access token for the `workgraph` resource, or a web session
+      // token) or a service account's `olk_` API key (the agents, through a
+      // gateway). Users and keys are read from `neondb`. What each principal
+      // may do is FACTORY_MCP_PRINCIPALS, and the people who get MCP Apps are
+      // FACTORY_MCP_APP_PRINCIPALS: per branch, set on Neon, never here
+      // (docs/deployment.md, "Secrets"); without them, every caller is a
+      // 403. FACTORY_MCP_APP_TOKENS, the desktop's apps token, is interim,
+      // until the desktop signs in to Neon Auth.
+      name: "workgraph (factory MCP)",
+      source: "crates/workgraph-neon/function/dist",
+      bundler: "none",
+      env: {
+        WORKGRAPH_RESOURCE: TENANT.resources.workgraph,
+      },
+    },
+    unitycatalog: {
+      name: "Unity Catalog",
+      source: "crates/unitycatalog-neon/function/dist",
+      bundler: "none",
+      env: {
+        // No secret here: the key-encryption key (`openssl rand -base64 32`)
+        // is UC_SERVER_KEK, set once per branch on Neon. Child branches copy
+        // it with the function. The catalog lives in the branch's
+        // `unitycatalog` database (crates/unitycatalog-neon/README.md).
+        //
+        // Callers authenticate with the branch's Neon Auth (an OAuth access
+        // token for the `unitycatalog` resource, or a web session token) or an
+        // `olk_` API key from `authz.api_keys` (docs/auth.md). Admin and ban
+        // status come from `neon_auth."user"`. Those tables are in `neondb`,
+        // so `database-url` names the branch's own DATABASE_URL: the addon
+        // points only the catalog's backend at `unitycatalog`, never the
+        // variable. The function connects as `neondb_owner` until the
+        // least-privilege role (#26).
+        //
+        // The `authz` function decides every request (policies in
+        // crates/authz-neon/function/policies/unitycatalog.cedar). AUTHZ_URL
+        // is that branch's own `authz`, which function/index.ts derives from
+        // the request's host unless it is set; AUTHZ_TOKEN_UNITYCATALOG is a
+        // secret, the same value on both functions (docs/deployment.md).
+        //
+        // With vending on (staging and previews, `vending` above, which
+        // `deployment` applies; the release ships it off), it also
+        // vends Neon storage keys to callers holding EXTERNAL USE (or on
+        // trusted compute, `TENANT.trustedCompute`), with
+        // NEON_API_KEY, a project-scoped Neon API key set once per branch
+        // like the KEK (docs/deployment.md, "Secrets").
+        UC_SERVER_CONFIG_YAML: unityCatalogConfig(vending(undefined)),
+      },
+    },
+  },
+
+  triggers: {
+    // Folds what an evicted isolate left unprojected (headwaters ADR 0016).
+    // A cadence under Neon's 5 min scale-to-zero window keeps the branch
+    // compute awake; see crates/headwaters-neon/README.md, "Choosing the
+    // cadence".
+    "headwaters-projection": {
+      type: "schedule",
+      function: "headwaters",
+      cron: "*/10 * * * *",
+      functionPath: "/internal/projection/run",
+    },
+  },
+} satisfies Release;
+
+/** What `luminescent auth-setup` makes true on a branch's Neon Auth (crates/migrate/src/auth_setup.rs). */
+export interface AuthSetup {
+  /** `Tenant.resources`: every deployed function needs one, except `INTERNAL_FUNCTIONS`. */
+  resources: Record<string, string>;
+  /** Origins Neon Auth may redirect to: the web app and its login and consent pages. */
+  trustedDomains: string[];
+  /**
+   * The OAuth server for the CLI, MCP and partner apps. It can only be enabled
+   * with a login and a consent page to send users to: the web app's pages for
+   * this branch (apps/web, docs/web.md).
+   */
+  oauthServer?: { loginPage: string; consentPage: string; mcpResource?: string };
+  /**
+   * The public client the CLI signs in with: authorization code + PKCE with a
+   * loopback redirect, which has to match exactly, port included. Created once
+   * the OAuth server is on; child branches inherit it, client id included.
+   */
+  cliClient: { name: string; redirectUris: string[] };
+}
+
+/**
+ * Where the web app serves a branch's auth pages: `/a/` + its Auth URL
+ * without the scheme (`/a/<auth-host>/<db>/auth`), so one deployment serves
+ * every branch, of any project, in any region (docs/web.md).
+ */
+export function authPages(webOrigin: string, authUrl: string): string {
+  const url = new URL(authUrl);
+  const path = url.pathname.replace(/\/+$/, "");
+  if (url.protocol !== "https:" || url.port || !/^\/[A-Za-z0-9_-]+\/auth$/.test(path)) {
+    throw new Error(`not a Neon Auth URL: ${authUrl}`);
+  }
+  return `${webOrigin.replace(/\/+$/, "")}/a/${url.host}${path}`;
+}
+
+/** `authUrl` is the branch's Neon Auth URL (`neon neon-auth status`'s `base_url`). */
+export function authSetup(
+  branch: { name: string; isDefault: boolean; authUrl: string },
+  tenant: Tenant = TENANT,
+): AuthSetup {
+  const pages = authPages(tenant.webOrigin, branch.authUrl);
+  return {
+    resources: tenant.resources,
+    trustedDomains: [tenant.webOrigin],
+    oauthServer: { loginPage: `${pages}/sign-in`, consentPage: `${pages}/consent` },
+    cliClient: tenant.cliClient,
+  };
+}
+
+/** `.luminescent/lakehouse.ts`'s default export, of what `deployment` reads. */
+export interface Lakehouse {
+  functions: Record<string, { env?: Record<string, string>; [key: string]: unknown }>;
+  [key: string]: unknown;
+}
+
+/**
+ * This repository's neon.ts: the release `luminescent fetch` rendered, plus
+ * the one thing luminescent.toml can't say, Unity Catalog's credential
+ * vending on the branch being deployed (`vending`).
+ */
+export function deployment(lakehouse: Lakehouse, branchName: string | undefined) {
+  const uc = lakehouse.functions.unitycatalog;
+  return {
+    auth: true,
+    ...lakehouse,
+    functions: {
+      ...lakehouse.functions,
+      ...(uc
+        ? {
+            unitycatalog: {
+              ...uc,
+              env: { ...uc.env, UC_SERVER_CONFIG_YAML: unityCatalogConfig(vending(branchName)) },
+            },
+          }
+        : {}),
+    },
+  };
+}

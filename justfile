@@ -153,13 +153,14 @@ cli-archive version target:
     rm -rf "$out/$name"
     echo "→ $out/$name.tar.gz"
 
-# A release's assets (docs/deployment.md, "Release assets"): each neon.ts
-# function's zipped dist/, as `just build` left it (CI: the bundles that
-# staged), the web tarball, manifest.json and SHA256SUMS, next to any CLI
-# tarballs `cli-archive` already put there.
+# A release's function zips: each release.ts function's dist/, as `just build`
+# left it (CI: the bundles that staged), as `<fn>-<version>-linux-arm64.zip` in
+# target/release-assets/. With `bun scripts/manifest.ts <version>
+# target/release-assets` after it, that's what `luminescent deploy --assets`
+# deploys (neon-deploy.yml, `just deploy`).
 #
-# assemble a release's assets in target/release-assets/
-release-assets version:
+# zip the built functions as a release's assets in target/release-assets/
+release-functions version:
     #!/usr/bin/env bash
     set -euo pipefail
     out=target/release-assets
@@ -178,24 +179,44 @@ release-assets version:
             (cd "$FN_DIR/dist" && zip -9 -q -r "$zip" .)
         )
     done
-    just web-bundle {{ version }}
-    bun scripts/manifest.ts {{ version }} "$out"
 
-# Every function in neon.ts, with its triggers and branch tuning, onto one Neon
-# branch, after migrating it (scripts/migrate.sh), then its Neon Auth settings
-# (scripts/auth-setup.ts).
-# CI deploys preview, staging and production this way; see docs/deployment.md.
-# Prompts before touching a protected branch (production).
+# A release's assets (docs/deployment.md, "Release assets"): the function zips
+# (`release-functions`), the web tarball, manifest.json and SHA256SUMS, next to
+# any CLI tarballs `cli-archive` already put there.
 #
-# build the bundles neon.ts deploys and apply neon.ts to a Neon branch (needs `bun install`, `neon login`)
+# assemble a release's assets in target/release-assets/
+release-assets version:
+    just release-functions {{ version }}
+    just web-bundle {{ version }}
+    bun scripts/manifest.ts {{ version }} target/release-assets
+
+# The release built from this checkout onto one Neon branch, through the
+# `luminescent` CLI as CI deploys it (neon-deploy.yml; docs/deployment.md):
+# build every function, zip them with a manifest of this commit, then
+# `luminescent deploy --release <version> --assets` (fetch, create the branch if
+# missing, migrate, `neon deploy`, Neon Auth, secrets, /health), then register
+# its storage. Asks before the project's default branch (production), which
+# luminescent.toml marks protected.
+#
+# build this checkout's release and deploy it to a Neon branch (needs `bun install`, `neon login`)
 deploy branch:
     #!/usr/bin/env bash
     set -euo pipefail
+    if bunx neon branches get {{ quote(branch) }} --project-id {{ quote(neon_project) }} -o json 2>/dev/null | jq -e '.default // .branch.default' >/dev/null; then
+        read -r -p "{{ branch }} is the project's default (production) branch; deploy to it? [y/N] " ok
+        [ "$ok" = y ] || exit 1
+    fi
     for fn in $(node scripts/deployed.mjs); do just build "$fn"; done
-    scripts/migrate.sh {{ branch }}
-    LUMINESCENT_NEON_BRANCH={{ branch }} bunx neon deploy --branch {{ branch }} --no-env-pull
-    bun scripts/auth-setup.ts {{ branch }}
-    bun scripts/storage-seed.ts {{ branch }}
+    version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "luminescent-lakehouse") | .version')
+    rm -f target/release-assets/*-linux-arm64.zip
+    just release-functions "$version"
+    bun scripts/manifest.ts "$version" target/release-assets
+    # Offline: with DATABASE_URL set, sqlx's macros (mangrove's) would check
+    # their queries against a branch at compile time.
+    SQLX_OFFLINE=true cargo run -q -p luminescent-migrate --bin luminescent -- \
+        deploy {{ quote(branch) }} --project-id {{ quote(neon_project) }} \
+        --release "$version" --assets target/release-assets
+    bun scripts/storage-seed.ts {{ quote(branch) }}
 
 # Against the local test Postgres (`pg-up`), one database per test.
 #
@@ -218,7 +239,7 @@ migrate fn branch="":
         [ -n "{{ branch }}" ] || { echo "error: pass a Neon branch or set DATABASE_URL_UNPOOLED" >&2; exit 1; }
         url=$(bunx neon connection-string "{{ branch }}" --database-name neondb)
     fi
-    DATABASE_URL="$url" cargo run -p luminescent-migrate --bin luminescent-migrate -- {{ fn }}
+    DATABASE_URL="$url" cargo run -p luminescent-migrate --bin luminescent -- migrate-service {{ fn }}
 
 # Service accounts, API keys, GitHub Actions trust, groups and grants; see
 # docs/auth.md. Over the branch's direct connection string, like `migrate`, in
@@ -284,7 +305,7 @@ web-bundle version="dev":
     rm -rf "$out/$name"
     echo "→ $out/$name.tar.gz"
 
-# test the deploy tooling: neon.ts's Neon Auth settings, the release manifest
+# test the deploy tooling: release.ts and its Neon Auth settings, luminescent.toml, the release manifest
 tooling-test:
     bun test ./scripts
 

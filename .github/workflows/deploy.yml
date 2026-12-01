@@ -91,8 +91,9 @@ jobs:
     secrets:
       NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
 
-  # The release's CLI (`just cli-archive`): luminescent-migrate and
-  # luminescent-admin, built from the released commit, for each target.
+  # The release's CLI (`just cli-archive`): luminescent and its aliases
+  # luminescent-migrate and luminescent-admin, built from the released commit,
+  # for each target. The deploy action (deploy/action.yml) installs it.
   cli:
     name: cli (${{ matrix.target }})
     needs: release

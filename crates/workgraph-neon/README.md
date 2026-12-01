@@ -35,7 +35,7 @@ unzipped), with olai-auth (its JWKS client) and plan review's view
 
 olai-store's Postgres tables (`objects`, `associations`) and its migration
 ledger are unqualified, so the work graph gets a `workgraph` database on the
-branch, as Unity Catalog gets `unitycatalog`. `scripts/migrate.sh` creates it
+branch, as Unity Catalog gets `unitycatalog`. `luminescent migrate` creates it
 when it's missing and migrates it before each deploy. The addon points
 `DATABASE_URL` (pooled, for requests) and `DATABASE_URL_UNPOOLED` (direct, for
 the startup schema check) at it. `WORKGRAPH_NEON_DATABASE` names another one.
@@ -46,7 +46,7 @@ the startup schema check) at it. `WORKGRAPH_NEON_DATABASE` names another one.
 |---|---|
 | `DATABASE_URL`, `DATABASE_URL_UNPOOLED` | Set by Neon for the branch. The users and keys are read from `DATABASE_URL`'s own database (`neondb`) |
 | `NEON_AUTH_BASE_URL`, `NEON_AUTH_JWKS_URL` | Set by Neon for a branch with Neon Auth: the issuer of the tokens accepted |
-| `WORKGRAPH_RESOURCE` | `neon.ts` (`TENANT.resources.workgraph`): the OAuth resource, the access tokens' audience |
+| `WORKGRAPH_RESOURCE` | `release.ts` (`TENANT.resources.workgraph`): the OAuth resource, the access tokens' audience |
 | `FACTORY_MCP_ROLES` | Per branch. The named roles, `NAME=POLICY;…`, which `GET /roles` publishes |
 | `FACTORY_MCP_PRINCIPALS` | Per branch. The role of each principal or group, `SUBJECT=ROLE;…` (or `SUBJECT=ROLE:POLICY`) |
 | `FACTORY_MCP_APP_PRINCIPALS` | Per branch. The people (`user:<id>;…`) who get MCP Apps |

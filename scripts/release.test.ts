@@ -1,7 +1,35 @@
-// neon.ts's Neon Auth settings: `bun test ./scripts` (`just tooling-test`).
+// release.ts (what a release ships, and this repository's deployment of it)
+// and luminescent.toml: `bun test ./scripts` (`just tooling-test`).
 
 import { describe, expect, test } from "bun:test";
-import config, { authPages, authSetup, TENANT, type Tenant, unityCatalogConfig, vending } from "../neon.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  authPages,
+  authSetup,
+  deployment,
+  type Lakehouse,
+  release,
+  TENANT,
+  type Tenant,
+  unityCatalogConfig,
+  vending,
+} from "../release.ts";
+
+/** A `.luminescent/lakehouse.ts` as `luminescent fetch` renders it. */
+const lakehouse = (): Lakehouse => ({
+  functions: {
+    headwaters: { name: "headwaters (OpenLineage)", source: ".luminescent/v1.2.3/dist/headwaters", bundler: "none", env: {} },
+    unitycatalog: {
+      source: ".luminescent/v1.2.3/dist/unitycatalog",
+      bundler: "none",
+      env: { EXTRA: "1", UC_SERVER_CONFIG_YAML: unityCatalogConfig(vending(undefined)) },
+    },
+  },
+  triggers: {},
+  buckets: { lakehouse: {} },
+  branch: () => ({}),
+});
 
 const AUTH_URL = "https://ep-cool-darkness-a1b2c3d4.neonauth.c-7.eu-central-1.aws.neon.tech/neondb/auth";
 const PAGES =
@@ -54,7 +82,7 @@ describe("authSetup", () => {
 });
 
 describe("unitycatalog", () => {
-  const yaml = config.functions?.unitycatalog?.env?.UC_SERVER_CONFIG_YAML ?? "";
+  const yaml = release.functions.unitycatalog.env.UC_SERVER_CONFIG_YAML;
 
   test("authenticates callers for its own OAuth resource", () => {
     const resource = JSON.stringify(TENANT.resources.unitycatalog);
@@ -99,14 +127,30 @@ describe("vending", () => {
     expect(yaml).toContain("managed_storage_root_credential: neon");
   });
 
-  test("the deployed document follows LUMINESCENT_NEON_BRANCH, off when unset", () => {
-    const yaml = config.functions?.unitycatalog?.env?.UC_SERVER_CONFIG_YAML ?? "";
-    expect(yaml).toBe(unityCatalogConfig(vending(process.env.LUMINESCENT_NEON_BRANCH)));
-    if (!process.env.LUMINESCENT_NEON_BRANCH) expect(yaml).toContain("enabled: false");
+  test("the release ships it off; the deployment turns it on per branch", () => {
+    expect(release.functions.unitycatalog.env.UC_SERVER_CONFIG_YAML).toContain("enabled: false");
+    for (const name of ["staging", "preview/pr-1", "main", undefined]) {
+      const uc = deployment(lakehouse(), name).functions.unitycatalog;
+      expect(uc?.env?.UC_SERVER_CONFIG_YAML).toBe(unityCatalogConfig(vending(name)));
+      // The rest of the function, and its other env, is the release's.
+      expect(uc?.source).toBe(".luminescent/v1.2.3/dist/unitycatalog");
+      expect(uc?.env?.EXTRA).toBe("1");
+    }
+  });
+
+  test("the deployment is the release, with Neon Auth on", () => {
+    const d = deployment(lakehouse(), "staging");
+    expect(d.auth).toBe(true);
+    expect(d.buckets).toEqual({ lakehouse: {} });
+    expect(Object.keys(d.functions)).toEqual(["headwaters", "unitycatalog"]);
+    expect(d.functions.headwaters).toEqual(lakehouse().functions.headwaters);
+    // No unitycatalog, nothing to tune.
+    const { unitycatalog: _, ...rest } = lakehouse().functions;
+    expect(deployment({ ...lakehouse(), functions: rest }, "staging").functions).toEqual(rest);
   });
 
   test("the bucket the managed root names is declared", () => {
-    expect(Object.keys(config.buckets ?? {})).toContain("lakehouse");
+    expect(Object.keys(release.buckets)).toContain("lakehouse");
   });
 });
 
@@ -162,5 +206,28 @@ describe("trusted compute", () => {
       theirs({ issuers: [{ issuer, jwksUrl: `${issuer}/keys` }], compute: [] }),
     );
     expect(olai(yaml)["trusted-compute"]).toEqual({ issuers: [{ issuer, "jwks-url": `${issuer}/keys` }], compute: [] });
+  });
+});
+
+describe("luminescent.toml", () => {
+  const toml = Bun.TOML.parse(readFileSync(join(import.meta.dir, "..", "luminescent.toml"), "utf8")) as {
+    functions?: string[];
+    neon?: { project_id?: string };
+    web: { origin: string };
+    auth?: { cli_client?: unknown };
+  };
+
+  test("deploys every function the release ships", () => {
+    expect(toml.functions?.toSorted()).toEqual(Object.keys(release.functions).toSorted());
+  });
+
+  test("names this lakehouse's project and web origin", () => {
+    expect(toml.neon?.project_id).toBe(TENANT.neonProjectId);
+    expect(toml.web.origin).toBe(TENANT.webOrigin);
+  });
+
+  test("leaves the CLI client at the CLI's default, which is TENANT's", () => {
+    expect(toml.auth?.cli_client).toBeUndefined();
+    expect(TENANT.cliClient).toEqual({ name: "luminescent CLI", redirectUris: ["http://127.0.0.1:8765/callback"] });
   });
 });

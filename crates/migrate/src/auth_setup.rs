@@ -1,6 +1,6 @@
 //! `luminescent auth-setup <branch>`: reconcile a branch's Neon Auth with
-//! luminescent.toml and the release's manifest; the port of
-//! `scripts/auth-setup.ts`. neon.ts can only switch Neon Auth on (`auth:
+//! luminescent.toml and the release's manifest (it replaced
+//! `scripts/auth-setup.ts`). neon.ts can only switch Neon Auth on (`auth:
 //! true`), so this runs after every `neon deploy`. It sets:
 //!
 //! - the OAuth server's protected resources: one per deployed function with an

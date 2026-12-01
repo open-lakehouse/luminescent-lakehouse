@@ -1,4 +1,4 @@
-//! `.luminescent/lakehouse.ts`: the release's functions and triggers, and the
+//! `.luminescent/lakehouse.ts`: the release's functions, triggers and buckets, and the
 //! `[[branches]]` policy, as `@neon/config` takes them. The deploy repo's
 //! neon.ts spreads it (`defineConfig({ auth: true, ...lakehouse })`) and keeps
 //! anything of its own; upgrading is a pin bump and `luminescent fetch`.
@@ -85,6 +85,9 @@ export const functions = {functions};
 /** The release's triggers, for the functions above. */
 export const triggers = {triggers};
 
+/** The buckets the release's functions need. */
+export const buckets = {buckets};
+
 /** luminescent.toml's `[[branches]]`, first match wins (`pattern: null`: the default branch). */
 const rules = {rules};
 
@@ -96,12 +99,13 @@ export function branch(b: {{ name: string; isDefault: boolean }}) {{
   return {{}};
 }}
 
-export default {{ functions, triggers, branch }};
+export default {{ functions, triggers, buckets, branch }};
 "#,
         version = manifest.version,
         release = Value::from(manifest.version.clone()),
         functions = pretty(&Value::Object(functions)),
         triggers = pretty(&Value::Object(triggers)),
+        buckets = pretty(&json!(manifest.buckets)),
         rules = pretty(&Value::Array(rules)),
     ))
 }
@@ -166,6 +170,27 @@ compute = { min_cu = 0.25, max_cu = 1, suspend_timeout = "5m" }
         assert!(!out.contains("workgraph"));
         assert!(out.contains("from luminescent.toml"));
         assert!(out.contains("headwaters-projection"));
+        // v0.0.6 has no buckets.
+        assert!(out.contains("export const buckets = {};"));
+    }
+
+    #[test]
+    fn renders_the_buckets() {
+        let mut manifest = Manifest::parse(V006).unwrap();
+        manifest
+            .buckets
+            .insert("lakehouse".into(), serde_json::json!({}));
+        let out = lakehouse_ts(
+            &manifest,
+            &config(),
+            &sources(&["authz", "headwaters", "unitycatalog"]),
+        )
+        .unwrap();
+        assert!(
+            out.contains("export const buckets = {\n  \"lakehouse\": {}\n};"),
+            "{out}"
+        );
+        assert!(out.contains("export default { functions, triggers, buckets, branch };"));
     }
 
     #[test]

@@ -110,7 +110,7 @@ pub fn init(root: &Path, options: &Options) -> anyhow::Result<Vec<PathBuf>> {
         (".gitignore", GITIGNORE.to_owned()),
         (
             ".github/workflows/deploy.yml",
-            WORKFLOW.replace("{{repository}}", DEFAULT_REPOSITORY),
+            workflow(config.release.version()),
         ),
     ];
     if !options.force {
@@ -137,6 +137,28 @@ pub fn init(root: &Path, options: &Options) -> anyhow::Result<Vec<PathBuf>> {
         written.push(PathBuf::from(path));
     }
     Ok(written)
+}
+
+/// The deploy workflow, on the deploy action of `release`.
+fn workflow(release: &str) -> String {
+    WORKFLOW
+        .replace("{{repository}}", DEFAULT_REPOSITORY)
+        .replace("{{action_ref}}", &action_ref(release, crate::COMMIT))
+        .replace("{{release}}", &format!("v{release}"))
+}
+
+/// The ref of `<repository>/deploy` for `release`: the commit this CLI was
+/// built from when it is that release's (a release's CLI is built from its
+/// tagged commit), pinned by hash as zizmor asks; else the tag.
+fn action_ref(release: &str, commit: &str) -> String {
+    if release == crate::RELEASE
+        && commit.len() == 40
+        && commit.chars().all(|c| c.is_ascii_hexdigit())
+    {
+        format!("{commit} # v{release}")
+    } else {
+        format!("v{release}")
+    }
 }
 
 /// An npm package name from a directory name.
@@ -195,8 +217,11 @@ mod tests {
         let gitignore = std::fs::read_to_string(root.join(".gitignore")).unwrap();
         assert!(gitignore.lines().any(|l| l == ".luminescent/"));
         let workflow = std::fs::read_to_string(root.join(".github/workflows/deploy.yml")).unwrap();
-        assert!(!workflow.contains("{{repository}}"));
-        assert!(workflow.contains("luminescent deploy"));
+        for placeholder in ["{{repository}}", "{{action_ref}}", "{{release}}"] {
+            assert!(!workflow.contains(placeholder), "{workflow}");
+        }
+        assert!(workflow.contains(&format!("uses: {DEFAULT_REPOSITORY}/deploy@")));
+        assert!(workflow.contains("NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}"));
 
         let e = init(&root, &options).unwrap_err();
         assert!(e.to_string().contains("--force"), "{e}");
@@ -210,6 +235,21 @@ mod tests {
         )
         .unwrap();
         assert_eq!(Config::load(&root).unwrap().release.version(), "0.0.6");
+    }
+
+    #[test]
+    fn pins_the_action_by_the_release_commit() {
+        let sha = "37d3ecccceda0968a1e2a1b2ad78324c33e9707a";
+        assert_eq!(
+            action_ref(crate::RELEASE, sha),
+            format!("{sha} # v{}", crate::RELEASE)
+        );
+        // Another release than this CLI's, or a build without git: the tag.
+        assert_eq!(action_ref("0.0.1", sha), "v0.0.1");
+        assert_eq!(
+            action_ref(crate::RELEASE, ""),
+            format!("v{}", crate::RELEASE)
+        );
     }
 
     #[test]

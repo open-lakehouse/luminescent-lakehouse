@@ -96,7 +96,7 @@ export async function standIns(decide) {
 }
 
 /**
- * neon.ts's document (`unityCatalogConfig`), with `head` lines first (e.g. a
+ * release.ts's document (`unityCatalogConfig`), with `head` lines first (e.g. a
  * managed storage root) and `vending` lines (under `vending.neon`) last; and
  * no decision cache, so each test sees the stand-in's answer.
  */

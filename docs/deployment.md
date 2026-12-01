@@ -10,36 +10,58 @@ deploy to one never touches another.
 | Staging | `staging`, off production | [`deploy.yml`](../.github/workflows/deploy.yml) | every push to `main` |
 | Production | the project's default branch (protected) | [`production.yml`](../.github/workflows/production.yml) | each release (merging the release PR), or a manual run on `main`; approved in the `production` environment either way |
 
-[`neon.ts`](../neon.ts) says what each branch runs: the functions, their
-triggers and the per-branch tuning (preview branches get a small compute and a
-7 day TTL; production is protected). All three workflows call
+This repository deploys itself the way any deploy repository does, through
+the `luminescent` CLI ([Deploying from your own
+repository](#deploying-from-your-own-repository)). [`release.ts`](../release.ts)
+says what a release ships: the functions, their env and triggers, the buckets,
+and `TENANT` (OAuth resources, web origin, project).
+[`luminescent.toml`](../luminescent.toml) is our deployment of it: the
+functions, the web origin, the project, and the branch policy as `[[branches]]`
+rules (production protected; `staging` off production; `preview/*` off
+staging, with a 7 day TTL, a small compute, and a reset of a legacy `authz`).
+[`neon.ts`](../neon.ts) spreads the `.luminescent/lakehouse.ts` the CLI renders
+from the release, plus the one thing luminescent.toml can't say: Unity
+Catalog's credential vending on the branch being deployed (`deployment` in
+release.ts).
+
+All three workflows call
 [`neon-deploy.yml`](../.github/workflows/neon-deploy.yml), which:
 
-1. builds the linux-arm64 bundle of every function in `neon.ts`;
-2. creates the Neon branch if it doesn't exist yet;
-3. migrates the branch ([`scripts/migrate.sh`](../scripts/migrate.sh), over its
-   direct connection string, looked up at run time), then runs `neon deploy`,
-   which deploys the functions and triggers;
-4. applies the branch's Neon Auth settings
-   ([`scripts/auth-setup.ts`](../scripts/auth-setup.ts); see [auth.md](auth.md));
-5. checks `GET /health` on each deployed function. The handler starts the
-   service, and checks its schema, before it answers, so a failed start fails
-   the deploy;
-6. where Unity Catalog vends Neon storage keys (staging and previews, `vending`
-   in `neon.ts`), registers the branch's storage with it
+1. builds the linux-arm64 bundle of every function in `release.ts`;
+2. builds `luminescent` from the same commit, zips the bundles and writes a
+   `manifest.json` of this commit (`just release-functions` + `bun
+   scripts/manifest.ts`), the release's own assets but the web tarball. The
+   CLI refuses to migrate with a build from another commit than the manifest's;
+3. runs `luminescent deploy <branch> --release <version> --assets
+   target/release-assets`, the path a deploy repository takes but the
+   download. It checks each zip against `SHA256SUMS` and the manifest and
+   unpacks it, creates the branch from its rule's `parent` when missing,
+   enables Neon Auth, migrates the branch (`authz` first, over its direct
+   connection string), runs `neon deploy --update-existing` (with
+   `--allow-protected` on production), reconciles Neon Auth (see
+   [auth.md](auth.md)), reports missing secrets, and checks `GET /health` on
+   each function. The handler starts the service, and checks its schema,
+   before it answers, so a failed start fails the deploy;
+4. on previews, sets the preview's own vending key ([The vending
+   key](#the-vending-key));
+5. where Unity Catalog vends Neon storage keys (staging and previews, `vending`
+   in `release.ts`), registers the branch's storage with it
    ([`scripts/storage-seed.ts`](../scripts/storage-seed.ts)): the `neon`
    credential, pointed at this branch, and the `lakehouse` external location
-   over the bucket `neon.ts` declares. See [Storage](#storage).
+   over the bucket `release.ts` declares. See [Storage](#storage).
 
 The deploy job runs in the matching GitHub environment, so each PR and commit
 links to its deployment. On previews, `preview.yml`'s `e2e` job then runs an
 OAuth sign-in through the web app's pages for the branch, with a throwaway user
-it deletes afterwards ([web.md](web.md#end-to-end-test)).
+it deletes afterwards ([web.md](web.md#end-to-end-test)). Its `action` job
+then deploys the same release to the preview again through the reusable action
+([Using the action](#using-the-action)), with a CLI tarball built from the PR
+(`just cli-archive`), and checks that the second deploy changes nothing.
 
 ## Releases
 
 A release is a version of what is deployed: the functions, their migrations,
-`neon.ts` and the web app's pages. [release-plz](https://release-plz.dev)
+`release.ts` and the web app's pages. [release-plz](https://release-plz.dev)
 ([`release-plz.toml`](../release-plz.toml)) versions it through
 `luminescent-lakehouse`, a placeholder package in the root
 [`Cargo.toml`](../Cargo.toml) whose `include` lists the files no crate owns.
@@ -78,7 +100,7 @@ from another repository and another Neon account
 
 | Asset | What |
 |---|---|
-| `<fn>-<version>-linux-arm64.zip` | Each `neon.ts` function's `dist/`: the bundle that staged in the same run, as `neon deploy` ships it (unbundled) |
+| `<fn>-<version>-linux-arm64.zip` | Each `release.ts` function's `dist/`: the bundle that staged in the same run, as `neon deploy` ships it (unbundled) |
 | `luminescent-<version>-<target>.tar.gz` | The [`luminescent` CLI](#deploying-from-your-own-repository), and its aliases `luminescent-migrate` and `luminescent-admin`, for `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` (glibc 2.28 or newer) and `aarch64-apple-darwin`. The migrations are embedded, so they apply the schema the release's functions check. `luminescent --version` names the release (`v<version>`) |
 | `luminescent-web-<version>.tar.gz` | The self-hostable auth pages ([web.md](web.md#self-hosting)) |
 | `manifest.json` | Per function: its asset and sha256, `env`, secrets, database, whether it migrates, OAuth resource and triggers; the CLI tarballs by target; the web tarball; the upstream pins and the commit |
@@ -88,7 +110,7 @@ Every asset has a build provenance attestation:
 `gh attestation verify <file> --repo open-lakehouse/luminescent-lakehouse`.
 
 The manifest takes each fact from one place: the functions, their `env` and
-triggers from `neon.ts`, the OAuth resources from `TENANT.resources`, and
+triggers from `release.ts`, the OAuth resources from `TENANT.resources`, and
 `SECRETS`, `DATABASE` and `NEEDS_PG` from
 [`scripts/function.sh`](../scripts/function.sh). Its `schema` only changes
 for a change a reader has to handle. To assemble the assets locally, after
@@ -120,14 +142,17 @@ luminescent secrets check dev                  # then set what it lists
 |---|---|
 | `luminescent init` | Writes `luminescent.toml` (pinned to the CLI's release), a starter `neon.ts`, `package.json` (`neon`, `@neon/config`), `.gitignore` and `.github/workflows/deploy.yml`. Refuses to overwrite without `--force` |
 | `luminescent fetch` | Downloads the pinned release's `manifest.json`, `SHA256SUMS` and function zips into `.luminescent/v<version>/` (gitignored). It checks each zip against `SHA256SUMS` and the manifest, unpacks it, and writes `.luminescent/lakehouse.ts`. A zip already unpacked isn't fetched again. `--assets <dir>` reads a release's assets from a directory (`just release-assets`), `--bundles <dir>` takes locally built `dist/`s (`<dir>/<fn>/index.mjs`) |
-| `luminescent migrate <branch>` | `authz`, then the schema of each deployed function that has one, over the branch's direct connection string, creating a function's database when missing (the port of `scripts/migrate.sh`) |
-| `luminescent auth-setup <branch>` | The branch's Neon Auth: OAuth resources, trusted domains, the OAuth server with the web origin's pages, the CLI's client (the port of `scripts/auth-setup.ts`). A second run changes nothing |
+| `luminescent migrate <branch>` | `authz`, then the schema of each deployed function that has one, over the branch's direct connection string, creating a function's database when missing |
+| `luminescent auth-setup <branch>` | The branch's Neon Auth: OAuth resources, trusted domains, the OAuth server with the web origin's pages, the CLI's client. A second run changes nothing |
 | `luminescent secrets check <branch>` | The manifest's secrets the deployed functions lack, with the command that sets each; exits 1 when a required one is missing |
-| `luminescent deploy <branch>` | `fetch`, the branch created when missing (from its rule's `parent`, `--parent`, or the default branch), Neon Auth enabled when the branch has none (before `migrate`, which grants the PDP read access to Neon Auth's users), `migrate`, `neon deploy --update-existing` (`--allow-protected` for a protected rule), `auth-setup`, `secrets check` (a warning), and `GET /health` on each function |
+| `luminescent deploy <branch>` | `fetch`, the branch created when missing (from its rule's `parent`, `--parent`, or the default branch), Neon Auth enabled when the branch has none (before `migrate`, which grants the PDP read access to Neon Auth's users), `migrate`, `neon deploy --update-existing` (`--allow-protected` for a protected rule, or with `--allow-protected`), `auth-setup`, `secrets check` (a warning), and `GET /health` on each function |
 | `luminescent admin …` | The branch's `authz` data over `DATABASE_URL`; the same as `luminescent-admin` ([auth.md](auth.md)) |
 | `luminescent migrate-service <fn>` | One service's migrations over `DATABASE_URL`; the same as `luminescent-migrate <fn>` |
 
-`-C <dir>` runs any of them on another directory. The Neon project is
+`-C <dir>` runs any of them on another directory, and `--release <version>`
+(`fetch` and the branch commands) deploys another release than
+luminescent.toml pins, e.g. one from `--assets`, as this repository's CI
+deploys the release built from its commit. The Neon project is
 `--project-id`, `neon.project_id` or `NEON_PROJECT_ID`, in that order. The CLI
 drives Neon through the repository's own `neon` (`node_modules/.bin/neon`), or
 the one on `PATH` or `NEON_CLI`.
@@ -141,7 +166,9 @@ release's). To deploy a release with a development build anyway, point
 runs the migrations.
 
 `.luminescent/lakehouse.ts` holds the release's functions (with `source`
-pointing at the unpacked `dist/`s), its triggers, and a `branch` hook built
+pointing at the unpacked `dist/`s), its triggers, the buckets its functions
+need (`buckets` in the manifest, from v0.0.7; Unity Catalog's managed storage
+is on `lakehouse`), and a `branch` hook built
 from `[[branches]]`. The starter `neon.ts` spreads it:
 
 ```ts
@@ -210,6 +237,44 @@ JavaScript they serve. With the shared origin, that is ours; self-host the
 release's `luminescent-web` tarball to avoid both
 ([web.md](web.md#self-hosting)).
 
+### Using the action
+
+`luminescent init` writes a workflow that runs the deploy action of the release
+it pins, by its commit:
+
+```yaml
+- uses: actions/checkout@<sha>
+  with: { persist-credentials: false }
+- uses: open-lakehouse/luminescent-lakehouse/deploy@<release commit> # v<version>
+  with:
+    branch: main
+  env:
+    NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+    NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
+```
+
+[`deploy/action.yml`](../deploy/action.yml) installs Node, bun and the
+repository's npm dependencies (`bun.lock`, `package-lock.json` or
+`package.json`, scripts off), downloads the release's
+`luminescent-<version>-<target>.tar.gz` and checks it against the release's
+`SHA256SUMS`, then runs `luminescent deploy`. NEON_API_KEY and NEON_PROJECT_ID
+are the secret and variable the Neon GitHub integration sets.
+
+| Input | |
+|---|---|
+| `branch` | The Neon branch, created when missing (required) |
+| `parent` | The branch a missing one is created from, over its rule's |
+| `allow-protected` | `--allow-protected` where no rule marks the branch `protected` (`false`) |
+| `version` | The release to install and deploy; luminescent.toml's `release.version` by default |
+| `working-directory` | The deploy repository (`.`) |
+| `assets` | A release-assets directory in place of the GitHub release (CLI tarball, `SHA256SUMS`, zips, manifest), for testing a release before it is out |
+| `install` | Install the npm dependencies (`true`) |
+| `repository` | Whose releases carry the CLI (`open-lakehouse/luminescent-lakehouse`) |
+
+Its outputs are `version`, `log` (the deploy's output as a file, without
+masked values) and `luminescent` (the installed binary, for later steps such
+as `secrets check`).
+
 ## Promoting to production by hand
 
 Run **production** from the Actions tab on `main`. It deploys the head of
@@ -239,10 +304,10 @@ broad, create a project-scoped key, store it under a different name in the
 three environments, and pass that to `neon-deploy.yml` instead.
 
 A function's own secrets stay on Neon. `neon deploy` only writes the `env` keys
-`neon.ts` declares and leaves the rest alone, so a secret is set once per
+`release.ts` declares and leaves the rest alone, so a secret is set once per
 branch, in the Neon Console or with
 `neon functions deploy <slug> --branch <branch> --src <dist> --no-bundle --env KEY=value`,
-and is never declared in `neon.ts` or stored in GitHub. headwaters needs none.
+and is never declared in `release.ts` or stored in GitHub. headwaters needs none.
 unitycatalog needs `UC_SERVER_KEK`, its key-encryption key, and
 `AUTHZ_TOKEN_UNITYCATALOG` (below); see
 [its README](../crates/unitycatalog-neon/README.md#secrets). Where it vends
@@ -289,7 +354,7 @@ shows the ids); the function stops accepting it within seconds. See
 
 Unity Catalog mints the storage keys it vends through Neon's API, with
 `NEON_API_KEY`, a **project-scoped** Neon API key, on the branches where
-vending is on (`vending` in `neon.ts`: staging and previews; production is off
+vending is on (`vending` in `release.ts`: staging and previews; production is off
 and holds no key). Without it there, the function refuses to start (503).
 
 Its blast radius is the whole project, far beyond storage. Neon has no
@@ -300,7 +365,7 @@ function and bucket, production's included. So:
 
 - it is never the GitHub integration's `NEON_API_KEY`, which is
   account-scoped and reaches every project;
-- it is a function secret, set once per branch, never in `neon.ts` or the
+- it is a function secret, set once per branch, never in `release.ts` or the
   function's logs;
 - each environment has its own, so one can be revoked alone:
   `luminescent-vending-staging` on staging, and
@@ -326,8 +391,12 @@ mints at once. Keys already vended stay valid until their TTL runs out
 ([auth.md](auth.md#credential-vending-on-neon)).
 
 authz, the Cedar policy decision point, takes one secret per service that asks
-it: `AUTHZ_TOKEN_UNITYCATALOG`, `AUTHZ_TOKEN_HEADWATERS` and
-`AUTHZ_TOKEN_OPENSHARING`. Generate each one with `openssl rand -base64 32`.
+it, `AUTHZ_TOKEN_<SERVICE>`; today only Unity Catalog asks, with
+`AUTHZ_TOKEN_UNITYCATALOG` (headwaters and opensharing have
+`AUTHZ_TOKEN_HEADWATERS` and `AUTHZ_TOKEN_OPENSHARING` reserved). The manifest
+lists a caller's token under authz only while the release ships that caller and
+it uses the token (`NAME@fn` in scripts/function.sh), so a deployment needs no
+`optional_secrets` for them. Generate each one with `openssl rand -base64 32`.
 Set it on the `authz` function, and the same value, under the same name, on
 that service's function: Unity Catalog reads `AUTHZ_TOKEN_UNITYCATALOG` as
 `policy.token` of its `authorizer` policy, and refuses to start (503) without
@@ -348,7 +417,7 @@ bunx neon functions deploy unitycatalog --branch <branch> \
 
 opensharing will need its own
 (`SHARING_SERVER_CONFIG_YAML`, `SHARING_PROVIDER_TOKEN`, its KEKs); set them on
-staging and production before adding it to `neon.ts`.
+staging and production before adding it to `release.ts`.
 
 A branch created from another copies the parent's functions, with their
 environment, so previews (and branches `trestle up --neon-branch new` creates)
@@ -357,10 +426,10 @@ the secret there by hand.
 
 ## Storage
 
-Every branch has a private `lakehouse` bucket (`buckets` in `neon.ts`), which
+Every branch has a private `lakehouse` bucket (`buckets` in `release.ts`), which
 `neon deploy` creates; a child branch inherits its parent's objects,
 copy-on-write. Unity Catalog's managed storage root is `s3://lakehouse/managed`,
-on the `neon` credential (both config, in `neon.ts`).
+on the `neon` credential (both config, in `release.ts`).
 
 Where vending is on, the deploy then registers the branch's storage through
 UC's API ([`scripts/storage-seed.ts`](../scripts/storage-seed.ts)):
@@ -382,14 +451,21 @@ Running it again changes nothing. By hand: `bun scripts/storage-seed.ts
 ```bash
 bun install
 bunx neon login
-just deploy <branch>        # e.g. a personal dev branch; asks before a protected one
+just deploy <branch>        # e.g. a personal dev branch; asks before production
 ```
+
+`just deploy` is what CI runs: it builds every function and the CLI from the
+checkout, then `luminescent deploy <branch> --release <version> --assets
+target/release-assets`, then registers the branch's storage. For one step at a
+time, `cargo run -p luminescent-migrate --bin luminescent -- migrate <branch>`
+(or `auth-setup`, `secrets check`) after a `fetch --release <version> --assets
+target/release-assets`.
 
 ## Adding a service
 
 Host it as a crate (see [AGENTS.md](../AGENTS.md)), make sure its handler
 serves `GET /health`, set its secrets on each branch, and add it to the
-`functions` of `neon.ts`, with its OAuth resource in `TENANT.resources` (or in
+`functions` of `release.ts`, with its OAuth resource in `TENANT.resources` (or in
 `INTERNAL_FUNCTIONS`, if only the other functions call it, like `authz`).
 The deploy workflows pick it up from there.
 

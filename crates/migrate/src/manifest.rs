@@ -28,15 +28,15 @@ pub struct Asset {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ManifestFunction {
-    /// Its display name in neon.ts.
+    /// Its display name in release.ts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// The zipped `dist/` that `neon deploy` ships, unbundled.
     pub asset: Asset,
-    /// Non-secret env, as the release's neon.ts deploys it.
+    /// Non-secret env, as the release's release.ts deploys it.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
-    /// Env vars set once per branch, never in neon.ts.
+    /// Env vars set once per branch, never in release.ts.
     #[serde(default)]
     pub secrets: Vec<String>,
     /// The database it lives in on the branch; created when missing.
@@ -47,7 +47,7 @@ pub struct ManifestFunction {
     /// OAuth resource (`authz`, which only the other functions call).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oauth_resource: Option<String>,
-    /// neon.ts's triggers that call it, by name.
+    /// release.ts's triggers that call it, by name.
     #[serde(default)]
     pub triggers: BTreeMap<String, serde_json::Value>,
 }
@@ -63,6 +63,11 @@ pub struct Manifest {
     #[serde(default)]
     pub upstreams: BTreeMap<String, serde_json::Value>,
     pub functions: BTreeMap<String, ManifestFunction>,
+    /// The buckets the functions need on every branch, by name, as
+    /// `@neon/config` declares them (Unity Catalog's managed storage). Absent
+    /// before v0.0.7.
+    #[serde(default)]
+    pub buckets: BTreeMap<String, serde_json::Value>,
     /// The CLI tarballs, by target.
     #[serde(default)]
     pub cli: BTreeMap<String, Asset>,

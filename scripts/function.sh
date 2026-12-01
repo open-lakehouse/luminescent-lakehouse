@@ -5,13 +5,15 @@
 #   LIB        its cdylib file stem
 #   PROFILE    the cargo profile of the deployable build (see Cargo.toml)
 #   NODE       the addon name `function/index.ts` loads from `native/`
-#   NEEDS_PG   1 if it has migrations (scripts/migrate.sh runs them before
+#   NEEDS_PG   1 if it has migrations (`luminescent migrate` runs them before
 #              every deploy), so its tests need a migrated Postgres
 #   DATABASE   the database it lives in on a Neon branch (created when missing)
 #   SEED       SQL the tests need in the test database, applied after the
 #              `authz` migration; empty for none
-#   SECRETS    the env vars a deployer sets once per branch, never in neon.ts
-#              (docs/deployment.md, "Secrets"); listed in the release manifest
+#   SECRETS    the env vars a deployer sets once per branch, never in release.ts
+#              (docs/deployment.md, "Secrets"); listed in the release manifest.
+#              `NAME@fn` is fn's own secret, set here too: listed only while
+#              the release ships fn and fn's SECRETS list NAME
 #   TESTS      the test command, run inside the function directory
 #   STAGE      optional: a command run (with FN_DIR set) once dist/ is staged
 #
@@ -40,7 +42,7 @@ opensharing)
     NEEDS_PG=0
     DATABASE=neondb
     SEED=""
-    # Not in neon.ts yet; its KEKs join these then (docs/deployment.md).
+    # Not in release.ts yet; its KEKs join these then (docs/deployment.md).
     SECRETS="SHARING_SERVER_CONFIG_YAML SHARING_PROVIDER_TOKEN"
     # The in-memory store.
     TESTS='node --test smoke.test.mjs'
@@ -75,8 +77,10 @@ authz)
     # migrations are `luminescent-migrate authz`, which every deploy runs first.
     NEEDS_PG=1
     DATABASE=neondb
-    # One per calling service (docs/deployment.md, "Secrets").
-    SECRETS="AUTHZ_TOKEN_UNITYCATALOG AUTHZ_TOKEN_HEADWATERS AUTHZ_TOKEN_OPENSHARING"
+    # One per calling service (docs/deployment.md, "Secrets"), each the
+    # caller's own: headwaters and opensharing don't ask authz yet, so the
+    # manifest lists only unitycatalog's.
+    SECRETS="AUTHZ_TOKEN_UNITYCATALOG@unitycatalog AUTHZ_TOKEN_HEADWATERS@headwaters AUTHZ_TOKEN_OPENSHARING@opensharing"
     # The fixture principals, groups and grants (and a stand-in neon_auth).
     SEED=crates/authz-neon/function/seed.sql
     # The policies and the upstream schema fragments.

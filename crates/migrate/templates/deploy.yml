@@ -4,6 +4,11 @@
 # Needs NEON_API_KEY (a secret) and NEON_PROJECT_ID (a variable, unless
 # luminescent.toml sets `neon.project_id`), which the Neon GitHub integration
 # writes. Function secrets stay on Neon: `luminescent secrets check <branch>`.
+#
+# The action installs bun, the Neon CLI your package.json pins, and the
+# `luminescent` CLI of the release luminescent.toml pins (checked against the
+# release's SHA256SUMS), then runs `luminescent deploy`. Its ref is the commit
+# of {{release}}; move it with the pin.
 name: deploy
 
 on:
@@ -18,6 +23,7 @@ on:
 
 concurrency:
   group: deploy-${{ inputs.branch || 'main' }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -25,27 +31,14 @@ permissions:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    env:
-      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
-      NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
-      BRANCH: ${{ inputs.branch || 'main' }}
-      GH_TOKEN: ${{ github.token }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 24
-      - run: npm install --no-audit --no-fund
-      # The CLI of the release luminescent.toml pins, checked against its sums.
-      - name: Install luminescent
-        run: |
-          version=$(sed -n 's/^version = "v\{0,1\}\([^"]*\)"/\1/p' luminescent.toml | head -n1)
-          repo=$(sed -n 's/^repository = "\([^"]*\)"/\1/p' luminescent.toml | head -n1)
-          repo=${repo:-{{repository}}}
-          tarball="luminescent-$version-x86_64-unknown-linux-gnu.tar.gz"
-          mkdir -p "$RUNNER_TEMP/luminescent" && cd "$RUNNER_TEMP/luminescent"
-          gh release download "v$version" -R "$repo" -p "$tarball" -p SHA256SUMS
-          grep "  $tarball\$" SHA256SUMS | sha256sum -c -
-          tar -xzf "$tarball" --strip-components=1
-          echo "$RUNNER_TEMP/luminescent" >> "$GITHUB_PATH"
-      - run: luminescent deploy "$BRANCH"
+          persist-credentials: false
+      - uses: {{repository}}/deploy@{{action_ref}}
+        with:
+          branch: ${{ inputs.branch || 'main' }}
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
