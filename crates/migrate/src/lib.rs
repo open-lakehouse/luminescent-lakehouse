@@ -16,7 +16,12 @@
 // The operations, in a crate of their own so the desktop links them too.
 pub use luminescent_authz_admin::{admin, api_key};
 
+pub mod branch;
 pub mod cli;
+pub mod config;
+pub mod manifest;
+pub mod release;
+pub mod render;
 
 /// The env release (`v*`) this binary was built for: the root Cargo.toml's
 /// `luminescent-lakehouse` version, without the `v`. Every binary's

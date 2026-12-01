@@ -1,0 +1,127 @@
+{
+  "schema": 1,
+  "version": "0.0.6",
+  "commit": "37d3ecccceda0968a1e2a1b2ad78324c33e9707a",
+  "upstreams": {
+    "headwaters": {
+      "git": "https://github.com/open-lakehouse/headwaters",
+      "rev": "1eee3378db72f982cfb2b6600e4c6ec41f25bc15"
+    },
+    "opensharing-server": {
+      "git": "https://github.com/open-lakehouse/distributary",
+      "rev": "8ffa47b38946563a087a23f969a2816fada2b9fe"
+    },
+    "unitycatalog-server": {
+      "git": "https://github.com/open-lakehouse/mangrove",
+      "rev": "a05df34ccb316803a35e5b24ca22a542390d2865",
+      "package": "olai-uc-server"
+    },
+    "olai-pdp": {
+      "git": "https://github.com/open-lakehouse/breakwater",
+      "rev": "4294ae1cf913df2c6985d908b0cc77aa783e2bc4"
+    }
+  },
+  "functions": {
+    "headwaters": {
+      "name": "headwaters (OpenLineage)",
+      "asset": {
+        "name": "headwaters-0.0.6-linux-arm64.zip",
+        "sha256": "f82d0a35188e2ebba10f5fabbf93e914251398394708690c7743ca60290cb699",
+        "size": 3617310
+      },
+      "env": {},
+      "secrets": [],
+      "database": "neondb",
+      "migrate": true,
+      "oauthResource": "https://headwaters.luminescent-lakehouse.dev",
+      "triggers": {
+        "headwaters-projection": {
+          "type": "schedule",
+          "function": "headwaters",
+          "cron": "*/10 * * * *",
+          "functionPath": "/internal/projection/run"
+        }
+      }
+    },
+    "authz": {
+      "name": "authz (Cedar PDP)",
+      "asset": {
+        "name": "authz-0.0.6-linux-arm64.zip",
+        "sha256": "924161af0d479102325fa43d2431080c5092872ae80120e5becf6b073d7bd2ed",
+        "size": 4095141
+      },
+      "env": {},
+      "secrets": [
+        "AUTHZ_TOKEN_UNITYCATALOG",
+        "AUTHZ_TOKEN_HEADWATERS",
+        "AUTHZ_TOKEN_OPENSHARING"
+      ],
+      "database": "neondb",
+      "migrate": true,
+      "triggers": {}
+    },
+    "workgraph": {
+      "name": "workgraph (factory MCP)",
+      "asset": {
+        "name": "workgraph-0.0.6-linux-arm64.zip",
+        "sha256": "90bf21940d1bdabdbfe245527e55bcaa0085180d71fcf2c3d2ac0dea7255e98d",
+        "size": 6741852
+      },
+      "env": {
+        "WORKGRAPH_RESOURCE": "https://workgraph.luminescent-lakehouse.dev"
+      },
+      "secrets": [
+        "FACTORY_MCP_ROLES",
+        "FACTORY_MCP_PRINCIPALS",
+        "FACTORY_MCP_APP_PRINCIPALS",
+        "FACTORY_MCP_APP_TOKENS"
+      ],
+      "database": "workgraph",
+      "migrate": true,
+      "oauthResource": "https://workgraph.luminescent-lakehouse.dev",
+      "triggers": {}
+    },
+    "unitycatalog": {
+      "name": "Unity Catalog",
+      "asset": {
+        "name": "unitycatalog-0.0.6-linux-arm64.zip",
+        "sha256": "2290bc78d2bc84b5623ba4e9064dfdf88fd723238e13cd02863424ab86c30e39",
+        "size": 8147971
+      },
+      "env": {
+        "UC_SERVER_CONFIG_YAML": "managed_storage_root: s3://lakehouse/managed\nmanaged_storage_root_credential: neon\nui: { serve: false }\nauth:\n  mode: olai-auth\n  olai:\n    issuer: { env: NEON_AUTH_BASE_URL }\n    jwks-url: { env: NEON_AUTH_JWKS_URL }\n    audiences: [\"https://unitycatalog.luminescent-lakehouse.dev\"]\n    accept-session-tokens: true\n    database-url: { env: DATABASE_URL }\n    resource: \"https://unitycatalog.luminescent-lakehouse.dev\"\npolicy:\n  kind: authorizer\n  url: { env: AUTHZ_URL }\n  token: { env: AUTHZ_TOKEN_UNITYCATALOG }\nencryption:\n  active: { id: kek-1, key: { env: UC_SERVER_KEK } }\nvending:\n  neon:\n    enabled: false\n    project-id: \"cool-poetry-28343550\"\n    api-key: { env: NEON_API_KEY }\n    branch-id: { env: NEON_BRANCH_ID }\n    ttl-secs: 3600"
+      },
+      "secrets": [
+        "UC_SERVER_KEK",
+        "AUTHZ_TOKEN_UNITYCATALOG",
+        "NEON_API_KEY"
+      ],
+      "database": "unitycatalog",
+      "migrate": true,
+      "oauthResource": "https://unitycatalog.luminescent-lakehouse.dev",
+      "triggers": {}
+    }
+  },
+  "cli": {
+    "aarch64-unknown-linux-gnu": {
+      "name": "luminescent-0.0.6-aarch64-unknown-linux-gnu.tar.gz",
+      "sha256": "4ae67e93f3ffc72723e90e1c10b28b97de4ad92a907144a35c632fd40b80108e",
+      "size": 6611072
+    },
+    "aarch64-apple-darwin": {
+      "name": "luminescent-0.0.6-aarch64-apple-darwin.tar.gz",
+      "sha256": "7f10aa28e13464da3cd58fc4c251285d088b05cafe1206e1c05838e64540cea4",
+      "size": 6242853
+    },
+    "x86_64-unknown-linux-gnu": {
+      "name": "luminescent-0.0.6-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "a6099bddf6a003f07ef0ec1b8b84497ce43e766b1d60aea6a1388ad264a95e49",
+      "size": 7129932
+    }
+  },
+  "web": {
+    "name": "luminescent-web-0.0.6.tar.gz",
+    "sha256": "78eb347567289ab5726707940e722e4deaaa204751aa467f55857116ff89b7b6",
+    "size": 142683
+  }
+}

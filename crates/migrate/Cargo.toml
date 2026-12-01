@@ -21,6 +21,7 @@ path = "src/bin/luminescent-admin.rs"
 
 [dependencies]
 anyhow = "1"
+async-trait = { workspace = true }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 clap = { version = "4", features = ["derive"] }
 # The work graph's olai-store schema (`luminescent-migrate workgraph`).
@@ -32,6 +33,11 @@ luminescent-authz-admin = { path = "../authz-admin" }
 # admin CLI writes grants through.
 olai-auth = { workspace = true, features = ["postgres"] }
 opensharing-server = { workspace = true }
+# `fetch`: the release's assets from GitHub.
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
 # The features the services already build sqlx with, so nothing new links.
 sqlx = { version = "0.8", default-features = false, features = [
   "runtime-tokio",
@@ -43,13 +49,19 @@ sqlx = { version = "0.8", default-features = false, features = [
   "uuid",
 ] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+toml = { version = "1", default-features = false, features = ["parse", "display", "serde", "std"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 # Its migrator only: `embed::migrate` on the Postgres backend.
 unitycatalog-server = { workspace = true, features = ["embed", "postgres"] }
 url = "2.5"
 uuid = "1"
+# The function zips `fetch` unpacks.
+zip = { version = "4", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[dev-dependencies]
+tempfile = "3"
 
 [build-dependencies]
 serde_json = { workspace = true }
-toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+toml = { version = "1", default-features = false, features = ["parse", "display", "serde", "std"] }
