@@ -3,6 +3,7 @@ import { isMessage } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
   KIND,
+  PlanPhase,
   PlanSchema,
   RunState,
   TaskSchema,
@@ -101,12 +102,12 @@ describe("SubmitTask", () => {
     const r = setup();
     await r.fill();
     await waitFor(() => r.getByRole("table", { name: "Placements" }));
-    r.fake.failures.set("approveRevision", new ConnectError("store down", Code.Unavailable));
+    r.fake.failures.set("submitPlan", new ConnectError("store down", Code.Unavailable));
     fireEvent.click(r.button("Approve and start"));
     const alert = await waitFor(() => r.getByRole("alert"));
-    expect(alert.textContent).toContain("Approve the revision failed: [unavailable] store down");
+    expect(alert.textContent).toContain("Submit the plan failed: [unavailable] store down");
     expect(alert.textContent).toContain("Done: create the plan, create the task.");
-    expect(alert.textContent).toContain("Resume from “approve the revision”");
+    expect(alert.textContent).toContain("Resume from “submit the plan”");
     expect(r.made()?.approved).toBeUndefined();
     const graphs = r.fake.graphs.size;
 
@@ -117,20 +118,22 @@ describe("SubmitTask", () => {
     expect(r.fake.executions).toHaveLength(1);
   });
 
-  test("resuming after a failed start doesn't approve again", async () => {
+  test("resuming after a failed approval doesn't submit again", async () => {
     const r = setup();
     await r.fill();
     await waitFor(() => r.getByRole("table", { name: "Placements" }));
-    r.fake.failures.set("startExecution", new ConnectError("busy", Code.Unavailable));
+    r.fake.failures.set("approvePlan", new ConnectError("busy", Code.Unavailable));
     fireEvent.click(r.button("Approve and start"));
     await waitFor(() =>
-      expect(r.getByRole("alert").textContent).toContain("Start execution failed"),
+      expect(r.getByRole("alert").textContent).toContain("Approve and start failed"),
     );
-    const revisions = r.made()?.revisions.length;
+    const items = r.made()?.attention.length;
+    expect(items).toBe(1);
     fireEvent.click(r.button("Resume"));
     await waitFor(() => r.getByTestId("submit-done"));
-    expect(r.made()?.revisions.length).toBe(revisions);
+    expect(r.made()?.attention.length).toBe(items);
     expect(r.fake.executions).toHaveLength(1);
+    expect(r.fake.planState(r.made()?.root ?? "").phase).toBe(PlanPhase.EXECUTING);
   });
 
   test("a failed task creation keeps the plan, and resuming adds only the task", async () => {

@@ -1,7 +1,7 @@
 // The plans across every backend, each with its backend, revision and drift.
 
 import { Badge, cn } from "@open-lakehouse/ui-kit";
-import { shortHash } from "./model.js";
+import { PLAN_PHASE_LABEL, shortHash } from "./model.js";
 import { useGraphs } from "./queries.js";
 
 export interface GraphListProps {
@@ -41,6 +41,9 @@ export function GraphList({ selected, onSelect }: GraphListProps) {
                 <Badge variant="outline" className="px-1 py-0 text-[10px]">
                   {g.root?.metadata?.backend}
                 </Badge>
+                {g.plan ? (
+                  <span data-testid="graph-phase">{PLAN_PHASE_LABEL[g.plan.phase]}</span>
+                ) : null}
                 {g.nodeCount} nodes
                 <code title={g.revision}>{shortHash(g.revision)}</code>
                 {g.approvedRevision ? (

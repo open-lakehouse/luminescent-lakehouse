@@ -18,6 +18,11 @@ export interface ItemAction {
   content?: () => JsonObject | undefined;
   /** Cancel this run first (the comment is its reason). */
   cancelRun?: string;
+  /** A submitted plan's approval: decided through the plan's lifecycle
+   * (`ApprovePlan`, or `ReturnPlan` with the comment as notes). */
+  plan?: { revision: string };
+  /** The action needs a comment (a return's notes). */
+  needsComment?: boolean;
   disabled?: boolean;
   variant?: "default" | "outline" | "destructive" | "secondary";
 }
@@ -128,7 +133,7 @@ export function ItemCard({
                 key={a.label}
                 size="sm"
                 variant={a.variant ?? "outline"}
-                disabled={a.disabled || resolve.isPending}
+                disabled={a.disabled || resolve.isPending || (a.needsComment && !comment.trim())}
                 onClick={() =>
                   resolve.mutate({
                     root,
@@ -137,6 +142,7 @@ export function ItemCard({
                     comment: comment.trim(),
                     content: a.content?.(),
                     cancelRun: a.cancelRun,
+                    plan: a.plan,
                   })
                 }
               >

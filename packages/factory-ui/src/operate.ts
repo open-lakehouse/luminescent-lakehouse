@@ -228,6 +228,7 @@ const RESOLVED: Record<string, string> = {
   dismiss: "dismissed",
   resume: "resumed",
   cancel: "canceled",
+  withdrawn: "withdrawn (the plan changed)",
 };
 
 /** How an item was resolved, and by whom: `accepted by ada`, or `answered

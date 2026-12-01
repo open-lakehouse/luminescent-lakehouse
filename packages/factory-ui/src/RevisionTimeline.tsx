@@ -1,11 +1,13 @@
 // The plan's revision chain, newest first: who changed it, through which
 // path, what changed, and which revision is approved. Pick a base (A) and a
-// target (B) to diff; approve the current revision.
+// target (B) to diff. While the plan executes, approve the current revision
+// (an amendment); a submitted plan is approved from the header (PlanActions).
 
+import { PlanPhase } from "@open-lakehouse/factory-client";
 import { Badge, Button, cn } from "@open-lakehouse/ui-kit";
 import { CheckCircle2 } from "lucide-react";
 import { shortHash } from "./model.js";
-import { useGraphMutations, useRevisions } from "./queries.js";
+import { useGraphMutations, usePlanState, useRevisions } from "./queries.js";
 
 export interface RevisionTimelineProps {
   root: string;
@@ -36,6 +38,7 @@ export function RevisionTimeline({
 }: RevisionTimelineProps) {
   const revisions = useRevisions(root);
   const m = useGraphMutations(root);
+  const executing = usePlanState(root).data?.phase === PlanPhase.EXECUTING;
   const list = revisions.data ?? [];
   const current = list[0];
 
@@ -44,7 +47,7 @@ export function RevisionTimeline({
       <div className="flex items-center gap-2 border-b px-3 py-2">
         <h3 className="text-sm font-medium">Revisions</h3>
         <span className="text-xs text-muted-foreground">{list.length}</span>
-        {!readOnly && current && !current.approved ? (
+        {!readOnly && executing && current && !current.approved ? (
           <Button
             size="sm"
             className="ml-auto"
