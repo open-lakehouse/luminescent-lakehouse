@@ -1,0 +1,10 @@
+{
+  "name": "{{name}}",
+  "private": true,
+  "description": "A luminescent lakehouse deployment (luminescent.toml); `luminescent deploy <branch>` deploys it.",
+  "type": "module",
+  "devDependencies": {
+    "@neon/config": "{{neon_config}}",
+    "neon": "{{neon}}"
+  }
+}

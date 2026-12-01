@@ -72,6 +72,10 @@ olai-auth = "0.0.6"
 # The Cedar policy decision point authz-neon hosts (breakwater's crates/pdp).
 # A git pin until it is on crates.io and past the proxy delay.
 olai-pdp = { version = "0.0.1", git = "https://github.com/open-lakehouse/breakwater", rev = "4294ae1cf913df2c6985d908b0cc77aa783e2bc4" }
+# The Neon CLI wrapper (`NeonControl`, `locate_neon`, branch ownership) the
+# `luminescent` CLI drives Neon through; `testing` adds `FakeNeon`. A git pin,
+# keeping `version`, until 0.0.20 is past the crates.io proxy delay.
+olai-stack-runtime = { version = "0.0.20", git = "https://github.com/open-lakehouse/trestle", rev = "54ec97ff8ed32b33406723a914cfa16e8b93fe78", default-features = false }
 
 # Both hosts serve their upstream's router, so this must stay the axum major the
 # services build with.

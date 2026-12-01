@@ -1,4 +1,6 @@
-//! The `authz` schema: the permission data the functions on a branch share,
+//! The `luminescent` CLI, which deploys a lakehouse release to a Neon branch
+//! ([`deploy`]: `init`, `fetch`, `migrate`, `auth-setup`, `secrets check`), and
+//! the `authz` schema: the permission data the functions on a branch share,
 //! its migrations, and the operations of `luminescent-admin`.
 //!
 //! The schema lives in the branch's main database next to Neon Auth's
@@ -15,6 +17,31 @@
 
 // The operations, in a crate of their own so the desktop links them too.
 pub use luminescent_authz_admin::{admin, api_key};
+
+pub mod auth_setup;
+pub mod branch;
+pub mod cli;
+pub mod config;
+pub mod deploy;
+pub mod init;
+pub mod manifest;
+pub mod migrate_branch;
+pub mod neon_ops;
+pub mod release;
+pub mod render;
+pub mod secrets;
+
+/// The env release (`v*`) this binary was built for: the root Cargo.toml's
+/// `luminescent-lakehouse` version, without the `v`. `luminescent init` pins
+/// it, and every binary's `--version` reports it.
+pub const RELEASE: &str = env!("LUMINESCENT_RELEASE");
+
+/// The commit this binary was built from (empty when unknown). A release's
+/// CLI is built from the commit its `manifest.json` names.
+pub const COMMIT: &str = env!("LUMINESCENT_COMMIT");
+
+/// [`RELEASE`] as the tag names it (`v0.0.6`), for `--version`.
+pub const RELEASE_VERSION: &str = concat!("v", env!("LUMINESCENT_RELEASE"));
 
 use anyhow::Context;
 use sqlx::PgPool;
@@ -67,8 +94,35 @@ pub async fn migrate(url: &str) -> anyhow::Result<()> {
         .run(&pool)
         .await
         .context("failed to run the lakehouse's authz migrations")?;
+    grant_neon_auth(&pool).await?;
     pool.close().await;
     tracing::info!("authz migrations applied");
+    Ok(())
+}
+
+/// `authz_reader`'s access to Neon Auth's users, when the branch has Neon
+/// Auth: the role and ban status the services enforce, and the linked GitHub
+/// account id; never emails, sessions, tokens or password hashes. The
+/// migration that introduced it (`20261114000001`) grants it once, so a branch
+/// that got Neon Auth only after it ran (a fresh project's first deploy) would
+/// never have it; every `migrate` grants it again. Idempotent.
+const NEON_AUTH_GRANTS: &str = r#"
+DO $$
+BEGIN
+    IF to_regclass('neon_auth."user"') IS NOT NULL THEN
+        GRANT USAGE ON SCHEMA neon_auth TO authz_reader;
+        GRANT SELECT (id, role, banned, "banExpires", "emailVerified") ON neon_auth."user" TO authz_reader;
+        GRANT SELECT ("userId", "providerId", "accountId") ON neon_auth.account TO authz_reader;
+    END IF;
+END
+$$;
+"#;
+
+async fn grant_neon_auth(pool: &PgPool) -> anyhow::Result<()> {
+    sqlx::raw_sql(NEON_AUTH_GRANTS)
+        .execute(pool)
+        .await
+        .context("failed to grant authz_reader access to Neon Auth's users")?;
     Ok(())
 }
 
