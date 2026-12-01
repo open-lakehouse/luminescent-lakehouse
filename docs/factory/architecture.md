@@ -1,7 +1,10 @@
 # The factory's target architecture
 
-Status: designed on 2026-12-01, not built. This doc fixes where the factory
-goes next:
+Status: designed on 2026-12-01. Built so far: A1 (the `authorize` seam and
+the grant map, in log mode by default) and A2–A3 (`PlanState` and its
+transitions, `ApprovePlan`, returns to a planning run's planner);
+[execution.md](execution.md#a-plans-lifecycle) describes them as built. The
+rest isn't built. This doc fixes where the factory goes next:
 
 - **Plans have a lifecycle.** A plan is a draft, then submitted, then
   approved and executing, then done. One approval starts it.

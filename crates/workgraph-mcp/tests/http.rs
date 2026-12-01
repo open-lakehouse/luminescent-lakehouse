@@ -108,7 +108,15 @@ async fn serve_with(control_room: Option<&str>) -> Served {
 
 /// The demo, checking each tool's action in `mode`.
 async fn serve_authz(control_room: Option<&str>, mode: AuthzMode) -> Served {
-    let factory = factory(FactoryBuilder::new().extension(Audit)).await;
+    // The example registry, so an approved plan's sessions can be placed.
+    let builder = FactoryBuilder::new().extension(Audit);
+    let backend = Arc::new(olai::in_memory(&builder.schema().unwrap()));
+    let factory = Arc::new(
+        builder
+            .build(backend)
+            .unwrap()
+            .with_registry(factory_core::Registry::from_yaml(EXAMPLE_REGISTRY).unwrap()),
+    );
     let root = factory_core::demo::seed(&factory).await.unwrap();
     let run = factory.runs(&root).await.unwrap().remove(0);
     let tokens = Tokens::new();
@@ -130,6 +138,8 @@ async fn serve_authz(control_room: Option<&str>, mode: AuthzMode) -> Served {
         run,
     }
 }
+
+const EXAMPLE_REGISTRY: &str = include_str!("../../factory-core/registry.example.yaml");
 
 type Client = RunningService<RoleClient, ClientConfig>;
 
@@ -650,7 +660,7 @@ async fn an_agent_reads_and_amends_its_plan() {
 /// A planner in a `plan.v1` run leaves the approval to its executor, which
 /// asks once the session is idle.
 #[tokio::test]
-async fn a_planning_run_asks_for_approval_itself() {
+async fn a_planning_runs_submit_is_the_one_submission() {
     let served = serve().await;
     let mut planning = served.run.clone();
     planning.r#ref = factory_core::olai::new_ref();
@@ -671,7 +681,24 @@ async fn a_planning_run_asks_for_approval_itself() {
     let client = connect(&served, &served.tokens.mint(grant), false).await;
     let submitted = call(&client, "submit", json!({})).await;
     assert_eq!(submitted["status"], "awaiting_approval");
-    assert!(submitted["attention"].is_null(), "{submitted}");
+    // The submission's one approval item, which the planning run's own
+    // submit (once its session is idle) keeps rather than raising another.
+    let item = submitted["attention"].as_str().unwrap().to_owned();
+    let (state, again) = served
+        .factory
+        .submit_plan(
+            &served.root,
+            "",
+            &factory_core::Provenance::new("reconciler", "test"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(again.r#ref, item);
+    assert_eq!(state.approval, item);
+    assert_eq!(
+        state.submitted_revision,
+        submitted["revision"].as_str().unwrap()
+    );
 }
 
 #[tokio::test]
@@ -1076,8 +1103,10 @@ async fn a_plan_review_shows_the_drift_and_approves_what_was_reviewed() {
     )
     .await;
     assert_eq!(done["status"], "approved");
+    assert_eq!(done["phase"], "executing", "approving starts it: {done}");
     let plan = call(&host, "plan_read", json!({ "root": root })).await;
     assert_eq!(plan["approved_revision"], revision.as_str());
+    assert_eq!(plan["phase"], "executing");
     assert!(
         plan["items"]
             .as_array()
@@ -1201,6 +1230,17 @@ async fn a_returned_plan_carries_the_notes() {
         plan["approved_revision"], plan["revision"],
         "nothing approved"
     );
+    assert_eq!(plan["phase"], "returned");
+    assert_eq!(plan["returned_notes"], "Split the server task.");
+    // The first write moves it back to draft.
+    call(
+        &host,
+        "add_item",
+        json!({ "root": root, "parent": root, "kind": "Decision", "title": "Split it" }),
+    )
+    .await;
+    let plan = call(&host, "plan_read", json!({ "root": root })).await;
+    assert_eq!(plan["phase"], "draft");
 }
 
 /// `open_plan_review`'s result on the demo plan, as the desktop's e2e fakes

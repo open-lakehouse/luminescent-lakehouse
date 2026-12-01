@@ -2,8 +2,14 @@
 //!
 //! | Stage | Leaves when |
 //! |---|---|
-//! | `planning` | the planner session is idle: an `approval` item asks a person to review the revision |
+//! | `planning` | the plan is approved: once the planner session is idle, the run submits the plan, and a person approves or returns it |
 //! | `following` | every other node is done or dropped, and everything is reported |
+//!
+//! While it plans, the run follows the plan's lifecycle ([`lifecycle`]): a
+//! draft is submitted when the planner's session goes idle, a submitted plan
+//! waits, and a returned one's notes go to the session as a follow-up, once,
+//! after which its next idle turn submits again (#192). A write to a
+//! submitted plan reopens it, so the next idle turn submits that too.
 //!
 //! While it follows, the planning run keeps its planner session and reports
 //! the plan's finished task stages to it ([`super::report`]): one digest per
@@ -14,7 +20,7 @@
 //! again after [`REPORT_GRACE`]. When the session is gone, a new one takes
 //! over with the report. With stage reports off (the plan's
 //! `stage_reports`, else the registry's), the run completes once the plan is
-//! submitted. The root itself stays open either way.
+//! approved. The root itself stays open either way.
 
 use buffa_types::google::protobuf::Timestamp;
 use factory_proto::workgraph::v1 as wg;
@@ -25,6 +31,7 @@ use super::{
     stall, step,
 };
 use crate::extension::NodeExecutor;
+use crate::lifecycle;
 use crate::payload::pack;
 use crate::schema::PLAN;
 
@@ -77,25 +84,66 @@ impl NodeExecutor for PlanExecutor {
         if !seen.done(super::follow_ups(planning)) {
             return Vec::new();
         }
-        let approval = Action::RaiseAttention {
-            kind: wg::AttentionKind::ATTENTION_KIND_APPROVAL,
-            summary: format!("Review the plan {}", cx.node.spec.title),
-            step: Some(planning.index),
+        let done = || {
+            vec![
+                Action::SetStep {
+                    step: planning.index,
+                    state: wg::StepState::STEP_STATE_SUCCEEDED,
+                },
+                Action::Complete { node_done: false },
+            ]
         };
-        if report::enabled(&plan, cx.registry) {
-            // The step stays active: its session is followed for the
-            // reports.
-            return vec![approval, Action::SetStage(stage::FOLLOWING.into())];
+        let state = &cx.seen.plan;
+        match lifecycle::phase(state) {
+            // Approved: the step stays active, its session followed for the
+            // reports; without them the run is done.
+            wg::PlanPhase::PLAN_PHASE_EXECUTING | wg::PlanPhase::PLAN_PHASE_DONE => {
+                if report::enabled(&plan, cx.registry) {
+                    vec![Action::SetStage(stage::FOLLOWING.into())]
+                } else {
+                    done()
+                }
+            }
+            wg::PlanPhase::PLAN_PHASE_ABANDONED => done(),
+            // A person decides: the session waits for their notes.
+            wg::PlanPhase::PLAN_PHASE_SUBMITTED => Vec::new(),
+            // Returned: the notes go to the planner once, and the turn
+            // after them submits again.
+            wg::PlanPhase::PLAN_PHASE_RETURNED => {
+                let mut reports = reports(cx);
+                if reports.answered_return == state.approval {
+                    return vec![submit()];
+                }
+                reports.answered_return = state.approval.clone();
+                vec![
+                    Action::SetState(pack(&reports)),
+                    Action::SendMessage {
+                        step: planning.index,
+                        text: returned(cx, &state.notes),
+                    },
+                ]
+            }
+            wg::PlanPhase::PLAN_PHASE_UNSPECIFIED | wg::PlanPhase::PLAN_PHASE_DRAFT => {
+                vec![submit()]
+            }
         }
-        vec![
-            Action::SetStep {
-                step: planning.index,
-                state: wg::StepState::STEP_STATE_SUCCEEDED,
-            },
-            approval,
-            Action::Complete { node_done: false },
-        ]
     }
+}
+
+fn submit() -> Action {
+    Action::SubmitPlan {
+        note: String::new(),
+    }
+}
+
+/// The follow-up a returned plan's planner gets.
+fn returned(cx: &ExecContext<'_>, notes: &str) -> String {
+    format!(
+        "The plan {} (node {}) was returned unapproved, with these notes:\n\n{notes}\n\n\
+         Change the plan as they ask. When this turn ends, the plan is submitted for \
+         approval again.\n",
+        cx.node.spec.title, cx.node.r#ref
+    )
 }
 
 impl PlanExecutor {
@@ -304,6 +352,17 @@ mod tests {
 
     type Sessions = Vec<(u32, SessionView)>;
 
+    /// A planning case: its name, whether stage reports are on, the plan's
+    /// phase, the run, its sessions, and the actions wanted.
+    type PlanningCase = (
+        &'static str,
+        bool,
+        wg::PlanPhase,
+        wg::Run,
+        Sessions,
+        Vec<&'static str>,
+    );
+
     fn registry(reports: bool) -> crate::Registry {
         crate::Registry::from_yaml(&format!(
             "defaults: {{planner: plan, stage_reports: {reports}}}\nprofiles: {{plan: {{agent: p}}}}\n"
@@ -321,14 +380,19 @@ mod tests {
                 Action::SetStep { step, state } => format!("step {step} {state:?}"),
                 Action::SetStage(s) => format!("stage {s}"),
                 Action::RaiseAttention { kind, .. } => format!("attention {kind:?}"),
+                Action::SubmitPlan { .. } => "submit".into(),
                 Action::Complete { node_done } => format!("complete {node_done}"),
                 Action::Retry { .. } => "retry".into(),
                 Action::SetState(any) => {
                     let r: wg::PlannerReports = any.unpack_unchecked().unwrap();
-                    format!(
+                    let mut out = format!(
                         "state reported={:?} pending={:?} step={} turn={}",
                         r.reported, r.pending, r.step, r.turn
-                    )
+                    );
+                    if !r.answered_return.is_empty() {
+                        out += &format!(" answered={}", r.answered_return);
+                    }
+                    out
                 }
                 other => format!("{other:?}"),
             })
@@ -398,10 +462,31 @@ mod tests {
         r: &wg::Run,
         sessions: Vec<(u32, SessionView)>,
     ) -> Vec<String> {
+        let executing = plan_at(wg::PlanPhase::PLAN_PHASE_EXECUTING);
+        next_at(w, reports, r, sessions, &executing)
+    }
+
+    fn plan_at(phase: wg::PlanPhase) -> wg::PlanState {
+        wg::PlanState {
+            phase: phase.into(),
+            approval: "item".into(),
+            notes: "Split the task.".into(),
+            ..Default::default()
+        }
+    }
+
+    fn next_at(
+        w: &World,
+        reports: bool,
+        r: &wg::Run,
+        sessions: Vec<(u32, SessionView)>,
+        plan: &wg::PlanState,
+    ) -> Vec<String> {
         let reg = registry(reports);
         let ext = crate::Extensions::builtin();
         let mut seen = Observations::at(Utc.timestamp_opt(NOW, 0).unwrap());
         seen.sessions = sessions.into_iter().collect();
+        seen.plan = plan.clone();
         shape(&PlanExecutor::default().next(&ExecContext {
             graph: &w.graph,
             runs: &w.runs,
@@ -415,59 +500,102 @@ mod tests {
 
     #[test]
     fn planning() {
+        use wg::PlanPhase::*;
         let w = world(false);
-        let planning = || {
+        let planning = |follow_ups: u32| {
             run(
                 1,
                 stage::PLANNING,
-                vec![session_step(0, step::PLAN, 0)],
+                vec![session_step(0, step::PLAN, follow_ups)],
                 &[],
             )
         };
-        let cases: Vec<(&str, bool, wg::Run, Sessions, Vec<&str>)> = vec![
-            (
-                "start",
-                true,
-                run(1, "", vec![], &[]),
-                vec![],
-                vec!["start plan", "stage planning"],
-            ),
-            (
-                "running waits",
-                true,
-                planning(),
-                vec![(0, view(Running, 1))],
-                vec![],
-            ),
-            (
-                "idle asks for approval and follows",
-                true,
-                planning(),
+        let answered = {
+            let mut r = planning(1);
+            r.executor_state = pack(&wg::PlannerReports {
+                answered_return: "item".into(),
+                ..Default::default()
+            })
+            .into();
+            r
+        };
+        #[rustfmt::skip]
+        let cases: Vec<PlanningCase> = vec![
+            ("start", true, PLAN_PHASE_DRAFT, run(1, "", vec![], &[]), vec![],
+                vec!["start plan", "stage planning"]),
+            ("running waits", true, PLAN_PHASE_DRAFT, planning(0), vec![(0, view(Running, 1))],
+                vec![]),
+            ("an idle draft is submitted", true, PLAN_PHASE_DRAFT, planning(0),
+                vec![(0, view(Idle, 1))], vec!["submit"]),
+            ("so is an old root's", true, PLAN_PHASE_UNSPECIFIED, planning(0),
+                vec![(0, view(Idle, 1))], vec!["submit"]),
+            ("submitted waits for a person", true, PLAN_PHASE_SUBMITTED, planning(0),
+                vec![(0, view(Idle, 1))], vec![]),
+            ("submitted waits without reports too", false, PLAN_PHASE_SUBMITTED, planning(0),
+                vec![(0, view(Idle, 1))], vec![]),
+            ("approved, it follows", true, PLAN_PHASE_EXECUTING, planning(0),
+                vec![(0, view(Idle, 1))], vec!["stage following"]),
+            ("approved without reports, it completes", false, PLAN_PHASE_EXECUTING, planning(0),
+                vec![(0, view(Idle, 1))], vec!["step 0 STEP_STATE_SUCCEEDED", "complete false"]),
+            ("abandoned, it completes", true, PLAN_PHASE_ABANDONED, planning(0),
+                vec![(0, view(Idle, 1))], vec!["step 0 STEP_STATE_SUCCEEDED", "complete false"]),
+            ("returned, the notes go to the planner", true, PLAN_PHASE_RETURNED, planning(0),
                 vec![(0, view(Idle, 1))],
-                vec!["attention ATTENTION_KIND_APPROVAL", "stage following"],
-            ),
-            (
-                "without reports it completes",
-                false,
-                planning(),
-                vec![(0, view(Idle, 1))],
-                vec![
-                    "step 0 STEP_STATE_SUCCEEDED",
-                    "attention ATTENTION_KIND_APPROVAL",
-                    "complete false",
-                ],
-            ),
-            (
-                "failed retries",
-                true,
-                planning(),
-                vec![(0, view(Failed, 1))],
-                vec!["retry"],
-            ),
+                vec!["state reported=[] pending=[] step=0 turn=0 answered=item", "send 0"]),
+            ("while it answers, it waits", true, PLAN_PHASE_RETURNED, answered.clone(),
+                vec![(0, view(Running, 2))], vec![]),
+            ("its next idle turn submits again", true, PLAN_PHASE_RETURNED, answered.clone(),
+                vec![(0, view(Idle, 2))], vec!["submit"]),
+            ("returned again, the new notes go too", true, PLAN_PHASE_RETURNED, {
+                let mut r = answered;
+                r.executor_state = pack(&wg::PlannerReports {
+                    answered_return: "an earlier item".into(),
+                    ..Default::default()
+                })
+                .into();
+                r
+            }, vec![(0, view(Idle, 2))],
+                vec!["state reported=[] pending=[] step=0 turn=0 answered=item", "send 0"]),
+            ("failed retries", true, PLAN_PHASE_DRAFT, planning(0), vec![(0, view(Failed, 1))],
+                vec!["retry"]),
         ];
-        for (name, reports, r, sessions, want) in cases {
-            assert_eq!(next(&w, reports, &r, sessions), want, "{name}");
+        for (name, reports, phase, r, sessions, want) in cases {
+            assert_eq!(
+                next_at(&w, reports, &r, sessions, &plan_at(phase)),
+                want,
+                "{name}"
+            );
         }
+    }
+
+    #[test]
+    fn the_returned_follow_up_carries_the_notes() {
+        let w = world(false);
+        let r = run(
+            1,
+            stage::PLANNING,
+            vec![session_step(0, step::PLAN, 0)],
+            &[],
+        );
+        let reg = registry(true);
+        let ext = crate::Extensions::builtin();
+        let mut seen = Observations::at(Utc.timestamp_opt(NOW, 0).unwrap());
+        seen.sessions = [(0, view(Idle, 1))].into_iter().collect();
+        seen.plan = plan_at(wg::PlanPhase::PLAN_PHASE_RETURNED);
+        let actions = PlanExecutor::default().next(&ExecContext {
+            graph: &w.graph,
+            runs: &w.runs,
+            node: &w.root,
+            run: &r,
+            seen: &seen,
+            extensions: &ext,
+            registry: &reg,
+        });
+        let Some(Action::SendMessage { text, .. }) = actions.last() else {
+            panic!("{actions:?}");
+        };
+        assert!(text.contains("Split the task."), "{text}");
+        assert!(text.contains("submitted for approval again"), "{text}");
     }
 
     #[test]

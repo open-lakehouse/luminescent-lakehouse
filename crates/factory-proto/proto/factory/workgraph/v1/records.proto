@@ -197,4 +197,48 @@ message PlannerReports {
   // session's first turn, else the follow-up's number.
   uint32 turn = 4;
   google.protobuf.Timestamp sent_at = 5;
+  // The returned plan's approval item whose notes went to the planner
+  // session, so they're sent once and the next idle turn submits again.
+  string answered_return = 6;
+}
+
+// A plan's lifecycle, one per root (docs/factory/architecture.md §1). Only
+// the transitions write it (submit, approve, return, abandon, a write that
+// reopens a submitted plan, the last node finishing); a root without one
+// reads as derived from its approvals and execution.
+message PlanState {
+  string root = 1;
+  PlanPhase phase = 2;
+  // SUBMITTED: the revision submitted, which the approval item names.
+  string submitted_revision = 3;
+  // The approval item of the submission: open while SUBMITTED, the declined
+  // one while RETURNED.
+  string approval = 4;
+  // The revision ApprovePlan approved (amendments move the graph's approved
+  // revision on from it).
+  string approved_revision = 5;
+  // 6 is kept for the dispatch hold (the envelope's budgets).
+  reserved 6;
+  Provenance changed_by = 7;
+  google.protobuf.Timestamp changed_at = 8;
+  // RETURNED: the reviewer's notes. SUBMITTED: the submitter's note.
+  string notes = 9;
+}
+
+enum PlanPhase {
+  PLAN_PHASE_UNSPECIFIED = 0;
+  // Being written. Nothing is dispatched.
+  PLAN_PHASE_DRAFT = 1;
+  // Handed in at `submitted_revision`, with an open approval item.
+  PLAN_PHASE_SUBMITTED = 2;
+  // Sent back with notes. The first write moves it to DRAFT, and a
+  // planning run's planner submits again.
+  PLAN_PHASE_RETURNED = 3;
+  // Approved and started: the reconciler dispatches its ready nodes.
+  // Amendments move its revision without changing the phase.
+  PLAN_PHASE_EXECUTING = 4;
+  // Every node done or dropped.
+  PLAN_PHASE_DONE = 5;
+  // Given up: its live runs are canceled and nothing is dispatched.
+  PLAN_PHASE_ABANDONED = 6;
 }

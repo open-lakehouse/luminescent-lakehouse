@@ -103,6 +103,98 @@ where
     keeps_attention(&make().await).await;
     leases_runs(&make().await).await;
     requires_a_repo(&make().await).await;
+    keeps_plan_state(&make().await).await;
+}
+
+/// A plan's lifecycle record round-trips, and its transitions keep it:
+/// submit, a write that reopens, a return, a write after it, abandon.
+async fn keeps_plan_state(f: &Factory) {
+    use crate::lifecycle::{WITHDRAWN, phase};
+    use wg::PlanPhase::*;
+    let p = who();
+    let root = plan(f, "P").await;
+    item(f, &root, "A").await;
+    assert_eq!(phase(&f.plan_state(&root).await.unwrap()), PLAN_PHASE_DRAFT);
+
+    let (submitted, item_a) = f.submit_plan(&root, "Ready.", &p).await.unwrap();
+    assert_eq!(phase(&submitted), PLAN_PHASE_SUBMITTED);
+    assert_eq!(submitted.approval, item_a.r#ref);
+    assert_eq!(submitted.notes, "Ready.");
+    let stored = f.plan_state(&root).await.unwrap();
+    assert_eq!(stored, submitted);
+    assert_eq!(stored.changed_by.actor, "tester");
+    // Submitting again unchanged keeps the item.
+    let (_, again) = f.submit_plan(&root, "", &p).await.unwrap();
+    assert_eq!(again.r#ref, item_a.r#ref);
+
+    // A write reopens it and withdraws the item.
+    item(f, &root, "B").await;
+    let reopened = f.plan_state(&root).await.unwrap();
+    assert_eq!(phase(&reopened), PLAN_PHASE_DRAFT);
+    let items = f.attention(Some(&root), true).await.unwrap();
+    let a = items.iter().find(|i| i.r#ref == item_a.r#ref).unwrap();
+    assert!(a.resolved && a.applied && a.resolution == WITHDRAWN);
+
+    // Returned: the notes on the root and the item.
+    let (submitted, item_b) = f.submit_plan(&root, "", &p).await.unwrap();
+    assert!(matches!(
+        f.return_plan(&root, Some("stale"), "x", &p).await,
+        Err(Error::FailedPrecondition(_))
+    ));
+    assert!(matches!(
+        f.return_plan(&root, None, " ", &p).await,
+        Err(Error::InvalidArgument(_))
+    ));
+    let returned = f
+        .return_plan(&root, Some(&submitted.submitted_revision), "Split B.", &p)
+        .await
+        .unwrap();
+    assert_eq!(phase(&returned), PLAN_PHASE_RETURNED);
+    assert_eq!(returned.notes, "Split B.");
+    let items = f.attention(Some(&root), true).await.unwrap();
+    let b = items.iter().find(|i| i.r#ref == item_b.r#ref).unwrap();
+    assert!(b.resolved && b.resolution == "decline" && b.comment == "Split B.");
+    let notes = f.annotations(&root).await.unwrap();
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.kind == crate::schema::RECONCILE_NOTE)
+    );
+    // Approving a returned plan is refused.
+    assert!(matches!(
+        f.approve_plan(
+            &root,
+            &submitted.submitted_revision,
+            &Default::default(),
+            &p
+        )
+        .await,
+        Err(Error::FailedPrecondition(_))
+    ));
+    // The first write moves it to DRAFT, keeping the notes.
+    item(f, &root, "C").await;
+    let draft = f.plan_state(&root).await.unwrap();
+    assert_eq!(phase(&draft), PLAN_PHASE_DRAFT);
+    assert_eq!(draft.notes, "Split B.");
+
+    let (_, item_c) = f.submit_plan(&root, "", &p).await.unwrap();
+    let abandoned = f.abandon_plan(&root, "not needed", &p).await.unwrap();
+    assert_eq!(phase(&abandoned), PLAN_PHASE_ABANDONED);
+    let items = f.attention(Some(&root), true).await.unwrap();
+    let c = items.iter().find(|i| i.r#ref == item_c.r#ref).unwrap();
+    assert!(c.resolved && c.resolution == WITHDRAWN);
+    assert!(matches!(
+        f.submit_plan(&root, "", &p).await,
+        Err(Error::FailedPrecondition(_))
+    ));
+    let summary = f
+        .list_graphs()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|g| g.root.r#ref == root)
+        .unwrap();
+    assert_eq!(phase(&summary.plan), PLAN_PHASE_ABANDONED);
 }
 
 /// Every task works in a repo: its own, or its plan's only one. Writing a

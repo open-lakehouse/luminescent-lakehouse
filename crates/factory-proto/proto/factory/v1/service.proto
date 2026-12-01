@@ -44,8 +44,28 @@ service FactoryService {
   rpc ListRevisions(ListRevisionsRequest) returns (ListRevisionsResponse);
   rpc GetRevision(GetRevisionRequest) returns (GetRevisionResponse);
   rpc DiffRevisions(DiffRevisionsRequest) returns (DiffRevisionsResponse);
-  // Approve a revision: it becomes the one dispatch checks against.
+  // Approve a revision: it becomes the one dispatch checks against. It starts
+  // nothing: for a plan, `ApprovePlan` approves and starts it in one call.
+  // Kept for amendment approvals and for older clients.
   rpc ApproveRevision(ApproveRevisionRequest) returns (ApproveRevisionResponse);
+
+  // A plan's lifecycle (docs/factory/architecture.md §1): where it is, and
+  // the transitions between draft, submitted, returned, executing, done and
+  // abandoned.
+  rpc GetPlanState(GetPlanStateRequest) returns (GetPlanStateResponse);
+  // Hand a draft (or returned) plan in for approval at its current revision:
+  // raises one `approval` item. A write to the plan afterwards reopens it.
+  rpc SubmitPlan(SubmitPlanRequest) returns (SubmitPlanResponse);
+  // Approve the submitted revision and start executing it, with each session
+  // placed by `choice` (empty: the placement rules' defaults). Refused unless
+  // `revision` is the submitted one, or when a session can't be placed; a
+  // refusal changes nothing.
+  rpc ApprovePlan(ApprovePlanRequest) returns (ApprovePlanResponse);
+  // Send a submitted plan back with notes. A planning run's planner gets
+  // them and submits again.
+  rpc ReturnPlan(ReturnPlanRequest) returns (ReturnPlanResponse);
+  // Give a plan up: its live runs are canceled, its open approvals withdrawn.
+  rpc AbandonPlan(AbandonPlanRequest) returns (AbandonPlanResponse);
 
   // The registries: profiles sessions start from, repos plans target, and
   // environments sessions run in.
@@ -58,9 +78,10 @@ service FactoryService {
 
   // Create a Plan root and its planning run.
   rpc StartPlanning(StartPlanningRequest) returns (StartPlanningResponse);
-  // Start executing an approved revision, with where it runs. Refused when
-  // any node can't be placed. Until a graph has an execution, nothing in it
-  // is dispatched.
+  // Record where an approved revision runs. Refused when any node can't be
+  // placed. It approves nothing: `ApprovePlan` starts a submitted plan, and
+  // this re-places one that executes ("move it to the sandbox"). A
+  // submitted plan whose revision is already approved starts executing.
   rpc StartExecution(StartExecutionRequest) returns (StartExecutionResponse);
   // Manual control over a node's run. The reconciler starts runs on its own.
   rpc StartRun(StartRunRequest) returns (StartRunResponse);
@@ -109,6 +130,8 @@ message GraphSummary {
   string approved_revision = 4;
   // Nodes whose subtree changed since the approved revision.
   uint32 drifted_count = 5;
+  // The plan's lifecycle, stored or derived.
+  factory.workgraph.v1.PlanState plan = 6;
 }
 
 message ListGraphsResponse {
@@ -144,6 +167,7 @@ message WatchGraphResponse {
   oneof change {
     factory.workgraph.v1.Run run = 3;
     factory.workgraph.v1.Attention attention = 4;
+    factory.workgraph.v1.PlanState plan = 5;
   }
 }
 
@@ -366,6 +390,60 @@ message ApproveRevisionRequest {
 
 message ApproveRevisionResponse {
   Revision revision = 1;
+}
+
+message GetPlanStateRequest {
+  string root = 1;
+}
+
+message GetPlanStateResponse {
+  factory.workgraph.v1.PlanState plan = 1;
+}
+
+message SubmitPlanRequest {
+  string root = 1;
+  // What the reviewer should know (Markdown).
+  string note = 2;
+}
+
+message SubmitPlanResponse {
+  factory.workgraph.v1.PlanState plan = 1;
+  // The approval item raised (or kept, for a plan submitted again unchanged).
+  factory.workgraph.v1.Attention approval = 2;
+}
+
+message ApprovePlanRequest {
+  string root = 1;
+  // Must be the submitted revision, so what's approved is what was reviewed.
+  string revision = 2;
+  // Where sessions run; unset for the placement rules' defaults.
+  factory.workgraph.v1.PlacementChoice choice = 3;
+}
+
+message ApprovePlanResponse {
+  factory.workgraph.v1.PlanState plan = 1;
+  repeated factory.workgraph.v1.NodePlacement placements = 2;
+}
+
+message ReturnPlanRequest {
+  string root = 1;
+  // Must be the submitted revision.
+  string revision = 2;
+  // What to change (Markdown). Required.
+  string notes = 3;
+}
+
+message ReturnPlanResponse {
+  factory.workgraph.v1.PlanState plan = 1;
+}
+
+message AbandonPlanRequest {
+  string root = 1;
+  string reason = 2;
+}
+
+message AbandonPlanResponse {
+  factory.workgraph.v1.PlanState plan = 1;
 }
 
 message ListProfilesRequest {}

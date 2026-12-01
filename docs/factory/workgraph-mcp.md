@@ -358,7 +358,7 @@ the reads and the plan's writes put markdown in their text
 
 | Tool | Read-only | Arguments | Does |
 |---|---|---|---|
-| `plan_read` | yes | `root?`, `under?` | The plan's outline: items with ref, parent, kind, title, phase and the conditions that hold; edges other than `child_of`; the revision, the approved revision, and what drifted. `under` narrows it to an item and what's below it, and the edges that touch them (and adds `under` to the result) |
+| `plan_read` | yes | `root?`, `under?` | The plan's outline: items with ref, parent, kind, title, phase and the conditions that hold; edges other than `child_of`; the revision, the approved revision, and what drifted; the plan's `phase` (`draft`, `submitted`, `returned`, `executing`, `done`, `abandoned`), its `submitted_revision`, and a returned plan's `returned_notes`. `under` narrows it to an item and what's below it, and the edges that touch them (and adds `under` to the result) |
 | `item_read` | yes | `ref` | One item in full: spec, status, labels, annotations, its runs, and its attention items (resolved ones too, which is how a proposal's outcome comes back) |
 | `ready` | yes | `root?` | The items with the `Ready` condition |
 | `add_item` | | `parent`, `kind`, `title`, `body?`, `payload?`, `labels?` | `CreateNode`. `kind` is a short name (`Task`) or a type URL, the extensions' kinds included. The item lands `proposed` |
@@ -369,10 +369,10 @@ the reads and the plan's writes put markdown in their text
 | `report_change` | | `run?`, `group?`, `prs[]`, `releases[]?` | `ReportArtifact`: the PRs as one group in landing order (`position` 1..n, `of` n, named `group` or after the run), merged by URL with what's already on the run. A session bound to a run reports only for that run |
 | `list_repos` | yes | | The registry's repositories |
 | `list_profiles` | yes | | The registry's session profiles |
-| `submit` | | `root?`, `note?` | Hands the plan in at its current revision, returning it with `status: "awaiting_approval"`. The note goes on the plan as a `ReconcileNote` |
+| `submit` | | `root?`, `note?` | `SubmitPlan`: hands the plan in at its current revision, returning it with `status: "awaiting_approval"` and its approval item. The note goes on the plan as a `ReconcileNote`. An executing plan has nothing to submit: its changes are amendments |
 | `open_plan_review` | yes | `root?` | Plan review as an MCP App (`ui://factory/plan`, [below](#plan-review)). Returns `status: "awaiting_user"`; approves nothing |
-| `approve_revision` | app only | `root?`, `revision` | Approves the plan at `revision`, which must be the current one, and accepts its open `approval` items |
-| `return_plan` | app only | `root?`, `revision?`, `notes` | Declines the plan's open `approval` items with the notes as their comment, and puts the notes on the plan as a `ReconcileNote` |
+| `approve_revision` | app only | `root?`, `revision` | A submitted plan: `ApprovePlan` at `revision`, which must be the submitted one, so the plan is approved and starts executing with the default placements. An executing plan: approves an escalated amendment's `revision` (the current one) and accepts its open `approval` items |
+| `return_plan` | app only | `root?`, `revision?`, `notes` | A submitted plan: `ReturnPlan`, the notes on the plan as a `ReconcileNote` and on its approval item, declined. An executing plan: declines its open amendment `approval` items with the notes |
 
 `report_change` and the `ReportArtifact` RPC share
 `Factory::report_artifacts`, which merges by URL with what Omnigent detected
@@ -392,10 +392,13 @@ one without a draft adds nothing, and approves no revision either, unlike an
 `approval`: whoever accepts it makes the change, or tells the agent to.
 The plan's planner hears of either outcome in its next stage report.
 
-**Asking for approval.** In a planning run (`plan.v1`), the executor raises
-the `approval` item once the planner's session goes idle, so `submit` doesn't
-raise one. Outside a planning run, `submit` raises it, unless the plan
-already has an open one. Accepting it approves the plan's current revision.
+**Asking for approval.** `submit` and a planning run (`plan.v1`, once its
+planner's session goes idle) both submit the plan the same way, through the
+plan's lifecycle ([execution.md](execution.md#a-plans-lifecycle)): one
+`approval` item names the submitted revision, and submitting again
+unchanged keeps it. A write to the plan afterwards withdraws it, and the
+plan has to be submitted again. Accepting the item approves and starts the
+plan; declining it returns the plan with the comment as its notes.
 
 ### Text and structured results
 
@@ -571,15 +574,19 @@ planner ── submit ──▶ workgraph-mcp ◀── open_plan_review (re-run
   answers factory-ui's RPCs from the snapshot.
 - **The decision.** Approve calls `approve_revision` at the reviewed
   revision, so what's approved is what was reviewed (a plan that changed
-  since is refused, and the view says so). Return calls `return_plan` with
+  since is refused, and the view says so). For a submitted plan that's
+  `ApprovePlan`: one step approves it and starts it, with each session
+  placed by the registry's rules. Return calls `return_plan` with
   the person's notes. Both are app-only, through the host, as the person the
   desktop's grant names. Then the view tells the model with
   `ui/update-model-context` ("Approved revision … of the plan …", or
   "Returned … The reviewer's notes: …"), which the desktop posts into the
   session as `<mcp-app-context>` once it's idle.
-- Accepting the `approval` items means the reconciler finds nothing left to
-  approve. A returned plan isn't planned again by the reconciler yet: in a
-  chat, the planner reads the notes from `<mcp-app-context>`.
+- Approving resolves the plan's `approval` item, so the reconciler finds
+  nothing left to do. Returning it is `ReturnPlan`: a planning run's planner
+  session gets the notes as a follow-up and submits again once it's idle
+  (#192). In a chat, the planner reads them from `<mcp-app-context>`, or
+  `plan_read`'s `returned_notes`.
 
 ## An extension's views
 
@@ -726,7 +733,9 @@ driven by rmcp's client with bearer tokens. It covers:
   e2e fakes serve (`UPDATE_FIXTURES=1` rewrites it)
 - every built-in tool
 - a PR group's numbering and merge
-- a proposal's attention item and its outcome, and `submit`'s approval (once, and none in a planning run)
+- a proposal's attention item and its outcome, and `submit`'s approval (once: a planning run's own submission keeps it)
+- the plan's phase through review: approving starts it, returning it and a write after
+- each tool's action, enforced
 - the plan boundary
 - an extension that shadows a built-in name, or a built-in view's URI
 - a fixed grant over an in-memory pipe (the stdio path)

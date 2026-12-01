@@ -1039,3 +1039,168 @@ async fn pause_and_resume_a_run() {
         .unwrap();
     assert_eq!(item.resolution, "cancel");
 }
+
+/// The plan lifecycle's RPCs end to end: submit, return with notes, a write
+/// that reopens, submit again, approve and start in one call; the phase on
+/// `ListGraphs` and in `WatchGraph`.
+#[tokio::test]
+async fn a_plans_lifecycle() {
+    use wg::PlanPhase::*;
+    let registry =
+        Registry::from_yaml(include_str!("../../factory-core/registry.example.yaml")).unwrap();
+    let (c, factory) = serve_with(registry).await;
+    let on_registry = wg::Plan {
+        repos: vec![
+            factory
+                .registry()
+                .repo("open-lakehouse/luminescent-lakehouse")
+                .unwrap()
+                .clone(),
+        ],
+        ..Default::default()
+    };
+    let root = create(&c, "", PLAN, payload::spec("P", "", &on_registry)).await;
+    create(&c, &root, TASK, payload::spec("A", "", &task("a", &[]))).await;
+    let phase = |p: &wg::PlanState| p.phase.as_known().unwrap();
+    let state = || async {
+        c.get_plan_state(v1::GetPlanStateRequest {
+            root: root.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_owned()
+        .plan
+        .clone()
+    };
+    assert_eq!(phase(&*state().await), PLAN_PHASE_DRAFT);
+
+    let mut stream = c
+        .watch_graph(v1::WatchGraphRequest {
+            root: root.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    stream.message().await.unwrap().unwrap();
+
+    let submitted = c
+        .submit_plan(v1::SubmitPlanRequest {
+            root: root.clone(),
+            note: "Ready.".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_owned();
+    assert_eq!(phase(&submitted.plan), PLAN_PHASE_SUBMITTED);
+    assert_eq!(submitted.plan.approval, submitted.approval.r#ref);
+    // Its approval item and the new phase reach the watcher.
+    let mut saw_plan = false;
+    for _ in 0..4 {
+        let msg = stream.message().await.unwrap().unwrap().to_owned_message();
+        if let Some(v1::watch_graph_response::Change::Plan(p)) = msg.change {
+            assert_eq!(phase(&p), PLAN_PHASE_SUBMITTED);
+            saw_plan = true;
+            break;
+        }
+    }
+    assert!(saw_plan, "the watcher hears the transition");
+    let graphs = c
+        .list_graphs(v1::ListGraphsRequest::default())
+        .await
+        .unwrap()
+        .into_owned();
+    let summary = graphs.graphs.iter().find(|g| g.root.r#ref == root).unwrap();
+    assert_eq!(phase(&summary.plan), PLAN_PHASE_SUBMITTED);
+
+    let revision = submitted.plan.submitted_revision.clone();
+    let err = c
+        .return_plan(v1::ReturnPlanRequest {
+            root: root.clone(),
+            revision: revision.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidArgument, "notes are required");
+    let returned = c
+        .return_plan(v1::ReturnPlanRequest {
+            root: root.clone(),
+            revision: revision.clone(),
+            notes: "Add tests.".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_owned();
+    assert_eq!(phase(&returned.plan), PLAN_PHASE_RETURNED);
+    assert_eq!(returned.plan.notes, "Add tests.");
+    let err = c
+        .approve_plan(v1::ApprovePlanRequest {
+            root: root.clone(),
+            revision: revision.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.code,
+        ErrorCode::FailedPrecondition,
+        "returned, not submitted"
+    );
+
+    create(&c, &root, TASK, payload::spec("Tests", "", &task("t", &[]))).await;
+    assert_eq!(phase(&*state().await), PLAN_PHASE_DRAFT);
+    let submitted = c
+        .submit_plan(v1::SubmitPlanRequest {
+            root: root.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_owned();
+    let approved = c
+        .approve_plan(v1::ApprovePlanRequest {
+            root: root.clone(),
+            revision: submitted.plan.submitted_revision.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_owned();
+    assert_eq!(phase(&approved.plan), PLAN_PHASE_EXECUTING);
+    assert!(!approved.placements.is_empty());
+    assert_eq!(
+        revision_approved(&c, &root).await,
+        submitted.plan.submitted_revision
+    );
+    let execution = factory_server::runs::execution(&factory, &root)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(execution.revision, submitted.plan.submitted_revision);
+
+    let abandoned = c
+        .abandon_plan(v1::AbandonPlanRequest {
+            root: root.clone(),
+            reason: "superseded".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_owned();
+    assert_eq!(phase(&abandoned.plan), PLAN_PHASE_ABANDONED);
+}
+
+async fn revision_approved(c: &Client, root: &str) -> String {
+    c.get_graph(v1::GetGraphRequest {
+        root: root.into(),
+        ..Default::default()
+    })
+    .await
+    .unwrap()
+    .into_owned()
+    .approved_revision
+    .clone()
+}

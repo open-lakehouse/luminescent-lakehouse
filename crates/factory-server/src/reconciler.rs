@@ -65,7 +65,7 @@ use factory_core::driver::{
     SessionItem, SessionLabels, SessionRequest, SessionSnapshot, SessionStatus, Target,
 };
 use factory_core::executor::{self, Action, ExecContext, Observations, SessionView, role};
-use factory_core::{Error, Factory, Provenance, Result, artifact, payload, schema};
+use factory_core::{Error, Factory, Provenance, Result, artifact, lifecycle, payload, schema};
 use factory_proto::workgraph::v1 as wg;
 use futures::StreamExt;
 use futures::stream::BoxStream;
@@ -291,9 +291,14 @@ impl Reconciler {
 
     async fn graph(&self, root: &str, pass: u64) -> Result<()> {
         let execution = runs::execution(&self.factory, root).await?;
-        if execution.is_some() {
+        // Only an executing plan is amended and dispatched: a draft, a
+        // submitted or returned plan waits for its approval, and a done or
+        // abandoned one has nothing left to start.
+        let plan = self.factory.plan_state(root).await?;
+        if execution.is_some() && lifecycle::phase(&plan) == wg::PlanPhase::PLAN_PHASE_EXECUTING {
             self.amend(root).await?;
             self.dispatch(root).await?;
+            self.factory.finish_plan(root, &self.who).await?;
         }
         let choice = execution
             .as_ref()
@@ -670,6 +675,7 @@ impl Reconciler {
         interventions: &mut Vec<wg::PauseInfo>,
     ) -> Result<Observations> {
         let mut seen = Observations::at(self.now());
+        seen.plan = self.factory.plan_state(root).await?;
         let active: Vec<(u32, String)> = run
             .steps
             .iter()
@@ -1330,6 +1336,19 @@ impl Reconciler {
             } => {
                 self.raise(root, run, kind, summary, step).await?;
             }
+            Action::SubmitPlan { note } => {
+                let mut by = Provenance::new(self.who.actor.clone(), "planning");
+                by.run_ref = run.r#ref.clone();
+                match self.factory.submit_plan(root, &note, &by).await {
+                    Ok(_) => {}
+                    // The plan moved on in between (approved, abandoned):
+                    // the next pass sees where it is.
+                    Err(e @ Error::FailedPrecondition(_)) => {
+                        tracing::info!(root, run = %run.r#ref, "not submitting: {e}");
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
             Action::Complete { node_done } => {
                 runs::finish(run, wg::RunState::RUN_STATE_COMPLETED, "");
                 if node_done {
@@ -1775,6 +1794,52 @@ impl Reconciler {
 
     // --- resolutions ----------------------------------------------------
 
+    /// Apply a person's decision on a submitted plan's approval item, made
+    /// in the inbox (`ResolveAttention`) rather than through `ApprovePlan`
+    /// or `ReturnPlan`. Only a store failure is worth another pass: a plan
+    /// that can't start goes back to its planner with the reason.
+    async fn decide_submission(&self, root: &str, item: &wg::Attention) -> Result<()> {
+        let state = self.factory.plan_state(root).await?;
+        if lifecycle::phase(&state) != wg::PlanPhase::PLAN_PHASE_SUBMITTED
+            || state.approval != item.r#ref
+        {
+            // Decided another way already, or withdrawn by a write.
+            return Ok(());
+        }
+        let by = Provenance::new(item.resolved_by.clone(), "attention");
+        if item.resolution == "decline" {
+            let notes = if item.comment.trim().is_empty() {
+                "Declined without notes."
+            } else {
+                item.comment.as_str()
+            };
+            self.factory
+                .return_plan(root, Some(&state.submitted_revision), notes, &by)
+                .await?;
+            return Ok(());
+        }
+        match self
+            .factory
+            .approve_plan(root, &state.submitted_revision, &Default::default(), &by)
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(e @ (Error::FailedPrecondition(_) | Error::MissingRepo(_))) => {
+                tracing::warn!(root, "approving the plan: {e}");
+                self.factory
+                    .return_plan(
+                        root,
+                        Some(&state.submitted_revision),
+                        &format!("Approved, but it couldn't start: {e}"),
+                        &by,
+                    )
+                    .await?;
+                Ok(())
+            }
+            Err(e) => Err(e),
+        }
+    }
+
     async fn apply_resolutions(&self, root: &str) -> Result<()> {
         for mut item in self.factory.attention(Some(root), true).await? {
             if !item.resolved || item.applied {
@@ -1830,6 +1895,17 @@ impl Reconciler {
                     // graph refuses is recorded on the item.
                     if let Err(e) = self.apply_proposal(root, &mut item).await {
                         tracing::warn!(item = %item.r#ref, "applying the proposal: {e}");
+                        continue;
+                    }
+                }
+                // A submitted plan's approval: accepting it approves and
+                // starts the plan, with the default placements; declining it
+                // returns the plan with the comment as its notes (#192).
+                (Some(wg::AttentionKind::ATTENTION_KIND_APPROVAL), "accept" | "decline")
+                    if lifecycle::is_submission(&item, root) =>
+                {
+                    if let Err(e) = self.decide_submission(root, &item).await {
+                        tracing::warn!(item = %item.r#ref, "deciding the plan: {e}");
                         continue;
                     }
                 }

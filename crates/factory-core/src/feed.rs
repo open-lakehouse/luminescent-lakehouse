@@ -128,9 +128,14 @@ impl Follower {
                 .ok()
                 .and_then(|items| items.into_iter().find(|i| i.r#ref == a)),
         };
+        let plan = if entry.plan {
+            self.factory.plan_state(&entry.root).await.ok()
+        } else {
+            None
+        };
         tracing::debug!(root = %entry.root, origin = %entry.origin, "change from another process");
         self.factory
-            .send(&entry.root, &entry.revision, run, attention);
+            .send(&entry.root, &entry.revision, run, attention, plan);
     }
 }
 

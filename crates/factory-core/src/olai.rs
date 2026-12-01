@@ -45,10 +45,11 @@ pub enum FactoryLabel {
     Event,
     Attention,
     Feed,
+    PlanState,
 }
 
 impl FactoryLabel {
-    const ALL: [FactoryLabel; 8] = [
+    const ALL: [FactoryLabel; 9] = [
         Self::Node,
         Self::Annotation,
         Self::Revision,
@@ -57,6 +58,7 @@ impl FactoryLabel {
         Self::Event,
         Self::Attention,
         Self::Feed,
+        Self::PlanState,
     ];
 }
 
@@ -87,6 +89,7 @@ impl Label for FactoryLabel {
             Self::Event => "event",
             Self::Attention => "attention",
             Self::Feed => "feed",
+            Self::PlanState => "plan_state",
         }
     }
 }
@@ -579,6 +582,20 @@ where
     async fn runs(&self, root: &str) -> Result<Vec<wg::Run>> {
         self.records(FactoryLabel::Run, &[graph_segment(root)?])
             .await
+    }
+
+    async fn put_plan_state(&self, state: &wg::PlanState) -> Result<()> {
+        let name = ResourceName::new([graph_segment(&state.root)?]);
+        self.put_record(FactoryLabel::PlanState, name, state).await
+    }
+
+    async fn plan_state(&self, root: &str) -> Result<Option<wg::PlanState>> {
+        let name = ResourceName::new([graph_segment(root)?]);
+        match self.store.get_by_name(FactoryLabel::PlanState, &name).await {
+            Ok(obj) => Ok(obj.properties.map(serde_json::from_value).transpose()?),
+            Err(olai_store::Error::NotFound) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
     }
 
     async fn append_event(&self, root: &str, event: &Event) -> Result<()> {

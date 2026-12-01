@@ -13,7 +13,6 @@ use factory_core::schema::{PLAN, TASK};
 use factory_core::{Factory, FactoryBuilder, Provenance, Registry, olai};
 use factory_proto::workgraph::v1 as wg;
 use factory_server::reconciler::{Config, Reconciler};
-use factory_server::runs;
 
 pub const REPO: &str = "open-lakehouse/luminescent-lakehouse";
 pub const OTHER: &str = "open-lakehouse/trestle";
@@ -123,11 +122,15 @@ pub async fn add_task(f: &Factory, root: &str, title: &str, repo: &str) -> Strin
     .r#ref
 }
 
-/// Approve the current revision and execute it.
+/// Submit the plan unless it is already, then approve and start it with
+/// the default placements, as a person's one approval does.
 pub async fn execute(f: &Factory, root: &str) {
-    let state = f.graph(root).await.unwrap();
-    f.approve(root, &state.revision, &who()).await.unwrap();
-    runs::start_execution(f, root, &state.revision, &Default::default(), &who())
+    use factory_core::lifecycle::phase;
+    let mut state = f.plan_state(root).await.unwrap();
+    if phase(&state) != wg::PlanPhase::PLAN_PHASE_SUBMITTED {
+        state = f.submit_plan(root, "", &who()).await.unwrap().0;
+    }
+    f.approve_plan(root, &state.submitted_revision, &Default::default(), &who())
         .await
         .unwrap();
 }

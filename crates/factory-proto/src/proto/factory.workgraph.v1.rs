@@ -15366,6 +15366,200 @@ impl ::buffa::Enumeration for RunState {
         ]
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[repr(i32)]
+pub enum PlanPhase {
+    PLAN_PHASE_UNSPECIFIED = 0i32,
+    /// Being written. Nothing is dispatched.
+    PLAN_PHASE_DRAFT = 1i32,
+    /// Handed in at `submitted_revision`, with an open approval item.
+    PLAN_PHASE_SUBMITTED = 2i32,
+    /// Sent back with notes. The first write moves it to DRAFT, and a
+    /// planning run's planner submits again.
+    PLAN_PHASE_RETURNED = 3i32,
+    /// Approved and started: the reconciler dispatches its ready nodes.
+    /// Amendments move its revision without changing the phase.
+    PLAN_PHASE_EXECUTING = 4i32,
+    /// Every node done or dropped.
+    PLAN_PHASE_DONE = 5i32,
+    /// Given up: its live runs are canceled and nothing is dispatched.
+    PLAN_PHASE_ABANDONED = 6i32,
+}
+impl PlanPhase {
+    ///Idiomatic alias for [`Self::PLAN_PHASE_UNSPECIFIED`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Unspecified: Self = Self::PLAN_PHASE_UNSPECIFIED;
+    ///Idiomatic alias for [`Self::PLAN_PHASE_DRAFT`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Draft: Self = Self::PLAN_PHASE_DRAFT;
+    ///Idiomatic alias for [`Self::PLAN_PHASE_SUBMITTED`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Submitted: Self = Self::PLAN_PHASE_SUBMITTED;
+    ///Idiomatic alias for [`Self::PLAN_PHASE_RETURNED`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Returned: Self = Self::PLAN_PHASE_RETURNED;
+    ///Idiomatic alias for [`Self::PLAN_PHASE_EXECUTING`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Executing: Self = Self::PLAN_PHASE_EXECUTING;
+    ///Idiomatic alias for [`Self::PLAN_PHASE_DONE`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Done: Self = Self::PLAN_PHASE_DONE;
+    ///Idiomatic alias for [`Self::PLAN_PHASE_ABANDONED`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Abandoned: Self = Self::PLAN_PHASE_ABANDONED;
+}
+impl ::core::default::Default for PlanPhase {
+    fn default() -> Self {
+        Self::PLAN_PHASE_UNSPECIFIED
+    }
+}
+impl ::serde::Serialize for PlanPhase {
+    fn serialize<S: ::serde::Serializer>(
+        &self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        s.serialize_str(::buffa::Enumeration::proto_name(self))
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for PlanPhase {
+    fn deserialize<D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        struct _V;
+        impl ::serde::de::Visitor<'_> for _V {
+            type Value = PlanPhase;
+            fn expecting(
+                &self,
+                f: &mut ::core::fmt::Formatter<'_>,
+            ) -> ::core::fmt::Result {
+                f.write_str(
+                    concat!("a string, integer, or null for ", stringify!(PlanPhase)),
+                )
+            }
+            fn visit_str<E: ::serde::de::Error>(
+                self,
+                v: &str,
+            ) -> ::core::result::Result<PlanPhase, E> {
+                <PlanPhase as ::buffa::Enumeration>::from_proto_name(v)
+                    .ok_or_else(|| { ::serde::de::Error::unknown_variant(v, &[]) })
+            }
+            fn visit_i64<E: ::serde::de::Error>(
+                self,
+                v: i64,
+            ) -> ::core::result::Result<PlanPhase, E> {
+                let v32 = i32::try_from(v)
+                    .map_err(|_| {
+                        ::serde::de::Error::custom(
+                            ::buffa::alloc::format!("enum value {v} out of i32 range"),
+                        )
+                    })?;
+                <PlanPhase as ::buffa::Enumeration>::from_i32(v32)
+                    .ok_or_else(|| {
+                        ::serde::de::Error::custom(
+                            ::buffa::alloc::format!("unknown enum value {v32}"),
+                        )
+                    })
+            }
+            fn visit_u64<E: ::serde::de::Error>(
+                self,
+                v: u64,
+            ) -> ::core::result::Result<PlanPhase, E> {
+                let v32 = i32::try_from(v)
+                    .map_err(|_| {
+                        ::serde::de::Error::custom(
+                            ::buffa::alloc::format!("enum value {v} out of i32 range"),
+                        )
+                    })?;
+                <PlanPhase as ::buffa::Enumeration>::from_i32(v32)
+                    .ok_or_else(|| {
+                        ::serde::de::Error::custom(
+                            ::buffa::alloc::format!("unknown enum value {v32}"),
+                        )
+                    })
+            }
+            fn visit_unit<E: ::serde::de::Error>(
+                self,
+            ) -> ::core::result::Result<PlanPhase, E> {
+                ::core::result::Result::Ok(::core::default::Default::default())
+            }
+        }
+        d.deserialize_any(_V)
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for PlanPhase {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+impl ::buffa::Enumeration for PlanPhase {
+    fn from_i32(value: i32) -> ::core::option::Option<Self> {
+        match value {
+            0i32 => ::core::option::Option::Some(Self::PLAN_PHASE_UNSPECIFIED),
+            1i32 => ::core::option::Option::Some(Self::PLAN_PHASE_DRAFT),
+            2i32 => ::core::option::Option::Some(Self::PLAN_PHASE_SUBMITTED),
+            3i32 => ::core::option::Option::Some(Self::PLAN_PHASE_RETURNED),
+            4i32 => ::core::option::Option::Some(Self::PLAN_PHASE_EXECUTING),
+            5i32 => ::core::option::Option::Some(Self::PLAN_PHASE_DONE),
+            6i32 => ::core::option::Option::Some(Self::PLAN_PHASE_ABANDONED),
+            _ => ::core::option::Option::None,
+        }
+    }
+    fn to_i32(&self) -> i32 {
+        *self as i32
+    }
+    fn proto_name(&self) -> &'static str {
+        match self {
+            Self::PLAN_PHASE_UNSPECIFIED => "PLAN_PHASE_UNSPECIFIED",
+            Self::PLAN_PHASE_DRAFT => "PLAN_PHASE_DRAFT",
+            Self::PLAN_PHASE_SUBMITTED => "PLAN_PHASE_SUBMITTED",
+            Self::PLAN_PHASE_RETURNED => "PLAN_PHASE_RETURNED",
+            Self::PLAN_PHASE_EXECUTING => "PLAN_PHASE_EXECUTING",
+            Self::PLAN_PHASE_DONE => "PLAN_PHASE_DONE",
+            Self::PLAN_PHASE_ABANDONED => "PLAN_PHASE_ABANDONED",
+        }
+    }
+    fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
+        match name {
+            "PLAN_PHASE_UNSPECIFIED" => {
+                ::core::option::Option::Some(Self::PLAN_PHASE_UNSPECIFIED)
+            }
+            "PLAN_PHASE_DRAFT" => ::core::option::Option::Some(Self::PLAN_PHASE_DRAFT),
+            "PLAN_PHASE_SUBMITTED" => {
+                ::core::option::Option::Some(Self::PLAN_PHASE_SUBMITTED)
+            }
+            "PLAN_PHASE_RETURNED" => {
+                ::core::option::Option::Some(Self::PLAN_PHASE_RETURNED)
+            }
+            "PLAN_PHASE_EXECUTING" => {
+                ::core::option::Option::Some(Self::PLAN_PHASE_EXECUTING)
+            }
+            "PLAN_PHASE_DONE" => ::core::option::Option::Some(Self::PLAN_PHASE_DONE),
+            "PLAN_PHASE_ABANDONED" => {
+                ::core::option::Option::Some(Self::PLAN_PHASE_ABANDONED)
+            }
+            _ => ::core::option::Option::None,
+        }
+    }
+    fn values() -> &'static [Self] {
+        &[
+            Self::PLAN_PHASE_UNSPECIFIED,
+            Self::PLAN_PHASE_DRAFT,
+            Self::PLAN_PHASE_SUBMITTED,
+            Self::PLAN_PHASE_RETURNED,
+            Self::PLAN_PHASE_EXECUTING,
+            Self::PLAN_PHASE_DONE,
+            Self::PLAN_PHASE_ABANDONED,
+        ]
+    }
+}
 /// An append-only note on a node.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -18652,6 +18846,17 @@ pub struct PlannerReports {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub sent_at: ::buffa::MessageField<::buffa_types::google::protobuf::Timestamp>,
+    /// The returned plan's approval item whose notes went to the planner
+    /// session, so they're sent once and the next idle turn submits again.
+    ///
+    /// Field 6: `answered_return`
+    #[serde(
+        rename = "answeredReturn",
+        alias = "answered_return",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub answered_return: ::buffa::alloc::string::String,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -18664,6 +18869,7 @@ impl ::core::fmt::Debug for PlannerReports {
             .field("step", &self.step)
             .field("turn", &self.turn)
             .field("sent_at", &self.sent_at)
+            .field("answered_return", &self.answered_return)
             .finish()
     }
 }
@@ -18717,6 +18923,11 @@ impl ::buffa::Message for PlannerReports {
                 += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
                     + inner_size;
         }
+        if !self.answered_return.is_empty() {
+            size
+                += 1u32
+                    + ::buffa::types::string_encoded_len(&self.answered_return) as u32;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -18761,6 +18972,14 @@ impl ::buffa::Message for PlannerReports {
                 .encode(buf);
             ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
             self.sent_at.write_to(__cache, buf);
+        }
+        if !self.answered_return.is_empty() {
+            ::buffa::encoding::Tag::new(
+                    6u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(&self.answered_return, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -18829,6 +19048,16 @@ impl ::buffa::Message for PlannerReports {
                     depth,
                 )?;
             }
+            6u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 6u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::types::merge_string(&mut self.answered_return, buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, depth)?);
@@ -18842,6 +19071,7 @@ impl ::buffa::Message for PlannerReports {
         self.step = 0u32;
         self.turn = 0u32;
         self.sent_at = ::buffa::MessageField::none();
+        self.answered_return.clear();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -18872,6 +19102,399 @@ pub const __PLANNER_REPORTS_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::b
     type_url: "type.googleapis.com/factory.workgraph.v1.PlannerReports",
     to_json: ::buffa::type_registry::any_to_json::<PlannerReports>,
     from_json: ::buffa::type_registry::any_from_json::<PlannerReports>,
+    is_wkt: false,
+};
+/// A plan's lifecycle, one per root (docs/factory/architecture.md §1). Only
+/// the transitions write it (submit, approve, return, abandon, a write that
+/// reopens a submitted plan, the last node finishing); a root without one
+/// reads as derived from its approvals and execution.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct PlanState {
+    /// Field 1: `root`
+    #[serde(
+        rename = "root",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub root: ::buffa::alloc::string::String,
+    /// Field 2: `phase`
+    #[serde(
+        rename = "phase",
+        with = "::buffa::json_helpers::proto_enum",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_default_enum_value"
+    )]
+    pub phase: ::buffa::EnumValue<PlanPhase>,
+    /// SUBMITTED: the revision submitted, which the approval item names.
+    ///
+    /// Field 3: `submitted_revision`
+    #[serde(
+        rename = "submittedRevision",
+        alias = "submitted_revision",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub submitted_revision: ::buffa::alloc::string::String,
+    /// The approval item of the submission: open while SUBMITTED, the declined
+    /// one while RETURNED.
+    ///
+    /// Field 4: `approval`
+    #[serde(
+        rename = "approval",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub approval: ::buffa::alloc::string::String,
+    /// The revision ApprovePlan approved (amendments move the graph's approved
+    /// revision on from it).
+    ///
+    /// Field 5: `approved_revision`
+    #[serde(
+        rename = "approvedRevision",
+        alias = "approved_revision",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub approved_revision: ::buffa::alloc::string::String,
+    /// Field 7: `changed_by`
+    #[serde(
+        rename = "changedBy",
+        alias = "changed_by",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub changed_by: ::buffa::MessageField<Provenance>,
+    /// Field 8: `changed_at`
+    #[serde(
+        rename = "changedAt",
+        alias = "changed_at",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub changed_at: ::buffa::MessageField<::buffa_types::google::protobuf::Timestamp>,
+    /// RETURNED: the reviewer's notes. SUBMITTED: the submitter's note.
+    ///
+    /// Field 9: `notes`
+    #[serde(
+        rename = "notes",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub notes: ::buffa::alloc::string::String,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for PlanState {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("PlanState")
+            .field("root", &self.root)
+            .field("phase", &self.phase)
+            .field("submitted_revision", &self.submitted_revision)
+            .field("approval", &self.approval)
+            .field("approved_revision", &self.approved_revision)
+            .field("changed_by", &self.changed_by)
+            .field("changed_at", &self.changed_at)
+            .field("notes", &self.notes)
+            .finish()
+    }
+}
+impl PlanState {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/factory.workgraph.v1.PlanState";
+}
+impl ::buffa::DefaultInstance for PlanState {
+    fn default_instance() -> &'static Self {
+        static VALUE: ::buffa::__private::OnceBox<PlanState> = ::buffa::__private::OnceBox::new();
+        VALUE.get_or_init(|| ::buffa::alloc::boxed::Box::new(Self::default()))
+    }
+}
+impl ::buffa::MessageName for PlanState {
+    const PACKAGE: &'static str = "factory.workgraph.v1";
+    const NAME: &'static str = "PlanState";
+    const FULL_NAME: &'static str = "factory.workgraph.v1.PlanState";
+    const TYPE_URL: &'static str = "type.googleapis.com/factory.workgraph.v1.PlanState";
+}
+impl ::buffa::Message for PlanState {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// The result is a `u32`; the protobuf specification requires all
+    /// messages to fit within 2 GiB (2,147,483,647 bytes), so a
+    /// compliant message will never overflow this type.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u32;
+        if !self.root.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.root) as u32;
+        }
+        {
+            let val = self.phase.to_i32();
+            if val != 0 {
+                size += 1u32 + ::buffa::types::int32_encoded_len(val) as u32;
+            }
+        }
+        if !self.submitted_revision.is_empty() {
+            size
+                += 1u32
+                    + ::buffa::types::string_encoded_len(&self.submitted_revision)
+                        as u32;
+        }
+        if !self.approval.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.approval) as u32;
+        }
+        if !self.approved_revision.is_empty() {
+            size
+                += 1u32
+                    + ::buffa::types::string_encoded_len(&self.approved_revision) as u32;
+        }
+        if self.changed_by.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.changed_by.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
+        if self.changed_at.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.changed_at.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
+        if !self.notes.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.notes) as u32;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u32;
+        size
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::bytes::BufMut,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.root.is_empty() {
+            ::buffa::encoding::Tag::new(
+                    1u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(&self.root, buf);
+        }
+        {
+            let val = self.phase.to_i32();
+            if val != 0 {
+                ::buffa::encoding::Tag::new(2u32, ::buffa::encoding::WireType::Varint)
+                    .encode(buf);
+                ::buffa::types::encode_int32(val, buf);
+            }
+        }
+        if !self.submitted_revision.is_empty() {
+            ::buffa::encoding::Tag::new(
+                    3u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(&self.submitted_revision, buf);
+        }
+        if !self.approval.is_empty() {
+            ::buffa::encoding::Tag::new(
+                    4u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(&self.approval, buf);
+        }
+        if !self.approved_revision.is_empty() {
+            ::buffa::encoding::Tag::new(
+                    5u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(&self.approved_revision, buf);
+        }
+        if self.changed_by.is_set() {
+            ::buffa::encoding::Tag::new(
+                    7u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+            self.changed_by.write_to(__cache, buf);
+        }
+        if self.changed_at.is_set() {
+            ::buffa::encoding::Tag::new(
+                    8u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+            self.changed_at.write_to(__cache, buf);
+        }
+        if !self.notes.is_empty() {
+            ::buffa::encoding::Tag::new(
+                    9u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(&self.notes, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        depth: u32,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 1u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::types::merge_string(&mut self.root, buf)?;
+            }
+            2u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 2u32,
+                        expected: 0u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                self.phase = ::buffa::EnumValue::from(
+                    ::buffa::types::decode_int32(buf)?,
+                );
+            }
+            3u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 3u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::types::merge_string(&mut self.submitted_revision, buf)?;
+            }
+            4u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 4u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::types::merge_string(&mut self.approval, buf)?;
+            }
+            5u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 5u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::types::merge_string(&mut self.approved_revision, buf)?;
+            }
+            7u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 7u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::Message::merge_length_delimited(
+                    self.changed_by.get_or_insert_default(),
+                    buf,
+                    depth,
+                )?;
+            }
+            8u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 8u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::Message::merge_length_delimited(
+                    self.changed_at.get_or_insert_default(),
+                    buf,
+                    depth,
+                )?;
+            }
+            9u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 9u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::types::merge_string(&mut self.notes, buf)?;
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, depth)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.root.clear();
+        self.phase = ::buffa::EnumValue::from(0);
+        self.submitted_revision.clear();
+        self.approval.clear();
+        self.approved_revision.clear();
+        self.changed_by = ::buffa::MessageField::none();
+        self.changed_at = ::buffa::MessageField::none();
+        self.notes.clear();
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for PlanState {
+    const PROTO_FQN: &'static str = "factory.workgraph.v1.PlanState";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for PlanState {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __PLAN_STATE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/factory.workgraph.v1.PlanState",
+    to_json: ::buffa::type_registry::any_to_json::<PlanState>,
+    from_json: ::buffa::type_registry::any_from_json::<PlanState>,
     is_wkt: false,
 };
 #[allow(
@@ -48029,6 +48652,11 @@ pub mod __buffa {
             pub sent_at: ::buffa::MessageFieldView<
                 ::buffa_types::google::protobuf::__buffa::view::TimestampView<'a>,
             >,
+            /// The returned plan's approval item whose notes went to the planner
+            /// session, so they're sent once and the next idle turn submits again.
+            ///
+            /// Field 6: `answered_return`
+            pub answered_return: &'a str,
             pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
         }
         impl<'a> PlannerReportsView<'a> {
@@ -48115,6 +48743,18 @@ pub mod __buffa {
                                 }
                             }
                         }
+                        6u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 6u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.answered_return = ::buffa::types::borrow_str(&mut cur)?;
+                        }
                         1u32 => {
                             if tag.wire_type()
                                 != ::buffa::encoding::WireType::LengthDelimited
@@ -48187,6 +48827,7 @@ pub mod __buffa {
                         }
                         None => ::buffa::MessageField::none(),
                     },
+                    answered_return: self.answered_return.to_string(),
                     __buffa_unknown_fields: self
                         .__buffa_unknown_fields
                         .to_owned()
@@ -48221,6 +48862,12 @@ pub mod __buffa {
                     size
                         += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
                             + inner_size;
+                }
+                if !self.answered_return.is_empty() {
+                    size
+                        += 1u32
+                            + ::buffa::types::string_encoded_len(&self.answered_return)
+                                as u32;
                 }
                 size += self.__buffa_unknown_fields.encoded_len() as u32;
                 size
@@ -48273,6 +48920,14 @@ pub mod __buffa {
                         .encode(buf);
                     ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
                     self.sent_at.write_to(__cache, buf);
+                }
+                if !self.answered_return.is_empty() {
+                    ::buffa::encoding::Tag::new(
+                            6u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(&self.answered_return, buf);
                 }
                 self.__buffa_unknown_fields.write_to(buf);
             }
@@ -48329,6 +48984,9 @@ pub mod __buffa {
                     if let ::core::option::Option::Some(__v) = self.sent_at.as_option() {
                         __map.serialize_entry("sentAt", __v)?;
                     }
+                }
+                if !::buffa::json_helpers::skip_if::is_empty_str(self.answered_return) {
+                    __map.serialize_entry("answeredReturn", self.answered_return)?;
                 }
                 __map.end()
             }
@@ -48471,6 +49129,14 @@ pub mod __buffa {
             > {
                 &self.0.reborrow().sent_at
             }
+            /// The returned plan's approval item whose notes went to the planner
+            /// session, so they're sent once and the next idle turn submits again.
+            ///
+            /// Field 6: `answered_return`
+            #[must_use]
+            pub fn answered_return(&self) -> &'_ str {
+                self.0.reborrow().answered_return
+            }
         }
         impl ::core::convert::From<::buffa::OwnedView<PlannerReportsView<'static>>>
         for PlannerReportsOwnedView {
@@ -48495,6 +49161,659 @@ pub mod __buffa {
             type ViewHandle = PlannerReportsOwnedView;
         }
         impl ::serde::Serialize for PlannerReportsOwnedView {
+            fn serialize<__S: ::serde::Serializer>(
+                &self,
+                __s: __S,
+            ) -> ::core::result::Result<__S::Ok, __S::Error> {
+                ::serde::Serialize::serialize(&self.0, __s)
+            }
+        }
+        /// A plan's lifecycle, one per root (docs/factory/architecture.md §1). Only
+        /// the transitions write it (submit, approve, return, abandon, a write that
+        /// reopens a submitted plan, the last node finishing); a root without one
+        /// reads as derived from its approvals and execution.
+        #[derive(Clone, Debug, Default)]
+        pub struct PlanStateView<'a> {
+            /// Field 1: `root`
+            pub root: &'a str,
+            /// Field 2: `phase`
+            pub phase: ::buffa::EnumValue<super::super::PlanPhase>,
+            /// SUBMITTED: the revision submitted, which the approval item names.
+            ///
+            /// Field 3: `submitted_revision`
+            pub submitted_revision: &'a str,
+            /// The approval item of the submission: open while SUBMITTED, the declined
+            /// one while RETURNED.
+            ///
+            /// Field 4: `approval`
+            pub approval: &'a str,
+            /// The revision ApprovePlan approved (amendments move the graph's approved
+            /// revision on from it).
+            ///
+            /// Field 5: `approved_revision`
+            pub approved_revision: &'a str,
+            /// Field 7: `changed_by`
+            pub changed_by: ::buffa::MessageFieldView<
+                super::super::__buffa::view::ProvenanceView<'a>,
+            >,
+            /// Field 8: `changed_at`
+            pub changed_at: ::buffa::MessageFieldView<
+                ::buffa_types::google::protobuf::__buffa::view::TimestampView<'a>,
+            >,
+            /// RETURNED: the reviewer's notes. SUBMITTED: the submitter's note.
+            ///
+            /// Field 9: `notes`
+            pub notes: &'a str,
+            pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+        }
+        impl<'a> PlanStateView<'a> {
+            /// Decode from `buf`, enforcing a recursion depth limit for nested messages.
+            ///
+            /// Called by [`::buffa::MessageView::decode_view`] with [`::buffa::RECURSION_LIMIT`]
+            /// and by generated sub-message decode arms with `depth - 1`.
+            ///
+            /// **Not part of the public API.** Named with a leading underscore to
+            /// signal that it is for generated-code use only.
+            #[doc(hidden)]
+            pub fn _decode_depth(
+                buf: &'a [u8],
+                depth: u32,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                let mut view = Self::default();
+                view._merge_into_view(buf, depth)?;
+                ::core::result::Result::Ok(view)
+            }
+            /// Merge fields from `buf` into this view (proto merge semantics).
+            ///
+            /// Repeated fields append; singular fields last-wins; singular
+            /// MESSAGE fields merge recursively. Used by sub-message decode
+            /// arms when the same field appears multiple times on the wire.
+            ///
+            /// **Not part of the public API.**
+            #[doc(hidden)]
+            pub fn _merge_into_view(
+                &mut self,
+                buf: &'a [u8],
+                depth: u32,
+            ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+                let _ = depth;
+                #[allow(unused_variables)]
+                let view = self;
+                let mut cur: &'a [u8] = buf;
+                while !cur.is_empty() {
+                    let before_tag = cur;
+                    let tag = ::buffa::encoding::Tag::decode(&mut cur)?;
+                    match tag.field_number() {
+                        1u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 1u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.root = ::buffa::types::borrow_str(&mut cur)?;
+                        }
+                        2u32 => {
+                            if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 2u32,
+                                    expected: 0u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.phase = ::buffa::EnumValue::from(
+                                ::buffa::types::decode_int32(&mut cur)?,
+                            );
+                        }
+                        3u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 3u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.submitted_revision = ::buffa::types::borrow_str(
+                                &mut cur,
+                            )?;
+                        }
+                        4u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 4u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.approval = ::buffa::types::borrow_str(&mut cur)?;
+                        }
+                        5u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 5u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.approved_revision = ::buffa::types::borrow_str(
+                                &mut cur,
+                            )?;
+                        }
+                        7u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 7u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            if depth == 0 {
+                                return Err(::buffa::DecodeError::RecursionLimitExceeded);
+                            }
+                            let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                            match view.changed_by.as_mut() {
+                                Some(existing) => existing._merge_into_view(sub, depth - 1)?,
+                                None => {
+                                    view.changed_by = ::buffa::MessageFieldView::set(
+                                        super::super::__buffa::view::ProvenanceView::_decode_depth(
+                                            sub,
+                                            depth - 1,
+                                        )?,
+                                    );
+                                }
+                            }
+                        }
+                        8u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 8u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            if depth == 0 {
+                                return Err(::buffa::DecodeError::RecursionLimitExceeded);
+                            }
+                            let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                            match view.changed_at.as_mut() {
+                                Some(existing) => existing._merge_into_view(sub, depth - 1)?,
+                                None => {
+                                    view.changed_at = ::buffa::MessageFieldView::set(
+                                        ::buffa_types::google::protobuf::__buffa::view::TimestampView::_decode_depth(
+                                            sub,
+                                            depth - 1,
+                                        )?,
+                                    );
+                                }
+                            }
+                        }
+                        9u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 9u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.notes = ::buffa::types::borrow_str(&mut cur)?;
+                        }
+                        _ => {
+                            ::buffa::encoding::skip_field_depth(tag, &mut cur, depth)?;
+                            let span_len = before_tag.len() - cur.len();
+                            view.__buffa_unknown_fields
+                                .push_raw(&before_tag[..span_len]);
+                        }
+                    }
+                }
+                ::core::result::Result::Ok(())
+            }
+        }
+        impl<'a> ::buffa::MessageView<'a> for PlanStateView<'a> {
+            type Owned = super::super::PlanState;
+            fn decode_view(
+                buf: &'a [u8],
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                Self::_decode_depth(buf, ::buffa::RECURSION_LIMIT)
+            }
+            fn decode_view_with_limit(
+                buf: &'a [u8],
+                depth: u32,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                Self::_decode_depth(buf, depth)
+            }
+            fn to_owned_message(&self) -> super::super::PlanState {
+                self.to_owned_from_source(None)
+            }
+            #[allow(clippy::useless_conversion, clippy::needless_update)]
+            fn to_owned_from_source(
+                &self,
+                __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+            ) -> super::super::PlanState {
+                #[allow(unused_imports)]
+                use ::buffa::alloc::string::ToString as _;
+                let _ = __buffa_src;
+                super::super::PlanState {
+                    root: self.root.to_string(),
+                    phase: self.phase,
+                    submitted_revision: self.submitted_revision.to_string(),
+                    approval: self.approval.to_string(),
+                    approved_revision: self.approved_revision.to_string(),
+                    changed_by: match self.changed_by.as_option() {
+                        Some(v) => {
+                            ::buffa::MessageField::<
+                                super::super::Provenance,
+                            >::some(v.to_owned_from_source(__buffa_src))
+                        }
+                        None => ::buffa::MessageField::none(),
+                    },
+                    changed_at: match self.changed_at.as_option() {
+                        Some(v) => {
+                            ::buffa::MessageField::<
+                                ::buffa_types::google::protobuf::Timestamp,
+                            >::some(v.to_owned_from_source(__buffa_src))
+                        }
+                        None => ::buffa::MessageField::none(),
+                    },
+                    notes: self.notes.to_string(),
+                    __buffa_unknown_fields: self
+                        .__buffa_unknown_fields
+                        .to_owned()
+                        .unwrap_or_default()
+                        .into(),
+                    ..::core::default::Default::default()
+                }
+            }
+        }
+        impl<'a> ::buffa::ViewEncode<'a> for PlanStateView<'a> {
+            #[allow(clippy::needless_borrow, clippy::let_and_return)]
+            fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+                #[allow(unused_imports)]
+                use ::buffa::Enumeration as _;
+                let mut size = 0u32;
+                if !self.root.is_empty() {
+                    size += 1u32 + ::buffa::types::string_encoded_len(&self.root) as u32;
+                }
+                {
+                    let val = self.phase.to_i32();
+                    if val != 0 {
+                        size += 1u32 + ::buffa::types::int32_encoded_len(val) as u32;
+                    }
+                }
+                if !self.submitted_revision.is_empty() {
+                    size
+                        += 1u32
+                            + ::buffa::types::string_encoded_len(
+                                &self.submitted_revision,
+                            ) as u32;
+                }
+                if !self.approval.is_empty() {
+                    size
+                        += 1u32
+                            + ::buffa::types::string_encoded_len(&self.approval) as u32;
+                }
+                if !self.approved_revision.is_empty() {
+                    size
+                        += 1u32
+                            + ::buffa::types::string_encoded_len(&self.approved_revision)
+                                as u32;
+                }
+                if self.changed_by.is_set() {
+                    let __slot = __cache.reserve();
+                    let inner_size = self.changed_by.compute_size(__cache);
+                    __cache.set(__slot, inner_size);
+                    size
+                        += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                            + inner_size;
+                }
+                if self.changed_at.is_set() {
+                    let __slot = __cache.reserve();
+                    let inner_size = self.changed_at.compute_size(__cache);
+                    __cache.set(__slot, inner_size);
+                    size
+                        += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                            + inner_size;
+                }
+                if !self.notes.is_empty() {
+                    size
+                        += 1u32 + ::buffa::types::string_encoded_len(&self.notes) as u32;
+                }
+                size += self.__buffa_unknown_fields.encoded_len() as u32;
+                size
+            }
+            #[allow(clippy::needless_borrow)]
+            fn write_to(
+                &self,
+                __cache: &mut ::buffa::SizeCache,
+                buf: &mut impl ::buffa::bytes::BufMut,
+            ) {
+                #[allow(unused_imports)]
+                use ::buffa::Enumeration as _;
+                if !self.root.is_empty() {
+                    ::buffa::encoding::Tag::new(
+                            1u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(&self.root, buf);
+                }
+                {
+                    let val = self.phase.to_i32();
+                    if val != 0 {
+                        ::buffa::encoding::Tag::new(
+                                2u32,
+                                ::buffa::encoding::WireType::Varint,
+                            )
+                            .encode(buf);
+                        ::buffa::types::encode_int32(val, buf);
+                    }
+                }
+                if !self.submitted_revision.is_empty() {
+                    ::buffa::encoding::Tag::new(
+                            3u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(&self.submitted_revision, buf);
+                }
+                if !self.approval.is_empty() {
+                    ::buffa::encoding::Tag::new(
+                            4u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(&self.approval, buf);
+                }
+                if !self.approved_revision.is_empty() {
+                    ::buffa::encoding::Tag::new(
+                            5u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(&self.approved_revision, buf);
+                }
+                if self.changed_by.is_set() {
+                    ::buffa::encoding::Tag::new(
+                            7u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+                    self.changed_by.write_to(__cache, buf);
+                }
+                if self.changed_at.is_set() {
+                    ::buffa::encoding::Tag::new(
+                            8u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+                    self.changed_at.write_to(__cache, buf);
+                }
+                if !self.notes.is_empty() {
+                    ::buffa::encoding::Tag::new(
+                            9u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(&self.notes, buf);
+                }
+                self.__buffa_unknown_fields.write_to(buf);
+            }
+        }
+        /// Serializes this view as protobuf JSON.
+        ///
+        /// Implicit-presence fields with default values are omitted, `required`
+        /// fields are always emitted, explicit-presence (`optional`) fields are
+        /// emitted only when set, bytes fields are base64-encoded, and enum
+        /// values are their proto name strings.
+        ///
+        /// This impl uses `serialize_map(None)` because the number of emitted
+        /// fields depends on default-omission rules; serializers that require
+        /// known map lengths (e.g. `bincode`) will return a runtime error.
+        /// Use the owned message type for those formats.
+        impl<'__a> ::serde::Serialize for PlanStateView<'__a> {
+            fn serialize<__S: ::serde::Serializer>(
+                &self,
+                __s: __S,
+            ) -> ::core::result::Result<__S::Ok, __S::Error> {
+                use ::serde::ser::SerializeMap as _;
+                let mut __map = __s.serialize_map(::core::option::Option::None)?;
+                if !::buffa::json_helpers::skip_if::is_empty_str(self.root) {
+                    __map.serialize_entry("root", self.root)?;
+                }
+                if !::buffa::json_helpers::skip_if::is_default_enum_value(&self.phase) {
+                    __map.serialize_entry("phase", &self.phase)?;
+                }
+                if !::buffa::json_helpers::skip_if::is_empty_str(
+                    self.submitted_revision,
+                ) {
+                    __map.serialize_entry("submittedRevision", self.submitted_revision)?;
+                }
+                if !::buffa::json_helpers::skip_if::is_empty_str(self.approval) {
+                    __map.serialize_entry("approval", self.approval)?;
+                }
+                if !::buffa::json_helpers::skip_if::is_empty_str(
+                    self.approved_revision,
+                ) {
+                    __map.serialize_entry("approvedRevision", self.approved_revision)?;
+                }
+                {
+                    if let ::core::option::Option::Some(__v) = self
+                        .changed_by
+                        .as_option()
+                    {
+                        __map.serialize_entry("changedBy", __v)?;
+                    }
+                }
+                {
+                    if let ::core::option::Option::Some(__v) = self
+                        .changed_at
+                        .as_option()
+                    {
+                        __map.serialize_entry("changedAt", __v)?;
+                    }
+                }
+                if !::buffa::json_helpers::skip_if::is_empty_str(self.notes) {
+                    __map.serialize_entry("notes", self.notes)?;
+                }
+                __map.end()
+            }
+        }
+        impl<'a> ::buffa::MessageName for PlanStateView<'a> {
+            const PACKAGE: &'static str = "factory.workgraph.v1";
+            const NAME: &'static str = "PlanState";
+            const FULL_NAME: &'static str = "factory.workgraph.v1.PlanState";
+            const TYPE_URL: &'static str = "type.googleapis.com/factory.workgraph.v1.PlanState";
+        }
+        impl<'v> ::buffa::DefaultViewInstance for PlanStateView<'v> {
+            fn default_view_instance<'a>() -> &'a Self
+            where
+                Self: 'a,
+            {
+                static VALUE: ::buffa::__private::OnceBox<PlanStateView<'static>> = ::buffa::__private::OnceBox::new();
+                VALUE
+                    .get_or_init(|| ::buffa::alloc::boxed::Box::new(
+                        <PlanStateView<'static>>::default(),
+                    ))
+            }
+        }
+        impl ::buffa::ViewReborrow for PlanStateView<'static> {
+            type Reborrowed<'b> = PlanStateView<'b>;
+            fn reborrow<'b>(this: &'b Self) -> &'b Self::Reborrowed<'b> {
+                this
+            }
+        }
+        /** Self-contained, `'static` owned view of a `PlanState` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`PlanStateView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`PlanStateView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+        #[derive(Clone, Debug)]
+        pub struct PlanStateOwnedView(::buffa::OwnedView<PlanStateView<'static>>);
+        impl PlanStateOwnedView {
+            /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+            ///
+            /// The view borrows directly from the buffer's data; the buffer is
+            /// retained inside the returned handle.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+            /// protobuf data.
+            pub fn decode(
+                bytes: ::buffa::bytes::Bytes,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                ::core::result::Result::Ok(
+                    PlanStateOwnedView(::buffa::OwnedView::decode(bytes)?),
+                )
+            }
+            /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+            /// max message size).
+            ///
+            /// # Errors
+            ///
+            /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+            /// exceeds the configured limits.
+            pub fn decode_with_options(
+                bytes: ::buffa::bytes::Bytes,
+                opts: &::buffa::DecodeOptions,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                ::core::result::Result::Ok(
+                    PlanStateOwnedView(
+                        ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+                    ),
+                )
+            }
+            /// Build from an owned message via an encode → decode round-trip.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`::buffa::DecodeError`] if the re-encoded bytes are
+            /// somehow invalid (should not happen for well-formed messages).
+            pub fn from_owned(
+                msg: &super::super::PlanState,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                ::core::result::Result::Ok(
+                    PlanStateOwnedView(::buffa::OwnedView::from_owned(msg)?),
+                )
+            }
+            /// Borrow the full [`PlanStateView`] with its lifetime tied to `&self`.
+            #[must_use]
+            pub fn view(&self) -> &PlanStateView<'_> {
+                self.0.reborrow()
+            }
+            /// Convert to the owned message type.
+            #[must_use]
+            pub fn to_owned_message(&self) -> super::super::PlanState {
+                self.0.to_owned_message()
+            }
+            /// The underlying bytes buffer.
+            #[must_use]
+            pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+                self.0.bytes()
+            }
+            /// Consume the handle, returning the underlying bytes buffer.
+            #[must_use]
+            pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+                self.0.into_bytes()
+            }
+            /// Field 1: `root`
+            #[must_use]
+            pub fn root(&self) -> &'_ str {
+                self.0.reborrow().root
+            }
+            /// Field 2: `phase`
+            #[must_use]
+            pub fn phase(&self) -> ::buffa::EnumValue<super::super::PlanPhase> {
+                self.0.reborrow().phase
+            }
+            /// SUBMITTED: the revision submitted, which the approval item names.
+            ///
+            /// Field 3: `submitted_revision`
+            #[must_use]
+            pub fn submitted_revision(&self) -> &'_ str {
+                self.0.reborrow().submitted_revision
+            }
+            /// The approval item of the submission: open while SUBMITTED, the declined
+            /// one while RETURNED.
+            ///
+            /// Field 4: `approval`
+            #[must_use]
+            pub fn approval(&self) -> &'_ str {
+                self.0.reborrow().approval
+            }
+            /// The revision ApprovePlan approved (amendments move the graph's approved
+            /// revision on from it).
+            ///
+            /// Field 5: `approved_revision`
+            #[must_use]
+            pub fn approved_revision(&self) -> &'_ str {
+                self.0.reborrow().approved_revision
+            }
+            /// Field 7: `changed_by`
+            #[must_use]
+            pub fn changed_by(
+                &self,
+            ) -> &::buffa::MessageFieldView<
+                super::super::__buffa::view::ProvenanceView<'_>,
+            > {
+                &self.0.reborrow().changed_by
+            }
+            /// Field 8: `changed_at`
+            #[must_use]
+            pub fn changed_at(
+                &self,
+            ) -> &::buffa::MessageFieldView<
+                ::buffa_types::google::protobuf::__buffa::view::TimestampView<'_>,
+            > {
+                &self.0.reborrow().changed_at
+            }
+            /// RETURNED: the reviewer's notes. SUBMITTED: the submitter's note.
+            ///
+            /// Field 9: `notes`
+            #[must_use]
+            pub fn notes(&self) -> &'_ str {
+                self.0.reborrow().notes
+            }
+        }
+        impl ::core::convert::From<::buffa::OwnedView<PlanStateView<'static>>>
+        for PlanStateOwnedView {
+            fn from(inner: ::buffa::OwnedView<PlanStateView<'static>>) -> Self {
+                PlanStateOwnedView(inner)
+            }
+        }
+        impl ::core::convert::From<PlanStateOwnedView>
+        for ::buffa::OwnedView<PlanStateView<'static>> {
+            fn from(wrapper: PlanStateOwnedView) -> Self {
+                wrapper.0
+            }
+        }
+        impl ::core::convert::AsRef<::buffa::OwnedView<PlanStateView<'static>>>
+        for PlanStateOwnedView {
+            fn as_ref(&self) -> &::buffa::OwnedView<PlanStateView<'static>> {
+                &self.0
+            }
+        }
+        impl ::buffa::HasMessageView for super::super::PlanState {
+            type View<'a> = PlanStateView<'a>;
+            type ViewHandle = PlanStateOwnedView;
+        }
+        impl ::serde::Serialize for PlanStateOwnedView {
             fn serialize<__S: ::serde::Serializer>(
                 &self,
                 __s: __S,
@@ -48772,6 +50091,7 @@ pub mod __buffa {
         reg.register_json_any(super::__PAUSE_INFO_JSON_ANY);
         reg.register_json_any(super::__PLACE_WAIT_JSON_ANY);
         reg.register_json_any(super::__PLANNER_REPORTS_JSON_ANY);
+        reg.register_json_any(super::__PLAN_STATE_JSON_ANY);
     }
 }
 #[doc(inline)]
@@ -49010,5 +50330,9 @@ pub use self::__buffa::view::PlaceWaitOwnedView;
 pub use self::__buffa::view::PlannerReportsView;
 #[doc(inline)]
 pub use self::__buffa::view::PlannerReportsOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::PlanStateView;
+#[doc(inline)]
+pub use self::__buffa::view::PlanStateOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

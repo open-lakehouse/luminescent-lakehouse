@@ -228,8 +228,8 @@ built.
 
 **The choice** is a `PlacementChoice`: an environment for the whole
 submission, and optional per-node choices. `StartPlanning` takes an
-environment for the planner, `StartExecution` takes a choice for an
-approved revision, and `StartRun` can override one node's run. Each session
+environment for the planner, `ApprovePlan` (and `StartExecution`) takes a
+choice for the revision it starts, and `StartRun` can override one node's run. Each session
 is placed by the first rule that names an environment:
 
 | # | Rule | If it misses a requirement |
@@ -253,16 +253,64 @@ than a silent move.
 and a choice, it returns every session the graph would start (the planner on
 the root, the executor and reviewer of each open Task) with the environment,
 the rule that chose it, the requirements, the eligible environments, and any
-note or problem. `StartExecution` runs the same check and refuses the
-submission if anything can't be placed, so a plan never stalls halfway on a
-task no environment can run. The control room uses the dry run to show where
-each node will run before the operator starts it.
+note or problem. `ApprovePlan` and `StartExecution` run the same check and
+refuse the plan if anything can't be placed, so a plan never stalls halfway
+on a task no environment can run. The control room uses the dry run to show
+where each node will run before the operator approves it.
 
-**Execution is its own step.** Approving a revision says *what* to build.
-`StartExecution` says *that it should start, and where*. Nothing is
-dispatched until a graph has an execution, and the choice is recorded with it,
-not hashed into the plan. The same approved plan can run locally today and
-on sandboxes tomorrow.
+**One approval starts it.** Approving a plan says *what* to build, and
+*that it should start, and where*: `ApprovePlan(root, revision, choice?)`
+approves the submitted revision and records its execution in one call, with
+each session placed by the rules above when `choice` is empty. It refuses
+the plan, with nothing written, if the revision isn't the submitted one or a
+session can't be placed. Nothing is dispatched until the plan executes, and
+the choice is recorded with the execution, not hashed into the plan.
+`StartExecution` stays for re-placing an executing plan ("move it to the
+sandbox"), and approves nothing. See [the plan's lifecycle](#a-plans-lifecycle).
+
+## A plan's lifecycle
+
+Each root has one `PlanState` record (`factory_core::lifecycle`), written
+only by its transitions, so one read (`GetPlanState`, or `ListGraphs`'
+summaries) says where the plan is, and `WatchGraph` carries each change:
+
+```
+DRAFT ── SubmitPlan ──► SUBMITTED ── ApprovePlan ──► EXECUTING ──► DONE
+  ▲                       │    │
+  └──── a content write ──┘    └── ReturnPlan ──► RETURNED ── a write ──► DRAFT
+
+any phase ── AbandonPlan ──► ABANDONED
+```
+
+- **Submit** (`SubmitPlan`, workgraph-mcp's `submit`, or a planning run once
+  its planner is idle) records the revision submitted and raises the one
+  `approval` item that names it. Submitting again unchanged keeps the item.
+- **A write reopens a submitted plan.** A content write moves it back to
+  DRAFT and resolves its approval item as `withdrawn`, so what's approved is
+  always what was submitted. Phases and annotations aren't content. A write
+  to a returned plan moves it to DRAFT too.
+- **Approve** (`ApprovePlan`, plan review's `approve_revision`, or accepting
+  the item in the inbox) approves and starts it, as above. Accepted in the
+  inbox, the reconciler approves it with the default placements; a plan
+  that can't start that way goes back to its planner with the reason.
+- **Return** (`ReturnPlan`, plan review's `return_plan`, or declining the
+  item in the inbox, its comment as the notes) puts the notes on the root as
+  a `ReconcileNote` and on the item. A planning run sends them to its planner
+  session ([below](#planv1-planning)), which submits again when it's idle.
+  A plan without one, a chat planner's or the control room's, waits for
+  whoever edits it.
+- **Executing is one state.** Amendments move the approved revision while it
+  executes ([Amendments](#amendments-a-plan-that-changes-while-it-runs)).
+  The reconciler amends and dispatches only an executing plan, and marks it
+  DONE once every node is done or dropped.
+- **Abandon** (`AbandonPlan`) cancels its live runs, withdraws its open
+  approvals, and stops dispatch.
+
+A root from before the lifecycle has no record, and reads as derived until
+its first transition writes one: an execution reads as EXECUTING (DONE when
+everything is), an open approval item on the root (not an amendment's) as
+SUBMITTED at the current revision, an approved revision that's still the
+current one as SUBMITTED at it, and anything else as DRAFT.
 
 
 ## Runs, steps and artifacts
@@ -374,12 +422,20 @@ StartPlanning(goal, repos, planner_profile)
         tools: list_repos, list_profiles, plan_read, add_item, add_edge, submit
         items land as proposed; the planner sets repo, change_title, extensions,
         profile per Task, and Gates for cross-repo release order
-  └─► submit ──► Attention(approval) ──► operator approves revision R
+  └─► idle ──► SubmitPlan ──► Attention(approval)
+        ├─► returned with notes ──► notes to the planner ──► idle ──► SubmitPlan
+        └─► approved (ApprovePlan): the plan executes
   └─► following: finished task stages ──► reports to the same planner session
 ```
 
 - The planner sees the repos and profiles through the MCP, so it assigns
   them from a known list instead of inventing names.
+- The run follows the plan's [lifecycle](#a-plans-lifecycle). Once the
+  planner's session is idle, a draft is submitted (`Action::SubmitPlan`). A
+  submitted plan waits for a person. A returned one's notes go to the session
+  once, as a follow-up (`PlannerReports.answered_return` remembers which
+  return it answered), and its next idle turn submits again (#192). A write
+  that reopens the plan is submitted again the same way.
 - Partitioning follows the release units. One PR per `type(scope)`, a stack
   when one coherent change spans several, and a Gate where a downstream repo
   needs an upstream release.
@@ -391,8 +447,8 @@ StartPlanning(goal, repos, planner_profile)
 
 #### Stage reports: the planner follows the plan
 
-Once the planner's first session goes idle, the run raises the approval and
-moves to `following` instead of completing. Its `plan` step stays active, so
+Once the plan is approved, the run moves to `following` instead of
+completing. Its `plan` step stays active, so
 the reconciler keeps following the session, and the run reports the plan's
 finished task stages to it until every other node is done or dropped and
 everything is reported.
@@ -433,11 +489,12 @@ same ones (`factory_core::executor::report`).
 - **Plan changes keep the approval rules.** The planner folds a report's
   lessons into the tasks that haven't run yet with workgraph-mcp's
   `update_item`. What it changes goes
-  through [amendments](#amendments-a-plan-that-changes-while-it-runs): its
-  `submit` raises no approval of its own while the planning run is live.
+  through [amendments](#amendments-a-plan-that-changes-while-it-runs). On an
+  executing plan, `submit` hands nothing in.
 - **Switching it off.** `Plan.stage_reports` (`STAGE_REPORTS_ON`/`_OFF`), else
   the registry's `defaults.stage_reports` (on unless `false`). With reports
-  off, the run completes when the planner submits, as before.
+  off, the run completes once the plan is approved: until then it waits, so
+  a returned plan's notes still reach its planner.
 
 ### `task.v1`: implementation, review and merge
 
@@ -583,7 +640,7 @@ Everything a person has to act on is an **`Attention`** item:
 | Kind | From | Resolved by |
 |---|---|---|
 | `ask` | an Omnigent elicitation of a step's session or one of its sub-agents', read from the step's session's snapshot every pass it runs or waits (and its stream). `AskDetail` names the `target_session_id` it's resolved on and the `holder_session_id` the run follows | accept (with an `AskUserQuestion`'s answers or a form, in `content`), decline or dismiss, forwarded to the target. An accept's comment follows as a message to the target. A decline stops the step's session and tells it, as a follow-up. One answered in Omnigent's own UI, by someone who can edit the session, resolves with nobody named (`answered_elsewhere`), and a run that ends dismisses its open asks ([operating.md](operating.md#delivering-the-reply)) |
-| `approval` | a submitted plan, or a change an amendment policy escalates | `ApproveRevision`, or accepting it |
+| `approval` | a submitted plan, or a change an amendment policy escalates | for a plan: `ApprovePlan` or accepting it (approved and started), `ReturnPlan` or declining it (returned with the comment as notes), or a write to the plan (`withdrawn`). For an amendment: `ApproveRevision`, or accepting it |
 | `gate` | a `human` gate, or a long wait | confirming the gate |
 | `stalled` | a run that stalled twice, that Omnigent refused for good, or that has failed to drive for ten minutes (it stays live) | retry, or drop the node |
 | `review_escalation` | K review rounds without a pass | take over the PR, or retry |
@@ -621,7 +678,12 @@ node, run and step, so the canvas can badge the node too.
 | `ListProfiles`, `ListRepos`, `ListEnvironments` | the registries, for the UI and the planner |
 | `ResolvePlacements` | where each session would run under a choice, and what can't be placed |
 | `StartPlanning` | create a Plan root and its planning run, with the planner's environment |
-| `StartExecution` | start executing an approved revision, with a placement choice |
+| `GetPlanState` | the plan's lifecycle: its phase, the submitted and approved revisions, its approval item, a return's notes |
+| `SubmitPlan` | hand a draft in for approval at its current revision |
+| `ApprovePlan` | approve the submitted revision and start it, with a placement choice (default: the placement rules) |
+| `ReturnPlan` | send a submitted plan back with notes |
+| `AbandonPlan` | give a plan up: its live runs canceled |
+| `StartExecution` | re-place an executing plan; it approves nothing (a submitted plan an older client approved with `ApproveRevision` starts) |
 | `StartRun`, `CancelRun`, `RetryRun` | manual control over a node's run, optionally in another environment |
 | `PauseRun`, `ResumeRun` | hold a run without touching its sessions, and let it carry on ([operating.md](operating.md#the-paused-state)) |
 | `GetRun` | one run, with its steps and artifacts |
@@ -629,9 +691,9 @@ node, run and step, so the canvas can badge the node too.
 | `ListAttention`, `ResolveAttention` | the inbox |
 
 `GetRun` takes the graph's root as well as the run ref, as `ListRuns` does.
-The run-driving RPCs only write records: `StartExecution` records the
-execution (after refusing a revision that isn't the approved one, or a plan it
-can't place), `StartPlanning` and `StartRun` queue a run, `CancelRun` marks
+The run-driving RPCs only write records: `ApprovePlan` and `StartExecution`
+record the execution (after refusing a revision that isn't the submitted or
+approved one, or a plan they can't place), `StartPlanning` and `StartRun` queue a run, `CancelRun` marks
 one canceled, `RetryRun` queues the next attempt (on a live run it sets
 `retry_requested`, and the reconciler interrupts and archives that attempt's
 sessions before it queues the next), `ReportArtifact` merges a
@@ -801,6 +863,11 @@ as a Databricks App" has the flags; what they mean for execution:
   sources by URL.
 - The record store keeps attention items, and `Factory::lease_run` leases a
   run to one reconciler.
+- The plan's lifecycle (`factory_core::lifecycle`): the `PlanState` record
+  and its transitions, the derivation for older roots, `ApprovePlan` and the
+  other lifecycle RPCs, and the reconciler applying inbox decisions on a
+  submitted plan. `plan.v1` submits, and answers a return. Its tests run on
+  the fakes (`tests/lifecycle.rs`) and on every backend (conformance).
 - `factory_server::reconciler`: amendments, dispatch of the ready set, leases,
   placement, create-or-find, observing sessions (streams, snapshots after a
   restart), the code host and verdicts, applying actions, attention from
