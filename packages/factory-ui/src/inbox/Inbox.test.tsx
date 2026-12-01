@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { AttentionKind } from "@open-lakehouse/factory-client";
+import { AttentionKind, PlanPhase, Resolution } from "@open-lakehouse/factory-client";
 import { type InboxSeed, seedInbox } from "@open-lakehouse/factory-client/testing";
 import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { renderWithFactory } from "../test-utils.js";
@@ -120,6 +120,35 @@ describe("Inbox", () => {
     r.click(card, "Approve");
     await waitFor(() => expect(r.fake.resolutions).toHaveLength(1));
     expect(r.fake.resolutions[0]).toMatchObject({ ref: r.seed.approval, resolution: "accept" });
+  });
+
+  test("a submitted plan's approval approves and starts it, or returns it with notes", async () => {
+    for (const how of ["approve", "return"] as const) {
+      cleanup();
+      const r = setup();
+      const root = r.root;
+      // The pending amendment approval aside, the plan is submitted.
+      r.fake.resolveAttention(r.seed.approval, Resolution.DISMISS, "");
+      const { approval } = r.fake.submitPlan(root, "Ready.");
+      const card = await r.card(approval.ref);
+      if (how === "approve") {
+        r.click(card, "Approve and start");
+        await waitFor(() => expect(r.fake.executions).toHaveLength(1));
+        expect(r.fake.planState(root).phase).toBe(PlanPhase.EXECUTING);
+      } else {
+        const back = within(card).getByRole("button", {
+          name: "Return with notes",
+        }) as HTMLButtonElement;
+        expect(back.disabled).toBe(true);
+        r.comment(card, "Add tests first.");
+        r.click(card, "Return with notes");
+        await waitFor(() => expect(r.fake.planState(root).phase).toBe(PlanPhase.RETURNED));
+        expect(r.fake.planState(root).notes).toBe("Add tests first.");
+        expect(r.fake.executions).toHaveLength(0);
+      }
+      // Decided through the lifecycle, not as a bare resolution.
+      expect(r.fake.resolutions.map((x) => x.ref)).not.toContain(approval.ref);
+    }
   });
 
   test("a proposal's draft is edited and sent as content on accept", async () => {

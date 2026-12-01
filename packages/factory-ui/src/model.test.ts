@@ -200,3 +200,17 @@ describe("a run's status on its card", () => {
     expect(planRepos(undefined)).toEqual([]);
   });
 });
+
+describe("a plan's lifecycle", () => {
+  test("names each phase, and the revision a person decides only while submitted", async () => {
+    const { PLAN_PHASE_LABEL, submittedRevision } = await import("./model.js");
+    const { PlanPhase, PlanStateSchema } = await import("@open-lakehouse/factory-client");
+    expect(PLAN_PHASE_LABEL[PlanPhase.SUBMITTED]).toBe("awaiting approval");
+    expect(PLAN_PHASE_LABEL[PlanPhase.UNSPECIFIED]).toBe("draft");
+    const at = (phase: (typeof PlanPhase)[keyof typeof PlanPhase]) =>
+      create(PlanStateSchema, { phase, submittedRevision: "abc" });
+    expect(submittedRevision(at(PlanPhase.SUBMITTED))).toBe("abc");
+    expect(submittedRevision(at(PlanPhase.RETURNED))).toBeUndefined();
+    expect(submittedRevision(undefined)).toBeUndefined();
+  });
+});

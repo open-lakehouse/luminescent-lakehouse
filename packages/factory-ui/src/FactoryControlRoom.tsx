@@ -29,6 +29,7 @@ import { type DiffMode, PlanDiffView } from "./diff/PlanDiffView.js";
 import { GraphList } from "./GraphList.js";
 import { NodeInspector } from "./inspector/NodeInspector.js";
 import { displayName, latestRuns, planRepos } from "./model.js";
+import { PlanActions } from "./PlanActions.js";
 import {
   useDiff,
   useGraph,
@@ -177,6 +178,7 @@ function ControlRoom({
           <h2 className="truncate text-sm font-semibold">
             {graph.data?.graph?.nodes.find((n) => n.ref === root)?.spec?.title ?? "Factory"}
           </h2>
+          {root ? <PlanActions root={root} readOnly={readOnly} /> : null}
           <Tabs value={view} onValueChange={(v) => setView(v as View)}>
             <TabsList>
               <TabsTrigger value="plan">Plan</TabsTrigger>

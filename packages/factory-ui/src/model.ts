@@ -17,7 +17,9 @@ import {
   OmnigentSessionSchema,
   Phase,
   PlacementSource,
+  PlanPhase,
   PlanSchema,
+  type PlanState,
   type PullRequest,
   type Run,
   RunState,
@@ -69,6 +71,22 @@ export const PHASE_LABEL: Record<Phase, string> = {
   [Phase.DONE]: "done",
   [Phase.DROPPED]: "dropped",
 };
+
+/** A plan's lifecycle phase, as the control room says it. */
+export const PLAN_PHASE_LABEL: Record<PlanPhase, string> = {
+  [PlanPhase.UNSPECIFIED]: "draft",
+  [PlanPhase.DRAFT]: "draft",
+  [PlanPhase.SUBMITTED]: "awaiting approval",
+  [PlanPhase.RETURNED]: "returned",
+  [PlanPhase.EXECUTING]: "executing",
+  [PlanPhase.DONE]: "done",
+  [PlanPhase.ABANDONED]: "abandoned",
+};
+
+/** The revision a person approves or returns, when the plan waits on them. */
+export function submittedRevision(plan: PlanState | undefined): string | undefined {
+  return plan?.phase === PlanPhase.SUBMITTED ? plan.submittedRevision : undefined;
+}
 
 export const CHANGE_LABEL: Record<ChangeKind, string> = {
   [ChangeKind.UNSPECIFIED]: "—",

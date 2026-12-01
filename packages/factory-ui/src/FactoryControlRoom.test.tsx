@@ -21,13 +21,37 @@ describe("FactoryControlRoom under a host's factory binding", () => {
     await waitFor(() => expect(r.getAllByRole("treeitem").length).toBeGreaterThan(3));
   });
 
-  test("approving the current revision clears the drift", async () => {
+  test("a submitted plan is approved and started in one step, which clears the drift", async () => {
     const r = renderWithFactory(() => <FactoryControlRoom />);
-    const approve = await waitFor(() => r.getByRole("button", { name: "Approve current" }));
-    fireEvent.click(approve);
-    await waitFor(() => expect(r.queryByRole("button", { name: "Approve current" })).toBeNull());
+    const phase = () => r.getByTestId("plan-phase").textContent;
+    await waitFor(() => expect(phase()).toBe("draft"));
+    fireEvent.click(r.getByRole("button", { name: "Submit for approval" }));
+    await waitFor(() => expect(phase()).toBe("awaiting approval"));
+    // The timeline approves only an executing plan's amendments.
+    expect(r.queryByRole("button", { name: "Approve current" })).toBeNull();
+    fireEvent.click(r.getByRole("button", { name: "Approve and start" }));
+    await waitFor(() => expect(phase()).toBe("executing"));
     const root = [...r.fake.graphs.keys()][0];
     expect(r.fake.drifted(r.fake.graphs.get(root) as never)).toEqual([]);
+    expect(r.fake.executions).toEqual([expect.objectContaining({ root })]);
+  });
+
+  test("a submitted plan goes back with notes", async () => {
+    const r = renderWithFactory(() => <FactoryControlRoom />);
+    await waitFor(() => r.getByRole("button", { name: "Submit for approval" }));
+    fireEvent.click(r.getByRole("button", { name: "Submit for approval" }));
+    fireEvent.click(await waitFor(() => r.getByRole("button", { name: "Return…" })));
+    const send = r.getByRole("button", { name: "Return with notes" }) as HTMLButtonElement;
+    expect(send.disabled).toBe(true);
+    fireEvent.change(r.getByLabelText("Notes for the planner"), {
+      target: { value: "Split the server task." },
+    });
+    fireEvent.click(send);
+    await waitFor(() => expect(r.getByTestId("plan-phase").textContent).toBe("returned"));
+    expect(r.getByTestId("returned-notes").textContent).toContain("Split the server task.");
+    const root = [...r.fake.graphs.keys()][0];
+    expect(r.fake.executions).toHaveLength(0);
+    expect(r.fake.planState(root).notes).toBe("Split the server task.");
   });
 
   test("a node with a run shows its stage, PR group and sessions, which open in the host", async () => {

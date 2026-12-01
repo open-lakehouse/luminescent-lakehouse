@@ -45,16 +45,16 @@ export interface TaskForm {
 }
 
 /** The calls a submission makes, in order. */
-export type SubmitStep = "plan" | "task" | "approve" | "start";
+export type SubmitStep = "plan" | "task" | "submit" | "approve";
 
 export const SUBMIT_STEP_LABEL: Record<SubmitStep, string> = {
   plan: "Create the plan",
   task: "Create the task",
-  approve: "Approve the revision",
-  start: "Start execution",
+  submit: "Submit the plan",
+  approve: "Approve and start",
 };
 
-const STEPS: SubmitStep[] = ["plan", "task", "approve", "start"];
+const STEPS: SubmitStep[] = ["plan", "task", "submit", "approve"];
 
 /** The plan root's spec: the task's title, its body as the goal, the repo
  * and the budget. */
@@ -179,23 +179,21 @@ export function SubmitTask({ onSubmitted, onOpenPlan }: SubmitTaskProps) {
     }
   };
 
-  /** Approve the current revision and start it, from `from` on. */
-  const start = async (from: SubmitStep = "approve") => {
+  /** Submit the plan, then approve and start it in one step, from `from` on. */
+  const start = async (from: SubmitStep = "submit") => {
     if (!root || !task) return;
     setFailure(undefined);
     setBusy(true);
     try {
       let revision = "";
-      if (from === "approve") {
-        await run("approve", async () => {
-          const current = await client.getGraph({ root });
-          revision = current.revision;
-          await client.approveRevision({ root, rootHash: revision });
+      if (from === "submit") {
+        await run("submit", async () => {
+          revision = (await client.submitPlan({ root, note: "" })).plan?.submittedRevision ?? "";
         });
       } else {
-        revision = (await client.getGraph({ root })).approvedRevision;
+        revision = (await client.getPlanState({ root })).plan?.submittedRevision ?? "";
       }
-      await run("start", () => client.startExecution({ root, revision, choice }));
+      await run("approve", () => client.approvePlan({ root, revision, choice }));
       setPhase("done");
       onSubmitted?.(root, task);
     } catch {

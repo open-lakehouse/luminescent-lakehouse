@@ -13,8 +13,9 @@ import {
   type NodeSpecSchema,
   type Phase,
   type PlacementChoiceSchema,
+  type PlanState,
   payloadRegistry,
-  type Resolution,
+  Resolution,
   type Run,
   schemaRegistry,
 } from "@open-lakehouse/factory-client";
@@ -33,6 +34,7 @@ export const keys = {
   annotations: (root: string, node: string) =>
     ["factory", "graph", root, "annotations", node] as const,
   runs: (root: string) => ["factory", "graph", root, "runs"] as const,
+  plan: (root: string) => ["factory", "graph", root, "plan"] as const,
   run: (root: string, run: string) => ["factory", "graph", root, "run", run] as const,
   attention: (root: string, includeResolved: boolean) =>
     ["factory", "graph", root, "attention", includeResolved] as const,
@@ -81,6 +83,18 @@ export function useGraph(root: string | undefined) {
   return useQuery({
     queryKey: keys.graph(root ?? ""),
     queryFn: () => client.getGraph({ root: root ?? "" }),
+    enabled: !!root,
+  });
+}
+
+/** The plan's lifecycle: its phase, the submitted and approved revisions,
+ * its approval item, a return's notes. */
+export function usePlanState(root: string | undefined) {
+  const client = useFactoryClient();
+  return useQuery({
+    queryKey: keys.plan(root ?? ""),
+    queryFn: async (): Promise<PlanState | undefined> =>
+      (await client.getPlanState({ root: root ?? "" })).plan,
     enabled: !!root,
   });
 }
@@ -227,6 +241,9 @@ export function useWatchGraph(root: string | undefined, options: WatchOptions = 
               await qc.invalidateQueries({ queryKey: keys.graph(root) });
               await qc.invalidateQueries({ queryKey: keys.graphs });
             }
+            if (change.change.case === "plan") {
+              qc.setQueryData(keys.plan(root), change.change.value);
+            }
             if (change.change.case === "run") {
               // Patch the run in place so the canvas updates before the refetch.
               const run = change.change.value;
@@ -292,11 +309,44 @@ export function useGraphMutations(root: string | undefined) {
     mutationFn: (a: { ref: string; phase: Phase }) => client.setPhase(a),
     onSettled,
   });
+  /** Approve a revision without starting anything: an executing plan's
+   * amendment. A submitted plan is approved and started with `approvePlan`. */
   const approve = useMutation({
     mutationFn: (rootHash: string) => client.approveRevision({ root: root ?? "", rootHash }),
     onSettled,
   });
-  return { createNode, updateNode, moveNode, deleteNode, addEdge, removeEdge, setPhase, approve };
+  /** Hand the plan in for approval at its current revision. */
+  const submitPlan = useMutation({
+    mutationFn: (a: { note: string }) => client.submitPlan({ root: root ?? "", note: a.note }),
+    onSettled,
+  });
+  /** Approve the submitted revision and start it, in one step. */
+  const approvePlan = useMutation({
+    mutationFn: (a: {
+      revision: string;
+      choice?: MessageInitShape<typeof PlacementChoiceSchema>;
+    }) => client.approvePlan({ root: root ?? "", revision: a.revision, choice: a.choice }),
+    onSettled,
+  });
+  /** Send the submitted plan back with notes. */
+  const returnPlan = useMutation({
+    mutationFn: (a: { revision: string; notes: string }) =>
+      client.returnPlan({ root: root ?? "", revision: a.revision, notes: a.notes }),
+    onSettled,
+  });
+  return {
+    createNode,
+    updateNode,
+    moveNode,
+    deleteNode,
+    addEdge,
+    removeEdge,
+    setPhase,
+    approve,
+    submitPlan,
+    approvePlan,
+    returnPlan,
+  };
 }
 
 /** One run of a graph (GetRun). Under the graph's keys, so its watch
@@ -379,7 +429,17 @@ export function useAttentionMutations() {
       content?: JsonObject;
       /** Cancel this run (with the comment as the reason) before resolving. */
       cancelRun?: string;
-    }) => {
+      /** A submitted plan's approval, decided through the plan's lifecycle:
+       * accepting approves and starts it (`ApprovePlan`), declining returns
+       * it with the comment as its notes (`ReturnPlan`). */
+      plan?: { revision: string };
+    }): Promise<Attention | undefined> => {
+      if (a.plan) {
+        if (a.resolution === Resolution.ACCEPT)
+          await client.approvePlan({ root: a.root, revision: a.plan.revision });
+        else await client.returnPlan({ root: a.root, revision: a.plan.revision, notes: a.comment });
+        return undefined;
+      }
       if (a.cancelRun) await client.cancelRun({ run: a.cancelRun, reason: a.comment });
       return (
         await client.resolveAttention({
@@ -390,7 +450,10 @@ export function useAttentionMutations() {
         })
       ).item;
     },
-    onSettled: (_d, _e, a) => settle(a.root),
+    onSettled: async (_d, _e, a) => {
+      await settle(a.root);
+      if (a.plan) await qc.invalidateQueries({ queryKey: keys.graphs });
+    },
   });
 }
 

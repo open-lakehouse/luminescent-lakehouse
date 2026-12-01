@@ -12,7 +12,7 @@ import {
 import { Input, Label, Textarea } from "@open-lakehouse/ui-kit";
 import { useMemo, useState } from "react";
 import { PlanDiffView } from "../diff/PlanDiffView.js";
-import { shortHash, stageLabel } from "../model.js";
+import { shortHash, stageLabel, submittedRevision } from "../model.js";
 import {
   askHolder,
   askShape,
@@ -34,7 +34,7 @@ import {
   questionsAnswered,
   runStateLabel,
 } from "../operate.js";
-import { type InboxItem, useGraph, useRepos, useRun } from "../queries.js";
+import { type InboxItem, useGraph, usePlanState, useRepos, useRun } from "../queries.js";
 import { type ItemAction, ItemCard, type ItemLinks } from "./ItemCard.js";
 
 const selectClass =
@@ -345,8 +345,35 @@ function ApprovalCard({
 }) {
   const { root, item } = entry;
   const graph = useGraph(item.resolved ? undefined : root);
+  const planState = usePlanState(item.resolved || amendment ? undefined : root);
   const base = graph.data?.approvedRevision ?? "";
-  const target = amendment?.revision || graph.data?.revision || "";
+  // A submitted plan's own approval: one step approves and starts it, and
+  // returning it sends the comment back as notes. An amendment's approves
+  // its revision.
+  const submitted =
+    !amendment && planState.data?.approval === item.ref
+      ? submittedRevision(planState.data)
+      : undefined;
+  const target = amendment?.revision || submitted || graph.data?.revision || "";
+  const actions: ItemAction[] = submitted
+    ? [
+        {
+          label: "Approve and start",
+          resolution: Resolution.ACCEPT,
+          variant: "default",
+          plan: { revision: submitted },
+        },
+        {
+          label: "Return with notes",
+          resolution: Resolution.DECLINE,
+          plan: { revision: submitted },
+          needsComment: true,
+        },
+      ]
+    : [
+        { label: "Approve", resolution: Resolution.ACCEPT, variant: "default" },
+        { label: "Decline", resolution: Resolution.DECLINE },
+      ];
   const held =
     item.resolved && item.resolution === "decline" && amendment ? (
       <span data-testid="amendment-held">
@@ -355,15 +382,7 @@ function ApprovalCard({
       </span>
     ) : null;
   return (
-    <ItemCard
-      entry={entry}
-      links={links}
-      resolvedDetail={held}
-      actions={[
-        { label: "Approve", resolution: Resolution.ACCEPT, variant: "default" },
-        { label: "Decline", resolution: Resolution.DECLINE },
-      ]}
-    >
+    <ItemCard entry={entry} links={links} resolvedDetail={held} actions={actions}>
       {amendment?.reasons.length ? (
         <ul className="list-disc pl-5 text-xs">
           {amendment.reasons.map((r) => (
