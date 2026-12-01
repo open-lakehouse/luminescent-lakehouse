@@ -131,9 +131,9 @@ test-arm64 fn: (build fn)
         -v "$PWD/$FN_DIR:/fn:ro" -w /fn \
         node:24-bookworm-slim sh -c "$TESTS"
 
-# A release's CLI for one target (deploy.yml builds each): luminescent-migrate
-# and luminescent-admin, with the migrations embedded, so it applies exactly the
-# schema the release's functions check. Linux builds go through cargo-zigbuild
+# A release's CLI for one target (deploy.yml builds each): `luminescent`, and
+# its aliases luminescent-migrate and luminescent-admin, with the migrations
+# embedded, so it applies exactly the schema the release's functions check. Linux builds go through cargo-zigbuild
 # for the functions' glibc 2.28 floor.
 #
 # build a release's CLI tarball for a target into target/release-assets/
@@ -147,7 +147,8 @@ cli-archive version target:
     name="luminescent-{{ version }}-{{ target }}"
     out=target/release-assets
     rm -rf "$out/$name" && mkdir -p "$out/$name"
-    cp "target/{{ target }}/release/luminescent-migrate" "target/{{ target }}/release/luminescent-admin" LICENSE "$out/$name/"
+    for bin in luminescent luminescent-migrate luminescent-admin; do cp "target/{{ target }}/release/$bin" "$out/$name/"; done
+    cp LICENSE "$out/$name/"
     tar -C "$out" -czf "$out/$name.tar.gz" "$name"
     rm -rf "$out/$name"
     echo "→ $out/$name.tar.gz"
