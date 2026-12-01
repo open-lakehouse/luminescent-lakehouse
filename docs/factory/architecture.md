@@ -183,10 +183,17 @@ pub trait AmendmentDecider: Send + Sync {
 | A change to the root's content (repos, envelope, budget, workflow) | escalate |
 | Removing a node that has a run | escalate |
 | A changed workflow on a task that hasn't run | accept |
+| A `Goal` on the plan's repos or `grow_repos`, within `max_added_tasks` (a goal counts as one) | accept: its detailing stage runs, and the tasks it writes are assessed again |
 
 A composition tightens or loosens this with its own policies, and uses
 `Decide` where a rule isn't enough ("is this new task part of the same
 change?").
+
+**An escalated amendment shows how it would run.** Its `approval` item's
+`AmendmentDetail` carries the delta's explain: the new or changed nodes'
+layouts (§4), their placements, and what they add against the envelope
+(tasks, repos, the budget so far). The person approves the logical change
+and sees its physical cost with it.
 
 ### 4. Workflows: logical and physical plans
 
@@ -242,6 +249,9 @@ defaults: { workflow: implementation, … }
 - **Plan and Gate** keep their kind executors (`plan.v1`, `gate.v1`): their
   lines don't differ per workflow. `NodeExecutor` stays the seam for a new
   kind, and a kind with workflows gets the framework's workflow executor.
+  They still get layouts (below): the root's `plan` and `follow`, and a
+  gate's `await_gate`. So the coordinator is in the physical plan, not
+  beside it.
 
 **How compositions register them (#190).** An `Extension` adds `stages()`,
 and its registry adds workflows that use them. factory-ext's hooks split:
@@ -267,16 +277,64 @@ stores the latest result as an `Observation` record (subject, type, value,
 the fake world stays deterministic. A `ReleaseSource` beside `CodeHost` is
 then just the built-in observer for releases.
 
-**The physical plan is a record of its own.** `PhysicalPlan`, one per plan,
-is the layout: for each node, its workflow and version, and the stages with
-their role, profile, environment, limits and envelope. It's written when the
-plan is approved, and re-laid out for every revision an amendment approves.
-A node whose layout changed keeps its progress, and a new node gets its
-layout. Progress isn't in the layout. Each stage's state (pending, active,
-done, skipped, rounds n of K) comes from the node's run, which records its
-position in the pipeline (`Run.position`), so the record is written per
-revision and never on every pass. Steps stay append-only. A step's index is
-still its session's dedupe key, and records its stage.
+**The physical plan is records of its own.** Each node has a `NodeLayout`
+record: its workflow and version, and the stages with their role, profile,
+environment, limits and envelope. `PhysicalPlan` is the read model over a
+plan's layouts (`GetPhysicalPlan`), not a record that's rewritten whole.
+
+- **Written incrementally.** `ApprovePlan` lays out every node. Each revision
+  an amendment approves lays out only the nodes it added or changed, and
+  marks the layouts of dropped nodes. A layout records the revision it was
+  made for, so the history of how execution changed sits next to the
+  revision history.
+- **Progress isn't in the layout.** Each stage's state (pending, active,
+  done, skipped, rounds n of K) comes from the node's run, which records its
+  position in the pipeline (`Run.position`). Layouts are written per
+  revision, never on every pass. Steps stay append-only. A step's index is
+  still its session's dedupe key, and records its stage.
+- **A live run keeps its layout.** A run snapshots the layout it started
+  with (`Run.layout_revision`, and the workflow's resolved version). A
+  changed layout applies from the node's next attempt. A planner that splits
+  a running task drops the node and adds new ones, so nothing is re-laid
+  out under a run.
+
+**New work flows from logical to physical.** Discovered work never edits a
+layout. It changes the logical plan (a planner's `add_item`, an accepted
+proposal, a detailing stage's writes), the amendment policies assess the
+change, and an accepted revision gets its layouts. So the physical plan
+stays something you can recompute from the logical plan and the registry.
+
+**Goals: work that has to be detailed first.** A gap found while executing
+is often a goal, not a task: "trestle needs a release API first" has to be
+broken into tasks before anything implements it. That's a `Goal` node, a
+new built-in kind:
+
+- Its payload is the goal, a rubric, and the repos it may touch. It needs no
+  repo of its own, so it isn't held to the task repo rule. It can sit under
+  the root or another goal, and its children are Tasks, Decisions, Gates and
+  Goals.
+- Its default workflow, `detail`, is `[detail, follow]`. `detail` is a
+  planner session scoped to the goal's subtree: its grant's amendment scope
+  is the goal, and it writes the goal's children. `follow` keeps that
+  session and sends it the subtree's stage reports, as `plan.v1` does for
+  the root. It's done when every child is done or dropped.
+- A stage boundary can re-plan. The detailing stage's output is graph
+  changes, not PRs. They go through the amendment policies like any other,
+  and its children get layouts once they're accepted. This is a query
+  engine's adaptive execution: the physical plan is extended at the points
+  where execution learns something.
+- The root's planner can also detail a gap itself, as the following planner
+  does today. A `Goal` is for when the gap needs its own session, or its own
+  approval (a policy may escalate a goal in a repo outside the plan, and the
+  approver sees its explain).
+
+This is recursive by design: a coordinating session plans, the factory
+dispatches the implementing and reviewing sessions, their stage reports go
+back to the coordinator, and a gap becomes a goal with a coordinator of its
+own. Each level is a layout, so the whole execution shows in one place. A
+fixed fan-out inside one agent (Polly's sub-agents) stays inside its
+session, as [execution.md](execution.md#profiles-thin-pointers-into-agent-specs)
+says, and the factory sees its top session.
 
 **Shown before approval.** `ExplainPlan` extends `ResolvePlacements`. For a
 graph, a revision and a choice, it returns the physical plan that approving
@@ -419,18 +477,25 @@ message Envelope {
   uint32 max_added_tasks = 5;       // 0: the workflow's default
 }
 
-// records.proto: the physical plan, one per root, re-laid out per approved revision.
-message PhysicalPlan {
-  string root = 1;
-  string revision = 2;
-  repeated NodeLayout nodes = 3;
-  Envelope envelope = 4;            // resolved: the plan's over the workflow's defaults
+// kinds.proto: a goal to detail into tasks while the plan runs.
+message Goal {
+  string goal = 1;                  // markdown
+  repeated string rubric = 2;
+  repeated string repos = 3;        // where its tasks may go; within the plan's envelope
+  string workflow = 4;              // empty: `detail`
 }
+
+// records.proto: one node's layout, written for the revision that added or
+// changed it. `PhysicalPlan` is the read model over a root's latest layouts.
 message NodeLayout {
-  string node = 1;
-  string workflow = 2;              // `implementation`
-  string workflow_version = 3;      // the registry's, as resolved
-  repeated StageLayout stages = 4;
+  string root = 1;
+  string node = 2;
+  string revision = 3;              // the approved revision it was laid out for
+  string workflow = 4;              // `implementation`, `detail`, `plan`
+  string workflow_version = 5;      // the registry's, as resolved
+  repeated StageLayout stages = 6;
+  Envelope envelope = 7;            // resolved: the plan's over the workflow's defaults
+  bool dropped = 8;                 // its node was dropped in `revision`
 }
 message StageLayout {
   string name = 1;                  // `review_loop`
@@ -439,12 +504,23 @@ message StageLayout {
   string environment = 4;           // with its placement source and note, as ResolvePlacements
   map<string, string> limits = 5;   // `max_review_rounds: 3`
   string note = 6;
+  bool expands = 7;                 // its output is graph changes (`detail`, `plan`)
 }
+message PhysicalPlan {              // a response, not a record
+  string root = 1;
+  string revision = 2;
+  repeated NodeLayout nodes = 3;
+}
+
+// execution.proto: AmendmentDetail gains the delta's explain.
+//   repeated NodeLayout layouts = 4;  // the new or changed nodes, as they would run
+//   EnvelopeUsage usage = 5;          // added tasks, added repos, spend, against the envelope
 
 // records.proto: Run gains
 //   string workflow = 28;            // `implementation`; old runs: `executor`
 //   RunPosition position = 29;       // the stage it's at, and the rounds of a loop stage
 //   InterruptCounts interrupts = 30;
+//   string layout_revision = 31;     // the layout it started with: a live run keeps it
 message RunPosition { uint32 stage = 1; uint32 round = 2; }
 message InterruptCounts { uint32 asks = 1; uint32 asks_by_envelope = 2; uint32 proposals = 3; uint32 interventions = 4; }
 
@@ -474,6 +550,7 @@ rpc ReturnPlan(ReturnPlanRequest) returns (ReturnPlanResponse);   // root, revis
 rpc AbandonPlan(AbandonPlanRequest) returns (AbandonPlanResponse);
 rpc ResumePlan(ResumePlanRequest) returns (ResumePlanResponse);   // clears a hold
 rpc GetPlanState(GetPlanStateRequest) returns (GetPlanStateResponse);
+rpc GetPhysicalPlan(GetPhysicalPlanRequest) returns (GetPhysicalPlanResponse); // root → latest layouts + each run's position
 // Kept: ApproveRevision (amendment approvals, and old clients for one release),
 // StartExecution (re-placing), ResolvePlacements (ExplainPlan's placements).
 // ListGraphs returns each root's PlanState; WatchGraph carries a changed PlanState.
@@ -493,10 +570,11 @@ shows the phase and the envelope, and the app-only `approve_revision` /
 | `TaskHook` | `prompt` and `group` only; `react` retired after factory-ext moves |
 | `GateEvaluator::evaluate` | unchanged and pure, with observations in `GateContext` |
 | `AmendmentPolicy` | the same, with the envelope and usage in its context, and `Decide` |
-| `reconciler::amend` | asks deciders, re-lays out the `PhysicalPlan`, and honours a hold |
+| `reconciler::amend` | asks deciders, lays out the nodes an accepted revision added or changed (`NodeLayout`), puts the delta's explain on an escalated approval, and honours a hold |
 | `reconciler::dispatch` | queues runs only for an `EXECUTING` plan that isn't held, with the node's workflow |
 | `apply_resolutions` | a declined approval of a submitted plan returns it (#192); an ask resolved by the envelope is applied like a person's |
-| `plan.v1` | submits instead of raising the approval itself; on a return it sends the notes and submits again on the next idle turn |
+| `plan.v1` | submits instead of raising the approval itself; on a return it sends the notes and submits again on the next idle turn. Its stages (`plan`, `follow`) get a layout; its stage reports become a stage the `detail` workflow reuses for a goal's subtree |
+| `Plan`'s children (Task, Decision, Gate) | also `Goal`, which nests |
 | `ApproveRevision` + `StartExecution` | `ApprovePlan`; both kept, as above |
 | `ResolvePlacements` | inside `ExplainPlan` |
 | `Plan.budget_usd` | enforced, with the workflow's per-task cap |
@@ -526,8 +604,11 @@ one exists.
   `implementation`. Its `stage` gives its position, since the stage names are
   the same. Live runs carry on under the new executor without a restart of
   their sessions.
-- **PhysicalPlan.** An executing plan without one gets it laid out from its
-  approved revision on the reconciler's next pass.
+- **Layouts.** An executing plan without any gets every node laid out from
+  its approved revision on the reconciler's next pass. Its live runs pin
+  that layout.
+- **Goals.** None exist, so nothing migrates. A server without the `Goal`
+  kind refuses one on write, as for any unregistered kind.
 - **Registry.** Without `workflows:`, the server has the built-in
   `implementation`, with today's limits (3 review rounds, 2 attempts), so a
   registry that worked keeps working.
@@ -557,12 +638,13 @@ where it says so.
 | W0 | LL | Export `executor::testkit` under `testing`, with context builders (#190, 3) | |
 | W1 | LL | The workflow seam, one stack: `Stage` and the workflow executor; the registry's `workflows:` and `defaults.workflow`; `Plan.workflow`/`Task.workflow`; `task.v1` rebuilt as the `implementation` workflow on the built-in stages, its limits from the registry; `Run.workflow` and `position`; stages naming their wait and resolving their items (#190, 1–2) | W0 |
 | W2 | LL | `Observer`s and `Observation` records, polled on a cadence, in `GateContext` and stage contexts; the built-in release observer beside `CodeHost` (#189) | W1 for stages; gates can go first |
-| W3 | LL | `PhysicalPlan`: laid out at `ApprovePlan` and per amended revision; `ExplainPlan` over `ResolvePlacements` | A2, W1 |
+| W3 | LL | `NodeLayout` records: every node at `ApprovePlan`, the added and changed ones per amended revision, live runs pinned to theirs; `GetPhysicalPlan`; `ExplainPlan` over `ResolvePlacements`; the delta's explain on an escalated amendment | A2, W1 |
+| W4 | LL | `Goal` and the `detail` workflow: the kind, its `detail` and `follow` stages (a planner session scoped to the goal's subtree, the subtree's stage reports), the default policy's row for goals; layouts for `plan.v1` and `gate.v1` | W3, N1 |
 | N1 | LL | The envelope: `Plan.envelope` with workflow defaults; budgets enforced, with `PlanState.hold`; `Run.interrupts`; amendment context with the envelope and usage, `Decide` and `AmendmentDecider`; the `AskPolicy` seam | A2, W1 |
 | V1 | LL | factory-ui: plan phases on the list and canvas, the approve dialog on `ExplainPlan` (approve, return with notes), stage strips and the run view's stages; a factory-v release | A2, W3 |
 | X1 | OA | factory-ext on the workflow seam: stages `await_stack` and `await_release`, observers for `ReleasePublished` and `AvailableOnProxy`, `react` removed; `workflows:` in `registry.yaml` (`implementation`, `docs`, `stacked-release`); the pin past W1–W2 | W1, W2 |
 | X2 | OA | The docs workflow: the author profile under `docs`, the reviewer with the `docs` pack (C4 in prototype.md) | X1, C1 |
-| X3 | OA | The planner's agent: `create_plan` and `submit`, what to do with returned notes, when to propose and when to amend under the envelope (extends C7) | A3, A4 |
+| X3 | OA | The planner's agent: `create_plan` and `submit`, what to do with returned notes, when to propose, when to amend under the envelope, and when a gap is a `Goal` rather than tasks it details itself; a goal planner profile for `detail` (extends C7) | A3, A4, W4 |
 | X4 | OA | The hosted fallback: an `AskPolicy` for `factory_pushes` that accepts pushes to in-scope branches, an envelope in the registry's workflows, and the grant map for the App's principals (operators approve, the App's principal drafts and submits) | N1, A1 |
 | X5 | OA | The Factory pages on V1's release (approve, return, plan phases), with the pin | V1 |
 | K1 | LL | Cedar behind the seam: olai-pdp's `Factory` namespace (approve, dispatch, amend, create_plan) with the plan, envelope and usage in the context, replacing the grant map where a PDP is reachable | A1, N1 |
@@ -570,7 +652,7 @@ where it says so.
 | K3 | LL | Tier 2: envelope policies on session create, if Omnigent takes them (open question 1) | N1 |
 
 A1, W0 and W1 can start at once. A2–A4 and W1–W3 are two lines that meet at
-W3 and N1. The prototype's epics (E1 in prototype.md) don't wait on any of
+W3 and N1, and W4 comes after both. The prototype's epics (E1 in prototype.md) don't wait on any of
 this. X1 and X4 are what make them cheaper to operate: stacks and releases as
 stages, and pushes in scope answered without a person.
 
@@ -584,5 +666,8 @@ stages, and pushes in scope answered without a person.
 | Which decider answers `Decide` first: the M4 `Decider` on Jev, a model on the AI Gateway, or only composition rules? Its fallback is `Escalate` either way. | N1's first decider, not the seam |
 | May a person approve a plan they drafted? A four-eyes rule is one Cedar policy, but the grant map can't express it. | K1 |
 | How should `grow_repos` be written: explicit repos, an owner's `*`, or the registry's repos? | N1 |
-| Should `plan.v1` and `gate.v1` become workflows too, so a composition can change the planner's line (a scout's)? Nothing needs it yet. | |
+| Should `plan.v1` and `gate.v1` become workflows too, so a composition can change the planner's line (a scout's)? They get layouts either way. Nothing needs more yet. | |
+| A `Goal` kind, or a Task with a `detail` workflow? Chosen: a kind, since a goal may span repos and the task repo rule would refuse it. Revisit once real runs have discovered gaps. | W4 |
+| When does a coordinator detail a gap itself, and when does it add a `Goal`? A rule of thumb for the planner's agent (one repo and a few tasks: itself), to be tuned on real epics. | X3 |
+| How deep may goals nest, and does each level take a place in a capped environment for its whole life, as a planner does? | W4 |
 | A budget hold stops new sessions. Should it also interrupt live ones at the cap, or let their turns finish? The design lets them finish. | N1 |
