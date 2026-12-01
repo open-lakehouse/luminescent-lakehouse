@@ -14,6 +14,7 @@ use async_trait::async_trait;
 use buffa_types::google::protobuf::Any;
 use factory_core::authz::Action;
 use factory_core::canonical::Indexed;
+use factory_core::lifecycle::NewPlan;
 use factory_core::schema::{self, LEARNING, RECONCILE_NOTE, short_kind};
 use factory_core::tool::{ToolCall, ToolHandler, ToolOutput, ToolSpec};
 use factory_core::{Error, Result, condition, lifecycle, payload};
@@ -23,10 +24,11 @@ use serde_json::{Map, Value, json};
 use crate::render::{self, holds, phase};
 
 /// The names of the built-in tools. An extension can't reuse them.
-pub const BUILTIN: [&str; 15] = [
+pub const BUILTIN: [&str; 16] = [
     "plan_read",
     "item_read",
     "ready",
+    "create_plan",
     "add_item",
     "update_item",
     "add_edge",
@@ -46,6 +48,7 @@ enum Op {
     PlanRead,
     ItemRead,
     Ready,
+    CreatePlan,
     AddItem,
     UpdateItem,
     AddEdge,
@@ -132,6 +135,31 @@ fn graph() -> Vec<ToolSpec> {
             object(json!({ "root": root_prop() }), &[]),
         )
         .read_only(),
+        t(
+            Op::CreatePlan,
+            "create_plan",
+            "Create a plan",
+            "Start a new plan as a draft, owned by you: its root, with the goal, the repos its \
+             tasks may target (slugs from `list_repos`), an optional spend cap and workflow. \
+             Nothing runs it. Add its items with `add_item` under the returned `root`, passing \
+             `root` to the other tools, then `submit` it; a person approves it, never the \
+             agent. A session that works on a plan already can't start another.",
+            object(
+                json!({
+                    "goal": { "type": "string", "description": "What the plan should achieve (Markdown)." },
+                    "title": { "type": "string", "description": "Defaults to the goal's first line." },
+                    "repos": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "minItems": 1,
+                        "description": "Repo slugs (`owner/name`) from `list_repos`."
+                    },
+                    "budget_usd": { "type": "number", "minimum": 0, "description": "The plan's spend cap in USD; 0 or left out for none." },
+                    "workflow": { "type": "string", "description": "The workflow its tasks run; left out for the default, `implementation`." }
+                }),
+                &["goal", "repos"],
+            ),
+        ),
         t(
             Op::AddItem,
             "add_item",
@@ -592,6 +620,57 @@ impl Builtin {
             .with_text(render::ready(&state)))
     }
 
+    async fn create_plan(call: ToolCall<'_>) -> Result<ToolOutput> {
+        // A run's session amends its own plan; it doesn't start others.
+        if let Some(bound) = call.caller.root.as_deref() {
+            return Err(Error::precondition(format!(
+                "this session works on {bound}; it can't start another plan"
+            )));
+        }
+        let args = &call.arguments;
+        let repos: Vec<String> = match args.get("repos") {
+            Some(r) => from_json("repos", r.clone())?,
+            None => Vec::new(),
+        };
+        if repos.is_empty() {
+            return Err(Error::invalid(
+                "`repos` needs at least one slug from `list_repos`",
+            ));
+        }
+        let budget_usd = match args.get("budget_usd") {
+            None | Some(Value::Null) => 0.0,
+            Some(v) => v
+                .as_f64()
+                .ok_or_else(|| Error::invalid("`budget_usd` must be a number"))?,
+        };
+        let new = NewPlan {
+            goal: str_arg(args, "goal")?.into(),
+            title: opt_str(args, "title").unwrap_or_default().into(),
+            repos,
+            budget_usd,
+            workflow: opt_str(args, "workflow").unwrap_or_default().into(),
+            ..Default::default()
+        };
+        let (root, plan) = call
+            .factory
+            .create_plan(new, &call.caller.provenance())
+            .await
+            .map_err(|e| match e {
+                Error::InvalidArgument(m) if m.contains("isn't in the registry") => {
+                    Error::invalid(format!("{m}; `list_repos` lists the ones there are"))
+                }
+                e => e,
+            })?;
+        let state = call.factory.graph(&root.r#ref).await?;
+        let text = render::created(&root, &state.revision);
+        Ok(ToolOutput::json(json!({
+            "root": root.r#ref,
+            "phase": lifecycle::phase_name(lifecycle::phase(&plan)),
+            "revision": state.revision,
+        }))
+        .with_text(text))
+    }
+
     async fn add_item(call: ToolCall<'_>) -> Result<ToolOutput> {
         let args = &call.arguments;
         let parent = str_arg(args, "parent")?;
@@ -894,6 +973,7 @@ impl ToolHandler for Builtin {
             Op::PlanRead => Self::plan_read(call).await,
             Op::ItemRead => Self::item_read(call).await,
             Op::Ready => Self::ready(call).await,
+            Op::CreatePlan => Self::create_plan(call).await,
             Op::AddItem => Self::add_item(call).await,
             Op::UpdateItem => Self::update_item(call).await,
             Op::AddEdge => Self::add_edge(call).await,

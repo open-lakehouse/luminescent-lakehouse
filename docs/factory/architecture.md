@@ -1,8 +1,9 @@
 # The factory's target architecture
 
 Status: designed on 2026-12-01. Built so far: A1 (the `authorize` seam and
-the grant map, in log mode by default) and A2–A3 (`PlanState` and its
-transitions, `ApprovePlan`, returns to a planning run's planner);
+the grant map, in log mode by default), A2–A3 (`PlanState` and its
+transitions, `ApprovePlan`, returns to a planning run's planner) and A4
+(`CreatePlan` and `create_plan`, with `Plan.workflow`; no envelope yet);
 [execution.md](execution.md#a-plans-lifecycle) describes them as built. The
 rest isn't built. This doc fixes where the factory goes next:
 
