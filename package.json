@@ -14,8 +14,8 @@
     "strip-lock-proxy:check": "bun run scripts/strip-bun-lock-proxy.ts --check"
   },
   "devDependencies": {
-    "@neon/config": "1.10.0",
-    "neon": "8.16.0"
+    "@neon/config": "1.14.6",
+    "neon": "9.9.2"
   },
   "overrides": {
     "@open-lakehouse/arrow-grid": "https://github.com/open-lakehouse/mangrove/releases/download/arrow-grid-v0.0.1/open-lakehouse-arrow-grid-0.0.1.tgz",
