@@ -10,6 +10,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.7](https://github.com/open-lakehouse/luminescent-lakehouse/compare/v0.0.6...v0.0.7) - 2026-12-02
+
+### Added
+
+- *(migrate)* resolve ${<SLUG>_FUNCTION_URL} in function env at deploy ([#307](https://github.com/open-lakehouse/luminescent-lakehouse/pull/307))
+- *(migrate)* the luminescent CLI: init, fetch, migrate, auth-setup, deploy ([#296](https://github.com/open-lakehouse/luminescent-lakehouse/pull/296))
+- *(factory-server)* run as a databricks app ([#241](https://github.com/open-lakehouse/luminescent-lakehouse/pull/241))
+
+### Build
+
+- move the Neon CLI to 9.9.2 and @neon/config to 1.14.6 ([#312](https://github.com/open-lakehouse/luminescent-lakehouse/pull/312))
+- *(factory)* release factory-client and factory-ui as tarballs ([#254](https://github.com/open-lakehouse/luminescent-lakehouse/pull/254))
+
+### Changed
+
+- *(migrate)* drive deploy and Neon Auth through NeonControl ([#306](https://github.com/open-lakehouse/luminescent-lakehouse/pull/306))
+
 ## [0.0.6](https://github.com/open-lakehouse/luminescent-lakehouse/compare/v0.0.5...v0.0.6) - 2026-11-23
 
 ### Added
