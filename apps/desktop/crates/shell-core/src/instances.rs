@@ -483,6 +483,9 @@ pub struct Runner<E> {
     /// Where Start mints an environment's minted secrets ([`crate::secrets`]): the
     /// CLI's keychain. Without one, a revision that declares any doesn't start.
     secrets: Option<Arc<dyn SecretSink>>,
+    /// What reads the secrets `secrets` writes, and the ones the user set: a keyring's
+    /// old key ([`crate::secrets::ensure_keyrings`]).
+    providers: SecretProviders,
     /// The token endpoints of the instances whose environment takes its models from a
     /// Databricks CLI profile ([`crate::token_endpoint`]). Without them, such an
     /// instance starts without one.
@@ -505,6 +508,7 @@ impl Runner<DockerCli> {
             runtime,
             neon: None,
             secrets: Some(Arc::new(KeychainProvider::new(KEYCHAIN_SERVICE))),
+            providers: providers.clone(),
             endpoints: None,
         }
         .with_endpoints(TokenEndpoints::new(Arc::new(HostSystem)));
@@ -527,6 +531,7 @@ impl<E: ComposeEngine> Runner<E> {
             runtime,
             neon: None,
             secrets: None,
+            providers: SecretProviders::new().with(EnvProvider),
             endpoints: None,
         }
     }
@@ -552,8 +557,9 @@ impl<E: ComposeEngine> Runner<E> {
     /// which must read what `secrets` writes (tests).
     pub fn with_secrets(self, secrets: Arc<dyn SecretSink>, providers: SecretProviders) -> Self {
         Runner {
-            runtime: self.runtime.with_providers(providers),
+            runtime: self.runtime.with_providers(providers.clone()),
             secrets: Some(secrets),
+            providers,
             ..self
         }
     }
@@ -610,10 +616,21 @@ impl<E: ComposeEngine> Runner<E> {
     /// An environment whose MLflow ran under the passphrase trestle's template
     /// hard-coded before it declared one keeps that passphrase, so the keys MLflow
     /// stored still decrypt ([`Self::mlflow_ran_under_legacy`]).
-    fn ensure_secrets(&self, env: &EnvironmentId, revision: u32) -> Result<()> {
+    ///
+    /// Then give each key the revision seals under a keyring
+    /// ([`secrets::ensure_keyrings`]). `before` are the environment's instances from
+    /// before this Start: whether one ran a revision that seals under a key decides
+    /// whether a key with nothing to import from may get a new keyring.
+    fn ensure_secrets(
+        &self,
+        env: &EnvironmentId,
+        revision: u32,
+        before: &[Instance],
+    ) -> Result<()> {
         let (plan, _) = self.revision_plan(env, revision)?;
         let wanted = secrets::minted(&plan);
-        if wanted.is_empty() {
+        let keys = secrets::sealing_keys(&plan);
+        if wanted.is_empty() && keys.is_empty() {
             return Ok(());
         }
         let sink = self.secrets.as_deref().ok_or_else(|| RunError::Other {
@@ -622,6 +639,7 @@ impl<E: ComposeEngine> Runner<E> {
                 wanted
                     .iter()
                     .map(|s| s.name.as_str())
+                    .chain(keys.iter().map(|k| k.var.as_str()))
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
@@ -637,6 +655,25 @@ impl<E: ComposeEngine> Runner<E> {
                 secrets::Seed::Random
             }
         })?;
+        let sealed_before = |key: &secrets::SealingKey| {
+            before.iter().any(|instance| {
+                // A revision this trestle can't plan any more may have sealed under it.
+                self.revision_plan(env, instance.revision)
+                    .map(|(plan, _)| secrets::sealing_keys(&plan).contains(key))
+                    .unwrap_or(true)
+            })
+        };
+        for line in secrets::ensure_keyrings(
+            &self.store,
+            env,
+            sink,
+            &self.providers,
+            &keys,
+            self.store.attachment_id().is_some(),
+            sealed_before,
+        )? {
+            tracing::info!(env = %env.0, "{line}");
+        }
         Ok(())
     }
 
@@ -663,7 +700,8 @@ impl<E: ComposeEngine> Runner<E> {
     /// or the head's instance's overrides, not in the app's
     /// environment), as Start would find them: `required` ones fail Start
     /// ([`RunError::MissingSecrets`]), `optional` ones only leave a feature out (a
-    /// provider's key). Minted ones aren't listed: Start mints them. Nor are those an
+    /// provider's key). Minted ones aren't listed: Start mints them, and gives each key the
+    /// revision seals under its keyring ([`secrets::ensure_keyrings`]). Nor are those an
     /// instance takes from a source (the token endpoint's URL, a Neon branch's).
     pub fn missing_secrets(&self, env_id: &str) -> Result<SecretNeeds> {
         let env = self.store.environment(&Self::env_id(env_id))?;
@@ -695,9 +733,18 @@ impl<E: ComposeEngine> Runner<E> {
                 .any(|vars| vars.get(name).is_some())
                 || std::env::var_os(name).is_some_and(|v| !v.is_empty())
         };
+        // Start gives each key the revision seals under its keyring.
+        let keyrings: Vec<String> = secrets::sealing_keys(&plan)
+            .into_iter()
+            .map(|k| k.var)
+            .collect();
         let mut needs = SecretNeeds::default();
         for secret in plan.declared_secrets() {
-            if secret.minted || from_sources.contains(&secret.name.as_str()) || set(&secret.name) {
+            if secret.minted
+                || from_sources.contains(&secret.name.as_str())
+                || keyrings.contains(&secret.name)
+                || set(&secret.name)
+            {
                 continue;
             }
             let need = SecretNeed {
@@ -839,12 +886,12 @@ impl<E: ComposeEngine> Runner<E> {
         let head = env.head.ok_or_else(|| RunError::NoRevision {
             env: env.name.clone(),
         })?;
-        let existing = self
-            .store
-            .instances_of(&env.id)?
-            .into_iter()
+        let before = self.store.instances_of(&env.id)?;
+        let existing = before
+            .iter()
             .filter(|i| i.revision == head)
-            .min_by_key(|i| i.desired != Desired::Running);
+            .min_by_key(|i| i.desired != Desired::Running)
+            .cloned();
         let instance = match existing {
             Some(instance) => instance,
             None => self.store.create_instance(&env.id, head)?,
@@ -888,7 +935,7 @@ impl<E: ComposeEngine> Runner<E> {
             }
         }
         self.bind_profile(&env, &instance)?;
-        self.ensure_secrets(&env.id, head)?;
+        self.ensure_secrets(&env.id, head, &before)?;
         self.runtime.start(&instance.id).await?;
         self.instance_status(&self.store.instance(&instance.id)?, true)
             .await
@@ -1691,30 +1738,76 @@ mod tests {
         }
     }
 
+    /// The variable holding the container's keyring, on the secret server alone.
+    const UC_KEYRING_VAR: &str = "TRESTLE_KEYRING_UNITY_CATALOG_RS__SERVER_KEK";
+    /// A 32-byte key, base64, as Start minted for `UC_SERVER_KEK` before keyrings.
+    const OLD_KEK: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
+
+    /// The keyring Start launched with.
+    fn launched_keyring(engine: &FakeEngine) -> olai_stack_runtime::Keyring {
+        let (_, env) = last_up(engine);
+        let json = env
+            .get(UC_KEYRING_VAR)
+            .expect("the keyring in the launch env");
+        olai_stack_runtime::Keyring::from_json(json).unwrap()
+    }
+
+    /// Set `var` on `scope` to a keychain reference holding `value`.
+    fn set_keychain_var(
+        f: &Fixture,
+        keychain: &Keychain,
+        scope: olai_stack_state::VarScope,
+        var: &str,
+        value: &str,
+    ) {
+        let id = Runner::<FakeEngine>::env_id(&f.dev);
+        let key = secrets::secret_key(&id, var);
+        keychain
+            .0
+            .0
+            .lock()
+            .unwrap()
+            .insert(key.clone(), value.to_owned());
+        f.state
+            .store()
+            .modify_vars(&scope, |vars| {
+                vars.set(
+                    var,
+                    olai_stack_state::VarValue::Secret(olai_stack_state::SecretRef {
+                        provider: "keychain".into(),
+                        key,
+                    }),
+                );
+                Ok::<_, RunError>(())
+            })
+            .unwrap();
+    }
+
+    /// A new environment's local unity-catalog-rs seals through the secret server: Start
+    /// makes it a keyring in the keychain, which the container never sees, and keeps it.
     #[tokio::test]
-    async fn a_local_unity_catalog_rs_gets_one_key_per_environment_from_the_keychain() {
+    async fn a_local_unity_catalog_rs_gets_a_keyring_from_the_keychain() {
         let (f, keychain) = keychain_fixture();
         run_unity_catalog(&f, "unity-catalog-rs");
         f.state.commit(&f.dev).unwrap();
         f.runner.start(&f.dev, false, None).await.unwrap();
         let (dir, env) = last_up(&f.engine);
-        let kek = env
-            .get(secrets::UC_KEK_VAR)
-            .expect("UC_SERVER_KEK in the launch env");
-        assert_eq!(kek.len(), 44, "32 bytes, base64");
+        assert!(!env.contains_key(secrets::UC_KEK_VAR), "{:?}", env.keys());
+        let ring = launched_keyring(&f.engine);
+        assert_eq!(ring.summary().versions, [1]);
         let stored = keychain.0.0.lock().unwrap().clone();
         assert_eq!(stored.len(), 1, "{:?}", stored.keys());
-        assert_eq!(stored.values().next(), Some(kek));
-        // This machine's local vars hold a reference, the environment's vars (shared
-        // on a team's store) and the instance's files nothing of it.
+        let json = stored.values().next().unwrap().clone();
+        // The environment's vars hold the reference, where `trestle key` reads it; this
+        // machine's local vars and the instance's files hold nothing of it.
         let id = Runner::<FakeEngine>::env_id(&f.dev);
-        let local = f.state.store().local_vars(&id).unwrap();
+        let vars = f.state.store().environment(&id).unwrap().vars;
         assert!(matches!(
-            local.get(secrets::UC_KEK_VAR),
+            vars.get(UC_KEYRING_VAR),
             Some(olai_stack_state::VarValue::Secret(r)) if r.provider == "keychain"
         ));
-        let vars = f.state.store().environment(&id).unwrap().vars;
-        assert!(vars.get(secrets::UC_KEK_VAR).is_none(), "{vars:?}");
+        let local = f.state.store().local_vars(&id).unwrap();
+        assert!(local.get(UC_KEYRING_VAR).is_none(), "{local:?}");
         let mut files = vec![f.state.home().join(olai_stack_state::DB_FILE)];
         let mut dirs = vec![dir];
         while let Some(d) = dirs.pop() {
@@ -1730,16 +1823,128 @@ mod tests {
         for file in files {
             let bytes = std::fs::read(&file).unwrap();
             assert!(
-                !bytes.windows(kek.len()).any(|w| w == kek.as_bytes()),
-                "the key is in {}",
+                !bytes.windows(json.len()).any(|w| w == json.as_bytes()),
+                "the keyring is in {}",
                 file.display()
             );
         }
-        // A restart keeps the key.
+        // A restart keeps the keyring.
         f.runner.stop(&f.dev).await.unwrap();
         f.runner.start(&f.dev, false, None).await.unwrap();
-        assert_eq!(last_up(&f.engine).1.get(secrets::UC_KEK_VAR), Some(kek));
+        assert_eq!(launched_keyring(&f.engine), ring);
         assert_eq!(keychain.0.0.lock().unwrap().len(), 1);
+    }
+
+    /// An environment whose server sealed under `UC_SERVER_KEK` (minted into this
+    /// machine's local vars) gets that key as its keyring's version 1, aliased `kek-1`, so
+    /// what it sealed still opens. The old key stays: it is version 1's other copy.
+    #[tokio::test]
+    async fn the_key_an_environment_sealed_under_is_imported_once() {
+        let (f, keychain) = keychain_fixture();
+        run_unity_catalog(&f, "unity-catalog-rs");
+        f.state.commit(&f.dev).unwrap();
+        let id = Runner::<FakeEngine>::env_id(&f.dev);
+        set_keychain_var(
+            &f,
+            &keychain,
+            olai_stack_state::VarScope::Local(id.clone()),
+            secrets::UC_KEK_VAR,
+            OLD_KEK,
+        );
+        f.runner.start(&f.dev, false, None).await.unwrap();
+        let expected = olai_stack_runtime::Keyring::import(OLD_KEK, Some("kek-1")).unwrap();
+        assert_eq!(launched_keyring(&f.engine), expected);
+        assert_eq!(launched_keyring(&f.engine).summary().aliases["kek-1"], 1);
+        assert_eq!(keychain.0.0.lock().unwrap().len(), 2);
+        let local = f.state.store().local_vars(&id).unwrap();
+        assert!(local.get(secrets::UC_KEK_VAR).is_some(), "{local:?}");
+        // Once imported, the keyring is what Start uses, whatever the old key becomes.
+        f.runner.stop(&f.dev).await.unwrap();
+        f.state
+            .store()
+            .modify_vars(&olai_stack_state::VarScope::Local(id), |vars| {
+                vars.remove(secrets::UC_KEK_VAR);
+                Ok::<_, RunError>(())
+            })
+            .unwrap();
+        f.runner.start(&f.dev, false, None).await.unwrap();
+        assert_eq!(launched_keyring(&f.engine), expected);
+    }
+
+    /// With an earlier instance that sealed under the key, and neither a keyring nor the
+    /// old key, a new keyring would leave what it sealed unreadable: Start refuses.
+    #[tokio::test]
+    async fn a_lost_key_is_not_replaced_by_a_new_keyring() {
+        let (f, keychain) = keychain_fixture();
+        run_unity_catalog(&f, "unity-catalog-rs");
+        f.state.commit(&f.dev).unwrap();
+        f.runner.start(&f.dev, false, None).await.unwrap();
+        f.runner.stop(&f.dev).await.unwrap();
+        let id = Runner::<FakeEngine>::env_id(&f.dev);
+        f.state
+            .store()
+            .modify_vars(&olai_stack_state::VarScope::Environment(id), |vars| {
+                vars.remove(UC_KEYRING_VAR);
+                Ok::<_, RunError>(())
+            })
+            .unwrap();
+        keychain.0.0.lock().unwrap().clear();
+        let ups = f.engine.calls().len();
+        let err = f.runner.start(&f.dev, false, None).await.unwrap_err();
+        assert!(
+            err.to_string().contains("unity-catalog-rs/server-kek"),
+            "{err}"
+        );
+        assert!(err.to_string().contains("trestle key rotate"), "{err}");
+        assert!(keychain.0.0.lock().unwrap().is_empty());
+        assert!(
+            !f.engine.calls()[ups..]
+                .iter()
+                .any(|c| matches!(c, FakeCall::Up { .. }))
+        );
+    }
+
+    /// Instances of revisions that seal under no key sealed nothing: switching an
+    /// environment that ran the OSS server to unity-catalog-rs makes it a keyring.
+    #[tokio::test]
+    async fn switching_to_unity_catalog_rs_makes_a_keyring() {
+        let (f, _keychain) = keychain_fixture();
+        run_unity_catalog(&f, "unity-catalog-oss");
+        f.state.commit(&f.dev).unwrap();
+        f.runner.start(&f.dev, false, None).await.unwrap();
+        f.runner.stop(&f.dev).await.unwrap();
+        run_unity_catalog(&f, "unity-catalog-rs");
+        f.state.commit(&f.dev).unwrap();
+        f.runner.start(&f.dev, false, None).await.unwrap();
+        assert_eq!(launched_keyring(&f.engine).summary().versions, [1]);
+    }
+
+    /// On a team's store no keyring is written: the environment's vars reach every
+    /// colleague, whose keychain would hold a different one (trestle#471).
+    #[test]
+    fn a_team_s_store_gets_no_keyring() {
+        let (f, keychain) = keychain_fixture();
+        let id = Runner::<FakeEngine>::env_id(&f.dev);
+        let key = secrets::SealingKey {
+            name: "unity-catalog-rs/server-kek".into(),
+            var: UC_KEYRING_VAR.into(),
+            import: None,
+        };
+        let providers = SecretProviders::new().with(keychain.clone());
+        let err = secrets::ensure_keyrings(
+            &f.state.store(),
+            &id,
+            keychain.0.as_ref(),
+            &providers,
+            &[key],
+            true,
+            |_| false,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("trestle/issues/471"), "{err}");
+        assert!(keychain.0.0.lock().unwrap().is_empty());
+        let vars = f.state.store().environment(&id).unwrap().vars;
+        assert!(vars.get(UC_KEYRING_VAR).is_none());
     }
 
     #[tokio::test]
@@ -1748,7 +1953,7 @@ mod tests {
         run_unity_catalog(&f, "unity-catalog-rs");
         f.state.commit(&f.dev).unwrap();
         let err = f.runner.start(&f.dev, false, None).await.unwrap_err();
-        assert!(err.to_string().contains(secrets::UC_KEK_VAR), "{err}");
+        assert!(err.to_string().contains(UC_KEYRING_VAR), "{err}");
         assert!(last_up_none(&f.engine));
     }
 
@@ -1764,43 +1969,30 @@ mod tests {
         assert!(keychain.0.0.lock().unwrap().is_empty());
     }
 
-    /// An environment minted for before the store had local vars holds the reference in
-    /// its environment vars. A Start keeps using it: no new key, nothing moved.
+    /// An environment minted for before the store had local vars holds `UC_SERVER_KEK`'s
+    /// reference in its environment vars. Its keyring is imported from there; nothing
+    /// moves to the local vars.
     #[tokio::test]
-    async fn a_reference_in_the_environment_vars_is_kept() {
+    async fn a_reference_in_the_environment_vars_is_imported_from() {
         let (f, keychain) = keychain_fixture();
         run_unity_catalog(&f, "unity-catalog-rs");
         f.state.commit(&f.dev).unwrap();
         let id = Runner::<FakeEngine>::env_id(&f.dev);
-        let key = secrets::secret_key(&id, secrets::UC_KEK_VAR);
-        let kek = "an-older-key".to_owned();
-        keychain
-            .0
-            .0
-            .lock()
-            .unwrap()
-            .insert(key.clone(), kek.clone());
-        f.state
-            .store()
-            .modify_vars(
-                &olai_stack_state::VarScope::Environment(id.clone()),
-                |vars| {
-                    vars.set(
-                        secrets::UC_KEK_VAR,
-                        olai_stack_state::VarValue::Secret(olai_stack_state::SecretRef {
-                            provider: "keychain".into(),
-                            key,
-                        }),
-                    );
-                    Ok::<_, RunError>(())
-                },
-            )
-            .unwrap();
+        set_keychain_var(
+            &f,
+            &keychain,
+            olai_stack_state::VarScope::Environment(id.clone()),
+            secrets::UC_KEK_VAR,
+            OLD_KEK,
+        );
         f.runner.start(&f.dev, false, None).await.unwrap();
-        assert_eq!(last_up(&f.engine).1.get(secrets::UC_KEK_VAR), Some(&kek));
-        assert_eq!(keychain.0.0.lock().unwrap().len(), 1);
+        assert_eq!(
+            launched_keyring(&f.engine),
+            olai_stack_runtime::Keyring::import(OLD_KEK, Some("kek-1")).unwrap()
+        );
         let local = f.state.store().local_vars(&id).unwrap();
         assert!(local.get(secrets::UC_KEK_VAR).is_none(), "{local:?}");
+        assert!(local.get(UC_KEYRING_VAR).is_none(), "{local:?}");
     }
 
     /// Add `modules` to the environment's draft, with `knobs` (`module.knob=value`).

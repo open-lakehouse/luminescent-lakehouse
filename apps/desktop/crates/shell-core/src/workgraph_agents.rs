@@ -842,8 +842,8 @@ mod tests {
         );
         // trestle reads them back as written.
         let toml = toml::to_string(&olai_stack_topology::EgressSelection {
-            enabled: None,
             routes: routes.clone(),
+            ..Default::default()
         })
         .unwrap();
         assert!(

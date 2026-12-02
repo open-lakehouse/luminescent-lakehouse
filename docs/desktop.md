@@ -267,11 +267,11 @@ revision's plan says which container is whose: Unity Catalog runs as
   resolve as the CLI resolves them: the process environment and the `trestle`
   keychain service.
 - **Minted secrets.** A module can declare a secret as minted: one value per
-  environment that the launcher generates once and keeps. Two do:
-  mangrove's server (`unity-catalog-rs`) encrypts the credentials it stores
-  with a key from `UC_SERVER_KEK`, and MLflow seals its AI Gateway's provider
-  keys with a key derived from `MLFLOW_CRYPTO_KEK_PASSPHRASE`. Both refuse to
-  start without theirs. When the revision's plan declares one and neither the
+  environment that the launcher generates once and keeps. MLflow's is one: it
+  seals its AI Gateway's provider keys with a key derived from
+  `MLFLOW_CRYPTO_KEK_PASSPHRASE`, and refuses to start without it. (mangrove's
+  server, `unity-catalog-rs`, read a minted `UC_SERVER_KEK` until trestle 0.0.21;
+  in a container it now seals under a keyring, below.) When the revision's plan declares one and neither the
   environment, the workspace nor this machine's local vars have a variable for
   it, Start mints it: 32 random bytes from the OS, base64, in the keychain under
   `<environment id>/<VAR>` (as `trestle var set --secret` would). The
@@ -285,6 +285,30 @@ revision's plan says which container is whose: Unity Catalog runs as
   no fallback. The OSS server
   (`unity-catalog-oss`) needs no key, and a Unity Catalog on a Neon Function
   has its key on the deployment.
+- **Keyrings.** `unity-catalog-rs` in a container seals what it stores through
+  the secret server's key service, under its key `unity-catalog-rs/server-kek`,
+  and never sees a key-encryption key. The plan adds the egress module for the
+  secret server, which reads the key's keyring (its versions, the active one,
+  aliases) from `TRESTLE_KEYRING_UNITY_CATALOG_RS__SERVER_KEK`. Before Start, a
+  key with no keyring gets one, as `trestle up` gives it:
+  - **imported** from `UC_SERVER_KEK` when that resolves (the key an earlier
+    Start minted, in any var layer or the process environment), as version 1
+    with the alias `kek-1`, so what the server sealed still opens. The old key
+    is kept, as version 1's other copy, but no longer read;
+  - **generated** when there's nothing to import and no earlier instance of
+    the environment ran a revision that seals under the key (a new
+    environment, or one switching from `unity-catalog-oss`);
+  - otherwise Start fails, saying so: a new keyring would leave what was
+    sealed unreadable. Set `UC_SERVER_KEK` again, or, if nothing was sealed,
+    `trestle key rotate <ws>/<env> unity-catalog-rs/server-kek`.
+
+  The keyring goes to the keychain under `<environment id>/<VAR>`, and the
+  environment's vars hold the reference, where `trestle key` reads it:
+  `trestle key rotate` adds a version while the environment runs. The keychain
+  holds the only copy of the keyring, so back it up. On a team's store no
+  keyring is written, and a revision with a local `unity-catalog-rs` doesn't
+  start (as with `trestle up`, trestle#471): the environment's vars would reach
+  colleagues whose keychains hold a different keyring for the same data.
   - **MLflow from before trestle 0.0.22** ran under a passphrase fixed in its
     template, `lakehouse-dev-kek`. An environment whose MLflow already ran
     (one of its instances has a rendered tree from a revision with MLflow)
