@@ -26,7 +26,7 @@ jobs:
   deploy:
     name: deploy
     if: github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository
-    uses: ./.github/workflows/neon-deploy.yml
+    uses: $/.github/workflows/neon-deploy.yml
     permissions:
       contents: read
     with:
@@ -121,11 +121,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: "1.99"
 
-      - uses: ./.github/actions/pinned-toolchain
+      - uses: $/.github/actions/pinned-toolchain
 
       # The deploy job's cache, read-only.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -171,7 +171,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: "1.99"
           targets: x86_64-unknown-linux-gnu
@@ -251,7 +251,7 @@ jobs:
           VERSION: ${{ needs.cli.outputs.version }}
 
       - id: deploy
-        uses: ./deploy
+        uses: $/deploy
         with:
           branch: preview/pr-${{ github.event.number }}
           version: ${{ needs.cli.outputs.version }}
