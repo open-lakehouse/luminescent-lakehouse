@@ -16,6 +16,7 @@ on:
       - release.ts
       - luminescent.toml
       - scripts/**
+      - deploy/**
       - package.json
       - bun.lock
       - bunfig.toml

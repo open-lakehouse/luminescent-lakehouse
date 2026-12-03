@@ -285,7 +285,7 @@ are the secret and variable the Neon GitHub integration sets.
 | `working-directory` | The deploy repository (`.`) |
 | `assets` | A release-assets directory in place of the GitHub release (CLI tarball, `SHA256SUMS`, zips, manifest), for testing a release before it is out |
 | `install` | Install the npm dependencies (`true`) |
-| `repository` | Whose releases carry the CLI (`open-lakehouse/luminescent-lakehouse`) |
+| `repository` | Whose releases carry the CLI; luminescent.toml's `release.repository` by default, else `open-lakehouse/luminescent-lakehouse` |
 
 Its outputs are `version`, `log` (the deploy's output as a file, without
 masked values) and `luminescent` (the installed binary, for later steps such
