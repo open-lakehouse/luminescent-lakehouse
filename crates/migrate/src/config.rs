@@ -372,7 +372,7 @@ impl Config {
     }
 
     /// The release's functions this deployment ships, checked against its
-    /// manifest.
+    /// manifest: each one in it, and with every function it `requires`.
     pub fn deployed<'m>(&self, manifest: &'m Manifest) -> anyhow::Result<Vec<&'m str>> {
         let known = || {
             manifest
@@ -390,8 +390,8 @@ impl Config {
                 known()
             );
         }
-        match &self.functions {
-            None => Ok(manifest.functions.keys().map(String::as_str).collect()),
+        let deployed: Vec<&str> = match &self.functions {
+            None => manifest.functions.keys().map(String::as_str).collect(),
             Some(list) => list
                 .iter()
                 .map(|slug| {
@@ -407,8 +407,45 @@ impl Config {
                             )
                         })
                 })
-                .collect(),
+                .collect::<anyhow::Result<_>>()?,
+        };
+        // A function without one it requires deploys, then fails (unitycatalog
+        // without authz answers 503): refuse the list before anything runs.
+        let missing: Vec<String> = deployed
+            .iter()
+            .filter_map(|slug| {
+                let left_out: Vec<&str> = manifest.functions[*slug]
+                    .requires
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|r| !deployed.contains(r))
+                    .collect();
+                (!left_out.is_empty()).then(|| format!("{slug} requires {}", left_out.join(", ")))
+            })
+            .collect();
+        if !missing.is_empty() {
+            let mut add: Vec<&str> = deployed
+                .iter()
+                .flat_map(|slug| {
+                    manifest.functions[*slug]
+                        .requires
+                        .iter()
+                        .map(String::as_str)
+                })
+                .filter(|r| !deployed.contains(r))
+                .collect();
+            add.sort_unstable();
+            add.dedup();
+            bail!(
+                "`functions`: {}, which the list leaves out (add {})",
+                missing.join("; "),
+                add.iter()
+                    .map(|r| format!("\"{r}\""))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
         }
+        Ok(deployed)
     }
 
     /// The settings of `slug` (defaults when it has no table).
@@ -611,6 +648,71 @@ origin = "https://luminescent-lakehouse.vercel.app"
         assert!(e.contains("`function.unitycatalog.env.EXTRA`"), "{e}");
         Config::parse(&FULL.replace("EXTRA = \"1\"", "AUTHZ_URL = \"${AUTHZ_FUNCTION_URL}\""))
             .unwrap();
+    }
+
+    /// v0.0.6's manifest, with unitycatalog requiring authz as later
+    /// releases say.
+    fn manifest_requiring_authz() -> Manifest {
+        let mut v: serde_json::Value =
+            serde_json::from_slice(include_bytes!("../tests/fixtures/manifest-v0.0.6.json"))
+                .unwrap();
+        v["functions"]["unitycatalog"]["requires"] = serde_json::json!(["authz"]);
+        Manifest::parse(&serde_json::to_vec(&v).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn deployed_checks_the_list_against_the_release() {
+        let manifest = manifest_requiring_authz();
+        let with = |list: &str| {
+            Config::parse(
+                &MINIMAL.replace("schema = 1", &format!("schema = 1\nfunctions = {list}")),
+            )
+            .unwrap()
+        };
+        // All of the release's when absent; a list as given otherwise.
+        assert_eq!(
+            Config::parse(MINIMAL).unwrap().deployed(&manifest).unwrap(),
+            ["authz", "headwaters", "unitycatalog", "workgraph"]
+        );
+        assert_eq!(
+            with(r#"["unitycatalog", "authz"]"#)
+                .deployed(&manifest)
+                .unwrap(),
+            ["unitycatalog", "authz"]
+        );
+        assert_eq!(
+            with(r#"["headwaters"]"#).deployed(&manifest).unwrap(),
+            ["headwaters"]
+        );
+
+        // A function without one it requires (#304).
+        let e = with(r#"["headwaters", "unitycatalog"]"#)
+            .deployed(&manifest)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            e,
+            "`functions`: unitycatalog requires authz, which the list leaves out (add \"authz\")"
+        );
+
+        // A slug the release doesn't have, in the list or as a table.
+        let e = with(r#"["opensharing"]"#)
+            .deployed(&manifest)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("release 0.0.6 has no function 'opensharing' (it has authz, headwaters"),
+            "{e}"
+        );
+        let e = Config::parse(&format!("{MINIMAL}\n[function.opensharing]\n"))
+            .unwrap()
+            .deployed(&manifest)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.starts_with("`[function.opensharing]`: release 0.0.6 has no function"),
+            "{e}"
+        );
     }
 
     #[test]

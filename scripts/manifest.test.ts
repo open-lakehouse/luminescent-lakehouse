@@ -1,9 +1,9 @@
 // The release manifest: `bun test ./scripts` (`just tooling-test`).
 
 import { describe, expect, test } from "bun:test";
-import { NO_OAUTH_RESOURCE, release, TENANT } from "../release.ts";
+import { NO_OAUTH_RESOURCE, release, REQUIRES, TENANT } from "../release.ts";
 import { join } from "node:path";
-import { type Asset, buildManifest, functionFacts, listed, type ManifestInput, sums } from "./manifest.ts";
+import { type Asset, buildManifest, functionFacts, functionUrlRefs, listed, type ManifestInput, sums } from "./manifest.ts";
 
 const asset = (name: string): Asset => ({ name, sha256: "ab".repeat(32), size: 1 });
 
@@ -63,6 +63,7 @@ describe("buildManifest", () => {
       migrate: true,
       oauthResource: "https://headwaters.example",
       triggers: { "headwaters-projection": { function: "headwaters", cron: "*/10 * * * *" } },
+      requires: [],
     });
     expect(m.functions.unitycatalog?.env).toEqual({ UC_SERVER_CONFIG_YAML: "ui: { serve: false }" });
     expect(m.functions.unitycatalog?.secrets).toEqual(["UC_SERVER_KEK"]);
@@ -130,6 +131,7 @@ describe("buildManifest", () => {
         buckets: release.buckets,
         resources: TENANT.resources,
         internal: NO_OAUTH_RESOURCE,
+        requires: REQUIRES,
         facts,
         assets,
       }),
@@ -181,6 +183,7 @@ describe("buildManifest", () => {
         triggers: release.triggers,
         resources: TENANT.resources,
         internal: NO_OAUTH_RESOURCE,
+        requires: REQUIRES,
         facts,
         assets: slugs.map((s) => asset(`${s}-1.2.3-linux-arm64.zip`)),
       }),
@@ -188,6 +191,44 @@ describe("buildManifest", () => {
     expect(m.functions.authz?.secrets).toEqual(["AUTHZ_TOKEN_UNITYCATALOG"]);
     for (const f of Object.values(m.functions)) {
       for (const secret of f.secrets) expect(secret).not.toContain("@");
+    }
+  });
+
+  test("says which functions a function requires (#304)", () => {
+    const fns = {
+      headwaters: {},
+      authz: {},
+      unitycatalog: { env: { AUTHZ_URL: "${AUTHZ_FUNCTION_URL}" } },
+    };
+    const base = {
+      functions: fns,
+      internal: new Set(["authz"]),
+      resources: { headwaters: "https://headwaters.example", unitycatalog: "https://uc.example" },
+      facts: Object.fromEntries(Object.keys(fns).map((s) => [s, { secrets: [], database: "neondb", migrate: false }])),
+      assets: Object.keys(fns).map((s) => asset(`${s}-1.2.3-linux-arm64.zip`)),
+    };
+    const m = buildManifest(input({ ...base, requires: { unitycatalog: ["authz", "authz"] } }));
+    expect(m.functions.unitycatalog?.requires).toEqual(["authz"]);
+    expect(m.functions.headwaters?.requires).toEqual([]);
+    expect(m.functions.authz?.requires).toEqual([]);
+
+    // An env reference must be declared, and a requirement must ship.
+    expect(() => buildManifest(input(base))).toThrow("REQUIRES doesn't list 'authz'");
+    expect(() => buildManifest(input({ ...base, requires: { unitycatalog: ["authz", "opensharing"] } }))).toThrow(
+      "requires 'opensharing', which the release doesn't ship",
+    );
+    expect(() => buildManifest(input({ ...base, requires: { unitycatalog: ["authz"], authz: ["authz"] } }))).toThrow(
+      "requires itself",
+    );
+    expect(() => buildManifest(input({ ...base, requires: { unitycatalog: ["authz"], opensharing: ["authz"] } }))).toThrow(
+      "REQUIRES names 'opensharing'",
+    );
+  });
+
+  test("this release: unitycatalog requires authz, and every function URL is required", () => {
+    expect(REQUIRES.unitycatalog).toEqual(["authz"]);
+    for (const [slug, fn] of Object.entries(release.functions) as [string, { env?: Record<string, string> }][]) {
+      for (const ref of functionUrlRefs(fn.env)) expect(REQUIRES[slug] ?? []).toContain(ref);
     }
   });
 

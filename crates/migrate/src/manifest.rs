@@ -50,6 +50,11 @@ pub struct ManifestFunction {
     /// release.ts's triggers that call it, by name.
     #[serde(default)]
     pub triggers: BTreeMap<String, serde_json::Value>,
+    /// The functions it doesn't work without, by slug: a deployment of it
+    /// ships them too ([`Config::deployed`](crate::config::Config::deployed)
+    /// checks). Added within schema 1 after v0.0.7, whose manifest has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requires: Vec<String>,
 }
 
 /// A release's `manifest.json`.
@@ -102,6 +107,12 @@ impl Manifest {
                 "manifest.json: function '{slug}' names asset '{}'",
                 function.asset.name
             );
+            for required in &function.requires {
+                ensure!(
+                    required != slug && manifest.functions.contains_key(required),
+                    "manifest.json: function '{slug}' requires '{required}', which the release doesn't ship"
+                );
+            }
         }
         Ok(manifest)
     }
@@ -154,6 +165,28 @@ mod tests {
         v["schema"] = 2.into();
         let e = Manifest::parse(&serde_json::to_vec(&v).unwrap()).unwrap_err();
         assert!(e.to_string().contains("schema 2"), "{e}");
+    }
+
+    #[test]
+    fn reads_requires_and_refuses_one_the_release_doesnt_ship() {
+        // v0.0.6 predates `requires`: none.
+        let m = Manifest::parse(V006).unwrap();
+        assert!(m.functions.values().all(|f| f.requires.is_empty()));
+
+        let mut v: serde_json::Value = serde_json::from_slice(V006).unwrap();
+        v["functions"]["unitycatalog"]["requires"] = serde_json::json!(["authz"]);
+        let m = Manifest::parse(&serde_json::to_vec(&v).unwrap()).unwrap();
+        assert_eq!(m.functions["unitycatalog"].requires, ["authz"]);
+
+        for bad in ["opensharing", "unitycatalog"] {
+            v["functions"]["unitycatalog"]["requires"] = serde_json::json!([bad]);
+            let e = Manifest::parse(&serde_json::to_vec(&v).unwrap()).unwrap_err();
+            assert!(
+                e.to_string()
+                    .contains(&format!("'unitycatalog' requires '{bad}'")),
+                "{e}"
+            );
+        }
     }
 
     #[test]

@@ -103,17 +103,20 @@ from another repository and another Neon account
 | `<fn>-<version>-linux-arm64.zip` | Each `release.ts` function's `dist/`: the bundle that staged in the same run, as `neon deploy` ships it (unbundled) |
 | `luminescent-<version>-<target>.tar.gz` | The [`luminescent` CLI](#deploying-from-your-own-repository), and its aliases `luminescent-migrate` and `luminescent-admin`, for `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` (glibc 2.28 or newer) and `aarch64-apple-darwin`. The migrations are embedded, so they apply the schema the release's functions check. `luminescent --version` names the release (`v<version>`) |
 | `luminescent-web-<version>.tar.gz` | The self-hostable auth pages ([web.md](web.md#self-hosting)) |
-| `manifest.json` | Per function: its asset and sha256, `env`, secrets, database, whether it migrates, OAuth resource and triggers; the CLI tarballs by target; the web tarball; the upstream pins and the commit |
+| `manifest.json` | Per function: its asset and sha256, `env`, secrets, database, whether it migrates, OAuth resource, triggers and `requires` (the functions it doesn't work without); the CLI tarballs by target; the web tarball; the upstream pins and the commit |
 | `SHA256SUMS` | All of the above, for `sha256sum -c` |
 
 Every asset has a build provenance attestation:
 `gh attestation verify <file> --repo open-lakehouse/luminescent-lakehouse`.
 
 The manifest takes each fact from one place: the functions, their `env` and
-triggers from `release.ts`, the OAuth resources from `TENANT.resources`, and
-`SECRETS`, `DATABASE` and `NEEDS_PG` from
-[`scripts/function.sh`](../scripts/function.sh). Its `schema` only changes
-for a change a reader has to handle. To assemble the assets locally, after
+triggers from `release.ts`, `requires` from its `REQUIRES`, the OAuth
+resources from `TENANT.resources`, and `SECRETS`, `DATABASE` and `NEEDS_PG`
+from [`scripts/function.sh`](../scripts/function.sh). Its `schema` only
+changes for a change a reader has to handle; a field like `requires` (added after
+v0.0.7) doesn't, and older readers ignore it. `luminescent fetch` and `deploy`
+refuse a `functions` list that leaves out a function another one requires
+(`unitycatalog` requires `authz`), naming it, before anything is fetched. To assemble the assets locally, after
 `just build <fn>` for each function (and optionally
 `just cli-archive <version> <target>`):
 
@@ -191,7 +194,8 @@ emit from a plan. It is typed and strict: unknown keys are errors, and a
 
 ```toml
 schema = 1
-# The functions to deploy; all of the release's when absent.
+# The functions to deploy; all of the release's when absent. A function's
+# `requires` (the manifest's) must be in it too: unitycatalog needs authz.
 functions = ["headwaters", "authz", "unitycatalog", "workgraph"]
 
 [release]
@@ -408,8 +412,8 @@ mints at once. Keys already vended stay valid until their TTL runs out
 
 authz, the Cedar policy decision point, takes one secret per service that asks
 it, `AUTHZ_TOKEN_<SERVICE>`; today only Unity Catalog asks, with
-`AUTHZ_TOKEN_UNITYCATALOG` (headwaters and opensharing have
-`AUTHZ_TOKEN_HEADWATERS` and `AUTHZ_TOKEN_OPENSHARING` reserved). The manifest
+`AUTHZ_TOKEN_UNITYCATALOG` (headwaters has `AUTHZ_TOKEN_HEADWATERS` reserved,
+and opensharing gets its own once a release ships it). The manifest
 lists a caller's token under authz only while the release ships that caller and
 it uses the token (`NAME@fn` in scripts/function.sh), so a deployment needs no
 `optional_secrets` for them. Generate each one with `openssl rand -base64 32`.

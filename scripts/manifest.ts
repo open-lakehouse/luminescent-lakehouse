@@ -2,7 +2,8 @@
 // about each function the release ships, next to the assets themselves
 // (docs/deployment.md, "Release assets"). Each fact has one source:
 //
-// - release.ts: the functions, their `env` and triggers, the buckets;
+// - release.ts: the functions, their `env` and triggers, the buckets, and
+//   `REQUIRES`, the functions each one needs deployed beside it;
 // - `TENANT.resources` in release.ts: each function's OAuth resource, except
 //   for `NO_OAUTH_RESOURCE` (those only other functions call, and those on
 //   their own bearer tokens);
@@ -61,6 +62,12 @@ export interface ManifestFunction extends FunctionFacts {
   oauthResource?: string;
   /** release.ts's triggers that call it, by name. */
   triggers: Record<string, unknown>;
+  /**
+   * The functions it doesn't work without (release.ts's `REQUIRES`), sorted:
+   * a deployment of it has to ship them too. Added within schema 1 after v0.0.7;
+   * a reader of an older manifest takes it as empty.
+   */
+  requires: string[];
 }
 
 export interface Manifest {
@@ -96,6 +103,8 @@ export interface ManifestInput {
   resources: Record<string, string>;
   /** release.ts's `NO_OAUTH_RESOURCE`. */
   internal: ReadonlySet<string>;
+  /** release.ts's `REQUIRES`; none when absent. */
+  requires?: Readonly<Record<string, readonly string[]>>;
   facts: Record<string, FunctionFacts>;
   /** The root Cargo.toml's `[workspace.dependencies]`. */
   dependencies: Record<string, unknown>;
@@ -108,9 +117,37 @@ export const webAsset = (version: string): string => `luminescent-web-${version}
 const cliRe = (version: string): RegExp =>
   new RegExp(`^luminescent-${version.replace(/[.+]/g, "\\$&")}-(.+)\\.tar\\.gz$`);
 
+/** The functions an env refers to as `${<SLUG>_FUNCTION_URL}` (render.rs's rule), by slug. */
+export function functionUrlRefs(env: Record<string, string> | undefined): string[] {
+  const refs = Object.values(env ?? {}).flatMap((v) =>
+    [...v.matchAll(/\$\{([A-Za-z0-9_-]+)_FUNCTION_URL\}/g)].map((m) => (m[1] ?? "").toLowerCase()),
+  );
+  return [...new Set(refs)].toSorted();
+}
+
+/** `slug`'s `requires`: sorted, each a function of the release, and covering its env's function URLs. */
+function requiresOf(slug: string, input: ManifestInput): string[] {
+  const requires = [...new Set(input.requires?.[slug] ?? [])].toSorted();
+  for (const r of requires) {
+    if (r === slug) throw new Error(`REQUIRES: '${slug}' requires itself (release.ts)`);
+    if (!(r in input.functions)) {
+      throw new Error(`REQUIRES: '${slug}' requires '${r}', which the release doesn't ship (release.ts)`);
+    }
+  }
+  for (const ref of functionUrlRefs(input.functions[slug]?.env)) {
+    if (!requires.includes(ref)) {
+      throw new Error(`'${slug}''s env refers to '${ref}''s URL, but REQUIRES doesn't list '${ref}' for it (release.ts)`);
+    }
+  }
+  return requires;
+}
+
 export function buildManifest(input: ManifestInput): Manifest {
   const { version } = input;
   const byName = new Map(input.assets.map((a) => [a.name, a]));
+  for (const slug of Object.keys(input.requires ?? {})) {
+    if (!(slug in input.functions)) throw new Error(`REQUIRES names '${slug}', which the release doesn't ship (release.ts)`);
+  }
 
   const functions: Record<string, ManifestFunction> = {};
   for (const [slug, fn] of Object.entries(input.functions)) {
@@ -132,6 +169,7 @@ export function buildManifest(input: ManifestInput): Manifest {
       triggers: Object.fromEntries(
         Object.entries(input.triggers).filter(([, t]) => t.function === slug),
       ),
+      requires: requiresOf(slug, input),
     };
   }
 
@@ -225,7 +263,7 @@ if (import.meta.main) {
     process.exit(2);
   }
   process.chdir(join(import.meta.dir, ".."));
-  const { release, TENANT, NO_OAUTH_RESOURCE } = await import("../release.ts");
+  const { release, TENANT, NO_OAUTH_RESOURCE, REQUIRES } = await import("../release.ts");
   const cargo = Bun.TOML.parse(readFileSync("Cargo.toml", "utf8")) as {
     workspace?: { dependencies?: Record<string, unknown> };
   };
@@ -249,6 +287,7 @@ if (import.meta.main) {
     buckets: release.buckets,
     resources: TENANT.resources,
     internal: NO_OAUTH_RESOURCE,
+    requires: REQUIRES,
     facts,
     dependencies: cargo.workspace?.dependencies ?? {},
     assets,
