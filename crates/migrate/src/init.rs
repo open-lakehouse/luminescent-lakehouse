@@ -3,6 +3,12 @@
 //! a starter `neon.ts` that spreads `.luminescent/lakehouse.ts`, `package.json`
 //! (the Neon CLI and `@neon/config`, pinned as the release's repository pins
 //! them), `.gitignore`, and `.github/workflows/deploy.yml`.
+//!
+//! Without `--force` it writes only the files that are missing, and keeps an
+//! existing `luminescent.toml` once it parses: the workflow then follows that
+//! file's release. A repository whose `luminescent.toml` was written
+//! elsewhere (trestle renders one from an environment's plan) gets the rest
+//! from a plain `luminescent init` (#302).
 
 use std::path::{Path, PathBuf};
 
@@ -33,8 +39,17 @@ pub struct Options {
     pub web_origin: Option<String>,
     /// The release to pin; this CLI's own when absent.
     pub release: Option<String>,
-    /// Overwrite files that exist.
+    /// Overwrite files that exist, an invalid `luminescent.toml` included.
     pub force: bool,
+}
+
+/// What [`init`] did, by path relative to the root.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Initialized {
+    /// The files it wrote.
+    pub written: Vec<PathBuf>,
+    /// The files that existed and were left as they were.
+    pub kept: Vec<PathBuf>,
 }
 
 /// The `luminescent.toml` `init` writes.
@@ -83,75 +98,118 @@ pub fn starter_config(options: &Options) -> anyhow::Result<Config> {
     Config::parse(&config.to_toml()?).context("the starter luminescent.toml")
 }
 
-/// Write the files into `root`; the paths written, relative to it.
-pub fn init(root: &Path, options: &Options) -> anyhow::Result<Vec<PathBuf>> {
-    let config = starter_config(options)?;
+/// Write the files into `root`. Without `force`, an existing file is kept,
+/// and an existing `luminescent.toml` must be valid.
+pub fn init(root: &Path, options: &Options) -> anyhow::Result<Initialized> {
+    let config_path = root.join(CONFIG_FILE);
+    let existing = if options.force || !config_path.exists() {
+        None
+    } else {
+        Some(kept_config(&config_path, options)?)
+    };
+    let (config, toml) = match existing {
+        Some(config) => (config, None),
+        None => {
+            let config = starter_config(options)?;
+            let toml = format!(
+                "# The luminescent lakehouse this repository deploys (docs: \
+                 https://github.com/{DEFAULT_REPOSITORY}/blob/main/docs/deployment.md).\n\
+                 # `luminescent deploy <branch>` deploys it; bump `release.version` to upgrade.\n\n{}",
+                config.to_toml()?
+            );
+            (config, Some(toml))
+        }
+    };
     let name = root
         .file_name()
         .and_then(|n| n.to_str())
         .map(package_name)
         .unwrap_or_else(|| "lakehouse".into());
-    let toml = format!(
-        "# The luminescent lakehouse this repository deploys (docs: \
-         https://github.com/{DEFAULT_REPOSITORY}/blob/main/docs/deployment.md).\n\
-         # `luminescent deploy <branch>` deploys it; bump `release.version` to upgrade.\n\n{}",
-        config.to_toml()?
-    );
-    let files: [(&str, String); 5] = [
+    let files: [(&str, Option<String>); 5] = [
         (CONFIG_FILE, toml),
-        ("neon.ts", NEON_TS.to_owned()),
+        ("neon.ts", Some(NEON_TS.to_owned())),
         (
             "package.json",
-            PACKAGE_JSON
-                .replace("{{name}}", &name)
-                .replace("{{neon_config}}", NEON_CONFIG_VERSION)
-                .replace("{{neon}}", NEON_CLI_VERSION),
+            Some(
+                PACKAGE_JSON
+                    .replace("{{name}}", &name)
+                    .replace("{{neon_config}}", NEON_CONFIG_VERSION)
+                    .replace("{{neon}}", NEON_CLI_VERSION),
+            ),
         ),
-        (".gitignore", GITIGNORE.to_owned()),
+        (".gitignore", Some(GITIGNORE.to_owned())),
         (
             ".github/workflows/deploy.yml",
-            workflow(config.release.version()),
+            Some(workflow(
+                config.release.version(),
+                config.release.repository(),
+            )),
         ),
     ];
-    if !options.force {
-        let existing: Vec<_> = files
-            .iter()
-            .map(|(p, _)| *p)
-            .filter(|p| root.join(p).exists())
-            .collect();
-        if !existing.is_empty() {
-            bail!(
-                "{} already exist(s) in {}; pass --force to overwrite",
-                existing.join(", "),
-                root.display()
-            );
-        }
-    }
-    let mut written = Vec::new();
+    let mut done = Initialized::default();
     for (path, content) in files {
         let full = root.join(path);
+        let Some(content) = content.filter(|_| options.force || !full.exists()) else {
+            done.kept.push(PathBuf::from(path));
+            continue;
+        };
         if let Some(dir) = full.parent() {
             std::fs::create_dir_all(dir)?;
         }
         std::fs::write(&full, content).with_context(|| format!("writing {}", full.display()))?;
-        written.push(PathBuf::from(path));
+        done.written.push(PathBuf::from(path));
     }
-    Ok(written)
+    Ok(done)
 }
 
-/// The deploy workflow, on the deploy action of `release`.
-fn workflow(release: &str) -> String {
+/// The `luminescent.toml` at `path`, which `init` keeps: valid, and with no
+/// option that only shapes a new one.
+fn kept_config(path: &Path, options: &Options) -> anyhow::Result<Config> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    let config = Config::parse(&text).with_context(|| {
+        format!(
+            "{} is not a valid luminescent.toml; fix it, or pass --force to replace it",
+            path.display()
+        )
+    })?;
+    let shaping: Vec<&str> = [
+        ("--project-id", options.project_id.is_some()),
+        ("--web-origin", options.web_origin.is_some()),
+        ("--release", options.release.is_some()),
+    ]
+    .into_iter()
+    .filter_map(|(flag, set)| set.then_some(flag))
+    .collect();
+    if !shaping.is_empty() {
+        bail!(
+            "{} exists, and {} only shape(s) a new one: edit it, or pass --force to replace it",
+            path.display(),
+            shaping.join(", ")
+        );
+    }
+    Ok(config)
+}
+
+/// The deploy workflow, on the deploy action of `release` in `repository`.
+fn workflow(release: &str, repository: &str) -> String {
     WORKFLOW
-        .replace("{{repository}}", DEFAULT_REPOSITORY)
-        .replace("{{action_ref}}", &action_ref(release, crate::COMMIT))
+        .replace("{{repository}}", repository)
+        .replace(
+            "{{action_ref}}",
+            &action_ref(release, repository, crate::COMMIT),
+        )
         .replace("{{release}}", &format!("v{release}"))
 }
 
 /// The ref of `<repository>/deploy` for `release`: the commit this CLI was
 /// built from when it is that release's (a release's CLI is built from its
-/// tagged commit), pinned by hash as zizmor asks; else the tag.
-fn action_ref(release: &str, commit: &str) -> String {
+/// tagged commit), pinned by hash as zizmor asks; else the tag. Another
+/// repository's release (a fork's) is the tag too: this CLI's commit isn't
+/// its.
+fn action_ref(release: &str, repository: &str, commit: &str) -> String {
     if release == crate::RELEASE
+        && repository == DEFAULT_REPOSITORY
         && commit.len() == 40
         && commit.chars().all(|c| c.is_ascii_hexdigit())
     {
@@ -187,7 +245,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn writes_a_repository_and_refuses_to_overwrite() {
+    fn writes_a_repository_and_keeps_what_exists() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("My Lakehouse");
         std::fs::create_dir(&root).unwrap();
@@ -195,8 +253,9 @@ mod tests {
             project_id: Some("cool-poetry-28343550".into()),
             ..Default::default()
         };
-        let written = init(&root, &options).unwrap();
-        assert_eq!(written.len(), 5);
+        let done = init(&root, &options).unwrap();
+        assert_eq!(done.written.len(), 5);
+        assert!(done.kept.is_empty());
 
         let config = Config::load(&root).unwrap();
         assert_eq!(config.release.version(), crate::RELEASE);
@@ -216,7 +275,7 @@ mod tests {
         assert!(neon_ts.contains("./.luminescent/lakehouse.ts"));
         let gitignore = std::fs::read_to_string(root.join(".gitignore")).unwrap();
         assert!(gitignore.lines().any(|l| l == ".luminescent/"));
-        let workflow = std::fs::read_to_string(root.join(".github/workflows/deploy.yml")).unwrap();
+        let workflow = std::fs::read_to_string(root.join(WORKFLOW_PATH)).unwrap();
         for placeholder in ["{{repository}}", "{{action_ref}}", "{{release}}"] {
             assert!(!workflow.contains(placeholder), "{workflow}");
         }
@@ -228,9 +287,18 @@ mod tests {
             "{workflow}"
         );
 
-        let e = init(&root, &options).unwrap_err();
-        assert!(e.to_string().contains("--force"), "{e}");
-        init(
+        // Again: everything exists, nothing is written.
+        std::fs::write(root.join("neon.ts"), "// mine\n").unwrap();
+        let done = init(&root, &Options::default()).unwrap();
+        assert!(done.written.is_empty(), "{done:?}");
+        assert_eq!(done.kept.len(), 5);
+        assert_eq!(
+            std::fs::read_to_string(root.join("neon.ts")).unwrap(),
+            "// mine\n"
+        );
+
+        // --force overwrites them all.
+        let done = init(
             &root,
             &Options {
                 force: true,
@@ -239,20 +307,131 @@ mod tests {
             },
         )
         .unwrap();
+        assert_eq!(done.written.len(), 5);
         assert_eq!(Config::load(&root).unwrap().release.version(), "0.0.6");
+        assert!(
+            std::fs::read_to_string(root.join("neon.ts"))
+                .unwrap()
+                .contains("./.luminescent/lakehouse.ts")
+        );
+    }
+
+    const WORKFLOW_PATH: &str = ".github/workflows/deploy.yml";
+
+    /// A luminescent.toml as trestle renders one: another release, a fork's
+    /// repository, a functions list, inline comments.
+    const RENDERED: &str = r#"schema = 1
+functions = ["authz", "unitycatalog"]   # the plan's
+
+[release]
+version = "0.0.6"                      # the env release
+repository = "someone/lakehouse"
+
+[web]
+origin = "https://luminescent-lakehouse.vercel.app"
+
+[function.unitycatalog]
+env = { EXTRA = "1" }
+"#;
+
+    #[test]
+    fn keeps_a_valid_config_and_writes_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join(CONFIG_FILE), RENDERED).unwrap();
+        let done = init(root, &Options::default()).unwrap();
+        assert_eq!(done.kept, [PathBuf::from(CONFIG_FILE)]);
+        assert_eq!(
+            done.written,
+            ["neon.ts", "package.json", ".gitignore", WORKFLOW_PATH].map(PathBuf::from)
+        );
+        // Byte for byte as it was.
+        assert_eq!(
+            std::fs::read_to_string(root.join(CONFIG_FILE)).unwrap(),
+            RENDERED
+        );
+        // The workflow follows its release: the fork's action, by tag.
+        let workflow = std::fs::read_to_string(root.join(WORKFLOW_PATH)).unwrap();
+        assert!(
+            workflow.contains("uses: someone/lakehouse/deploy@v0.0.6\n"),
+            "{workflow}"
+        );
+        assert!(workflow.contains("commit\n# of v0.0.6;"), "{workflow}");
+    }
+
+    #[test]
+    fn refuses_an_invalid_config_and_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let invalid = RENDERED.replace("schema = 1", "schema = 1\nextra = true");
+        std::fs::write(root.join(CONFIG_FILE), &invalid).unwrap();
+        let e = format!("{:#}", init(root, &Options::default()).unwrap_err());
+        assert!(e.contains("not a valid luminescent.toml"), "{e}");
+        assert!(e.contains("--force"), "{e}");
+        assert!(e.contains("unknown field `extra`"), "{e}");
+        assert_eq!(
+            std::fs::read_dir(root).unwrap().count(),
+            1,
+            "nothing written"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join(CONFIG_FILE)).unwrap(),
+            invalid
+        );
+
+        // --force replaces it with the starter.
+        init(
+            root,
+            &Options {
+                force: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            Config::load(root).unwrap().release.version(),
+            crate::RELEASE
+        );
+    }
+
+    #[test]
+    fn refuses_options_that_only_shape_a_new_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join(CONFIG_FILE), RENDERED).unwrap();
+        let e = init(
+            root,
+            &Options {
+                release: Some("0.0.7".into()),
+                project_id: Some("p".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            e.contains("--project-id, --release only shape(s) a new one"),
+            "{e}"
+        );
+        assert_eq!(std::fs::read_dir(root).unwrap().count(), 1);
     }
 
     #[test]
     fn pins_the_action_by_the_release_commit() {
         let sha = "37d3ecccceda0968a1e2a1b2ad78324c33e9707a";
         assert_eq!(
-            action_ref(crate::RELEASE, sha),
+            action_ref(crate::RELEASE, DEFAULT_REPOSITORY, sha),
             format!("{sha} # v{}", crate::RELEASE)
         );
-        // Another release than this CLI's, or a build without git: the tag.
-        assert_eq!(action_ref("0.0.1", sha), "v0.0.1");
+        // Another release than this CLI's, a fork's, or a build without git:
+        // the tag.
+        assert_eq!(action_ref("0.0.1", DEFAULT_REPOSITORY, sha), "v0.0.1");
         assert_eq!(
-            action_ref(crate::RELEASE, ""),
+            action_ref(crate::RELEASE, "someone/lakehouse", sha),
+            format!("v{}", crate::RELEASE)
+        );
+        assert_eq!(
+            action_ref(crate::RELEASE, DEFAULT_REPOSITORY, ""),
             format!("v{}", crate::RELEASE)
         );
     }

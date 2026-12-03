@@ -97,6 +97,18 @@ export const INTERNAL_FUNCTIONS: ReadonlySet<string> = new Set(["authz"]);
 /** The functions with no OAuth resource in `TENANT.resources`. */
 export const NO_OAUTH_RESOURCE: ReadonlySet<string> = INTERNAL_FUNCTIONS;
 
+/**
+ * The functions a function doesn't work without, by slug: the manifest's
+ * `requires`, which `luminescent fetch` and `deploy` check a luminescent.toml
+ * `functions` list against (#304). Every `${<SLUG>_FUNCTION_URL}` in a
+ * function's env must name one of them (scripts/manifest.ts checks).
+ */
+export const REQUIRES: Readonly<Record<string, readonly string[]>> = {
+  // Its `authorizer` asks authz about every request (AUTHZ_URL); without it,
+  // the function answers 503.
+  unitycatalog: ["authz"],
+};
+
 /** This repository's lakehouse. */
 export const TENANT: Tenant = {
   webOrigin: "https://luminescent-lakehouse.vercel.app",

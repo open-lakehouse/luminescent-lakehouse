@@ -108,6 +108,64 @@ fn init_then_fetch_from_assets() {
     assert!(repo.join(".luminescent/v0.0.6/manifest.json").is_file());
 }
 
+/// A `functions` list that leaves out a function another requires fails
+/// before any zip is fetched, naming it (#304).
+#[test]
+fn fetch_refuses_a_list_missing_a_required_function() {
+    use sha2::{Digest, Sha256};
+
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    let bin = env!("CARGO_BIN_EXE_luminescent");
+    let repo_s = repo.to_str().unwrap();
+    let (ok, out, err) = run(bin, &["-C", repo_s, "init", "--release", "0.0.6"]);
+    assert!(ok, "{out}{err}");
+    let config = repo.join("luminescent.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        text.replacen(
+            "schema = 1\n",
+            "schema = 1\nfunctions = [\"unitycatalog\"]\n",
+            1,
+        ),
+    )
+    .unwrap();
+
+    // v0.0.6's manifest as a release with `requires` writes it, and the
+    // sums to match.
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read("tests/fixtures/manifest-v0.0.6.json").unwrap())
+            .unwrap();
+    manifest["functions"]["unitycatalog"]["requires"] = serde_json::json!(["authz"]);
+    let manifest = serde_json::to_vec_pretty(&manifest).unwrap();
+    let sha = format!("{:x}", Sha256::digest(&manifest));
+    let sums: String = std::fs::read_to_string("tests/fixtures/SHA256SUMS-v0.0.6")
+        .unwrap()
+        .lines()
+        .map(|line| match line.split_once("  ") {
+            Some((_, "manifest.json")) => format!("{sha}  manifest.json\n"),
+            _ => format!("{line}\n"),
+        })
+        .collect();
+    let assets = dir.path().join("assets");
+    std::fs::create_dir(&assets).unwrap();
+    std::fs::write(assets.join("manifest.json"), &manifest).unwrap();
+    std::fs::write(assets.join("SHA256SUMS"), sums).unwrap();
+
+    let (ok, _, err) = run(
+        bin,
+        &["-C", repo_s, "fetch", "--assets", assets.to_str().unwrap()],
+    );
+    assert!(!ok);
+    assert!(
+        err.contains("unitycatalog requires authz, which the list leaves out (add \"authz\")"),
+        "{err}"
+    );
+    assert!(!err.contains("linux-arm64.zip"), "{err}");
+}
+
 /// `luminescent migrate-service authz` applies the same migrations as
 /// `luminescent-migrate authz`: one after the other on a fresh database, the
 /// second finds nothing to do. Needs `LUMINESCENT_TEST_DATABASE_URL` (`just
