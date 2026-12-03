@@ -1,0 +1,27 @@
+# Uninstalls every rustup toolchain but rust-toolchain.toml's channel. Run it
+# right before Swatinem/rust-cache: its key hashes every installed rustc, and the
+# runner image's own `stable` moves with the image (1.100.0 to 1.100.1 between
+# two macos-15 builds), which missed every cache though we build on the pin. A
+# cold desktop release build takes ~40 minutes.
+name: pinned toolchain
+description: Keep only rust-toolchain.toml's channel, so rust-cache's key doesn't move with the runner image
+author: open-lakehouse
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -euo pipefail
+        channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' "$GITHUB_WORKSPACE/rust-toolchain.toml")
+        if [ -z "$channel" ]; then
+          echo "::error::no channel in rust-toolchain.toml"
+          exit 1
+        fi
+        for toolchain in $(rustup toolchain list --quiet); do
+          case "$toolchain" in
+            "$channel"-*) ;;
+            *) rustup toolchain uninstall "$toolchain" ;;
+          esac
+        done
+        rustup toolchain list
