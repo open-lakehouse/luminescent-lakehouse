@@ -21,6 +21,7 @@ on:
     branches: [main]
     paths:
       - .github/workflows/desktop-release.yml
+      - .github/actions/pinned-toolchain/**
       - release.rs
       - release-plz.toml
       - release-plz-desktop.toml
@@ -267,6 +268,8 @@ jobs:
         with:
           version: "31.1"
           repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: ./.github/actions/pinned-toolchain
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
