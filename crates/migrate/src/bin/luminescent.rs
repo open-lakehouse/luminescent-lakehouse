@@ -74,7 +74,8 @@ struct Source {
 #[derive(Subcommand)]
 enum Command {
     /// Write luminescent.toml, a starter neon.ts, package.json, .gitignore and
-    /// the deploy workflow.
+    /// the deploy workflow: the ones missing. An existing luminescent.toml is
+    /// kept when valid (the workflow follows its release) and refused when not.
     Init {
         #[arg(long)]
         project_id: Option<String>,
@@ -85,7 +86,7 @@ enum Command {
         /// The release to pin; this CLI's by default.
         #[arg(long)]
         release: Option<String>,
-        /// Overwrite existing files.
+        /// Overwrite existing files, an invalid luminescent.toml included.
         #[arg(long)]
         force: bool,
     },
@@ -175,7 +176,7 @@ async fn main() -> anyhow::Result<ExitCode> {
             release,
             force,
         } => {
-            let written = init::init(
+            let done = init::init(
                 root,
                 &init::Options {
                     project_id,
@@ -184,10 +185,17 @@ async fn main() -> anyhow::Result<ExitCode> {
                     force,
                 },
             )?;
-            for path in written {
+            for path in &done.written {
                 println!("→ wrote {}", path.display());
             }
-            println!("next: `npm install`, then `luminescent deploy <branch>`");
+            for path in &done.kept {
+                println!("→ kept {} (--force overwrites it)", path.display());
+            }
+            if done.written.is_empty() {
+                println!("nothing to write");
+            } else {
+                println!("next: `npm install`, then `luminescent deploy <branch>`");
+            }
         }
         Command::Fetch { source, release } => {
             let config = Config::load(root)?.with_release(release.version.as_deref())?;
