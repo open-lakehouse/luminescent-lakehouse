@@ -58,7 +58,7 @@ jobs:
   production:
     name: production
     needs: staged
-    uses: ./.github/workflows/neon-deploy.yml
+    uses: $/.github/workflows/neon-deploy.yml
     permissions:
       contents: read
     with:
