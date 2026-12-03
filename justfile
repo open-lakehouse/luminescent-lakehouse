@@ -305,9 +305,9 @@ web-bundle version="dev":
     rm -rf "$out/$name"
     echo "→ $out/$name.tar.gz"
 
-# test the deploy tooling: release.ts and its Neon Auth settings, luminescent.toml, the release manifest
+# test the deploy tooling: release.ts and its Neon Auth settings, luminescent.toml, the release manifest, the deploy action's pin read
 tooling-test:
-    bun test ./scripts
+    bun test ./scripts ./deploy
 
 # Signs up a throwaway user on the branch (preview/* only) and deletes it
 # afterwards; see docs/web.md. Needs `neon login` (or NEON_API_KEY) and
