@@ -13,7 +13,7 @@ use anyhow::Context;
 use async_trait::async_trait;
 use olai_stack_runtime::neon::NeonControl;
 
-use crate::config::{AuthzReset, Config};
+use crate::config::Config;
 use crate::manifest::Manifest;
 
 /// The main database, where `authz` lives. A branch with more than one
@@ -108,13 +108,12 @@ impl ServiceMigrator for Exec {
     }
 }
 
-/// Migrate the branch `name` (`is_default`: the project's default branch).
+/// Migrate the branch `name`.
 pub async fn migrate_branch(
     neon: &dyn NeonControl,
     migrator: &dyn ServiceMigrator,
     project: &str,
     name: &str,
-    is_default: bool,
     config: &Config,
     manifest: &Manifest,
 ) -> anyhow::Result<()> {
@@ -128,16 +127,11 @@ pub async fn migrate_branch(
         println!("::add-mask::{url}");
     }
 
-    // A throwaway branch may inherit an `authz` from before olai-auth's
-    // migrations; it is dropped and recreated there. Others are reset by hand
-    // (`luminescent migrate-service authz --reset`, docs/auth.md).
-    let treatment = crate::branch::treatment(config, name, is_default);
-    let authz: &[&str] = match treatment.authz_reset {
-        AuthzReset::Legacy => &["authz", "--reset-legacy"],
-        AuthzReset::Never => &["authz"],
-    };
-    println!("→ migrating {} on {name}", authz.join(" "));
-    migrator.migrate(url, authz).await?;
+    // The shared `authz` schema first: the services' grants live in it. A
+    // branch's `authz` is reset by hand only (`luminescent migrate-service
+    // authz --reset`, docs/auth.md).
+    println!("→ migrating authz on {name}");
+    migrator.migrate(url, &["authz"]).await?;
 
     let mut databases: Option<Vec<String>> = None;
     for slug in config.deployed(manifest)? {
@@ -209,7 +203,8 @@ mod tests {
     #[test]
     fn refuses_a_migrator_from_another_commit() {
         let manifest =
-            Manifest::parse(include_bytes!("../tests/fixtures/manifest-v0.0.6.json")).unwrap();
+            crate::manifest::parse(include_bytes!("../tests/fixtures/manifest-v0.0.6.json"))
+                .unwrap();
         let release = manifest.commit.clone().unwrap();
         let release: &'static str = Box::leak(release.into_boxed_str());
         check_migrator(&Built(Some(release)), &manifest).unwrap();

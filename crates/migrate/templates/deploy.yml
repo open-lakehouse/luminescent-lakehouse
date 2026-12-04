@@ -2,11 +2,11 @@
 # default branch; by hand, any branch (created when missing).
 #
 # Needs NEON_API_KEY (a secret) and NEON_PROJECT_ID (a variable, unless
-# luminescent.toml sets `neon.project_id`), which the Neon GitHub integration
+# deploy.toml sets `neon.project_id`), which the Neon GitHub integration
 # writes. Function secrets stay on Neon: `luminescent secrets check <branch>`.
 #
 # The action installs bun, the Neon CLI your package.json pins, and the
-# `luminescent` CLI of the release luminescent.toml pins (checked against the
+# `luminescent` CLI of the release deploy.toml pins (checked against the
 # release's SHA256SUMS), then runs `luminescent deploy`. Its ref is the commit
 # of {{release}}; move it with the pin.
 name: deploy

@@ -196,7 +196,7 @@ release-assets version:
 # `luminescent deploy --release <version> --assets` (fetch, create the branch if
 # missing, migrate, `neon deploy`, Neon Auth, secrets, /health), then register
 # its storage. Asks before the project's default branch (production), which
-# luminescent.toml marks protected.
+# deploy.toml marks protected.
 #
 # build this checkout's release and deploy it to a Neon branch (needs `bun install`, `neon login`)
 deploy branch:
@@ -305,7 +305,7 @@ web-bundle version="dev":
     rm -rf "$out/$name"
     echo "→ $out/$name.tar.gz"
 
-# test the deploy tooling: release.ts and its Neon Auth settings, luminescent.toml, the release manifest, the deploy action's pin read
+# test the deploy tooling: release.ts and its Neon Auth settings, deploy.toml, the release manifest (against trestle's schemas), the deploy action's pin read
 tooling-test:
     bun test ./scripts ./deploy
 

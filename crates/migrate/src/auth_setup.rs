@@ -1,5 +1,5 @@
 //! `luminescent auth-setup <branch>`: reconcile a branch's Neon Auth with
-//! luminescent.toml and the release's manifest (it replaced
+//! deploy.toml and the release's manifest (it replaced
 //! `scripts/auth-setup.ts`). neon.ts can only switch Neon Auth on (`auth:
 //! true`), so this runs after every `neon deploy`. It sets:
 //!
@@ -81,7 +81,7 @@ pub fn desired(config: &Config, manifest: &Manifest, auth_url: &str) -> anyhow::
             trusted_domains.push(d.clone());
         }
     }
-    let cli = config.auth.cli_client();
+    let cli = crate::config::cli_client(&config.auth);
     Ok(AuthSetup {
         resources,
         trusted_domains,
@@ -183,7 +183,7 @@ pub async fn auth_setup(
         change(format!("trusted domain {domain}"));
     }
     for domain in domains.iter().filter(|d| !want.trusted_domains.contains(d)) {
-        println!("  note: trusted domain {domain} is not in luminescent.toml; left alone");
+        println!("  note: trusted domain {domain} is not in deploy.toml; left alone");
     }
 
     // The OAuth server and the CLI client. The server can't be enabled without
@@ -306,7 +306,7 @@ mod tests {
 
     #[test]
     fn resources_skip_internal_functions_and_take_overrides() {
-        let manifest = Manifest::parse(V006).unwrap();
+        let manifest = crate::manifest::parse(V006).unwrap();
         let mut c = config();
         c.function.insert(
             "headwaters".into(),
@@ -353,7 +353,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_second_run_changes_nothing() {
-        let manifest = Manifest::parse(V006).unwrap();
+        let manifest = crate::manifest::parse(V006).unwrap();
         let neon = dev_with_auth().await;
         let setup = neon.calls().len();
         let first = auth_setup(&neon, "p", "dev", false, &config(), &manifest)
@@ -425,7 +425,7 @@ mod tests {
 
     #[tokio::test]
     async fn refuses_ambiguous_clients() {
-        let manifest = Manifest::parse(V006).unwrap();
+        let manifest = crate::manifest::parse(V006).unwrap();
         let neon = dev_with_auth().await;
         for _ in 0..2 {
             neon.create_oauth_client(
@@ -450,7 +450,7 @@ mod tests {
     fn refuses_a_confidential_client_and_updates_a_stale_one() {
         // FakeNeon only makes public clients; a confidential one is the
         // CLI's listing.
-        let manifest = Manifest::parse(V006).unwrap();
+        let manifest = crate::manifest::parse(V006).unwrap();
         let want = desired(&config(), &manifest, "https://ep-x.neon.tech/neondb/auth").unwrap();
         let client = |kind: &str, resources: &[String]| OAuthClient {
             client_id: "a".into(),

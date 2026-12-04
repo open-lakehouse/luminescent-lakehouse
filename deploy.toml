@@ -39,11 +39,9 @@ protected = true
 match = "staging"
 
 # Per-PR branches (preview.yml) off staging, deleted when the PR closes; the
-# TTL is the backstop. They may inherit an `authz` from before olai-auth's
-# migrations, which is dropped and recreated (they're throwaway).
+# TTL is the backstop.
 [[branches]]
 match = "preview/*"
 parent = "staging"
 ttl = "7d"
-authz_reset = "legacy"
 compute = { min_cu = 0.25, max_cu = 1, suspend_timeout = "5m" }

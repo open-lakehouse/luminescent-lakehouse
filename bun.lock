@@ -6,6 +6,7 @@
       "name": "luminescent-lakehouse",
       "devDependencies": {
         "@neon/config": "1.14.6",
+        "ajv": "8.20.0",
         "neon": "9.9.2",
       },
     },

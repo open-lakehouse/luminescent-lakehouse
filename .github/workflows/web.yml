@@ -3,7 +3,7 @@ name: web
 # The Neon Auth web app (apps/web): lint, typecheck, unit tests, the
 # production build Vercel runs and the self-hosting tarball. Vercel deploys it;
 # this only gates the PR. Also the deploy tooling's tests (release.ts,
-# luminescent.toml, scripts/),
+# deploy.toml, scripts/),
 # which share its setup.
 
 on:
@@ -14,7 +14,7 @@ on:
       - apps/web/**
       - neon.ts
       - release.ts
-      - luminescent.toml
+      - deploy.toml
       - scripts/**
       - deploy/**
       - package.json

@@ -2947,6 +2947,7 @@ dependencies = [
  "luminescent-authz-admin",
  "olai-auth",
  "olai-stack-runtime",
+ "olai-stack-topology",
  "olai-uc-server",
  "opensharing-server",
  "reqwest 0.13.4",
@@ -3446,8 +3447,7 @@ dependencies = [
 [[package]]
 name = "olai-stack-runtime"
 version = "0.0.21"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "71fffb6ce1688f606bc345fceeab61c129e17854f8ed92501a7145bd535bd5ea"
+source = "git+https://github.com/open-lakehouse/trestle?rev=e8cd1cb164aa3c1ce5e2970deee84a3a8da0abf5#e8cd1cb164aa3c1ce5e2970deee84a3a8da0abf5"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3459,6 +3459,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sqlx",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "zeroize",
@@ -3467,8 +3468,7 @@ dependencies = [
 [[package]]
 name = "olai-stack-state"
 version = "0.0.20"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "96776385401ae9d7dfa9dab2c0a95522cb891d1ef0e07477d23453450af6d41c"
+source = "git+https://github.com/open-lakehouse/trestle?rev=e8cd1cb164aa3c1ce5e2970deee84a3a8da0abf5#e8cd1cb164aa3c1ce5e2970deee84a3a8da0abf5"
 dependencies = [
  "dirs",
  "futures",
@@ -3487,10 +3487,10 @@ dependencies = [
 [[package]]
 name = "olai-stack-topology"
 version = "0.0.30"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0b5781baf9364000093b3bfcb6e1bace28aedc38cc8d661f1eff8eafa3fadbf"
+source = "git+https://github.com/open-lakehouse/trestle?rev=e8cd1cb164aa3c1ce5e2970deee84a3a8da0abf5#e8cd1cb164aa3c1ce5e2970deee84a3a8da0abf5"
 dependencies = [
  "minijinja",
+ "schemars 1.2.3",
  "serde",
  "serde_json",
  "serde_yaml",

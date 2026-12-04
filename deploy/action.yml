@@ -13,7 +13,7 @@
 #       NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
 #
 # NEON_API_KEY and NEON_PROJECT_ID are what the Neon GitHub integration sets (a
-# secret and a variable); luminescent.toml's `neon.project_id` wins over the
+# secret and a variable); deploy.toml's `neon.project_id` wins over the
 # latter. Every input reaches the shell through `env`, never interpolated.
 name: luminescent deploy
 description: Deploy a luminescent lakehouse release to a Neon branch with the luminescent CLI
@@ -21,10 +21,10 @@ author: open-lakehouse
 
 inputs:
   branch:
-    description: The Neon branch to deploy to; created when missing (from its luminescent.toml rule's `parent`, `parent`, or the default branch)
+    description: The Neon branch to deploy to; created when missing (from its deploy.toml rule's `parent`, `parent`, or the default branch)
     required: true
   parent:
-    description: The branch a missing one is created from, over luminescent.toml's rule
+    description: The branch a missing one is created from, over deploy.toml's rule
     required: false
     default: ""
   allow-protected:
@@ -32,11 +32,11 @@ inputs:
     required: false
     default: "false"
   version:
-    description: The release to deploy and whose CLI to install; luminescent.toml's `release.version` by default
+    description: The release to deploy and whose CLI to install; deploy.toml's `release.version` by default
     required: false
     default: ""
   working-directory:
-    description: The deploy repository (where luminescent.toml and neon.ts are)
+    description: The deploy repository (where deploy.toml and neon.ts are)
     required: false
     default: "."
   assets:
@@ -52,7 +52,7 @@ inputs:
     required: false
     default: "true"
   repository:
-    description: The `owner/name` whose GitHub release carries the CLI; luminescent.toml's `release.repository` by default, else open-lakehouse/luminescent-lakehouse
+    description: The `owner/name` whose GitHub release carries the CLI; deploy.toml's `release.repository` by default, else open-lakehouse/luminescent-lakehouse
     required: false
     default: ""
 

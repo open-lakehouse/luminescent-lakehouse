@@ -227,10 +227,10 @@ pub async fn fetch(
     let sums = parse_sums(std::str::from_utf8(&sums_text).context("SHA256SUMS is not UTF-8")?)?;
     let manifest_bytes = source.get(MANIFEST).await?;
     verify(MANIFEST, &manifest_bytes, &sums, None)?;
-    let manifest = Manifest::parse(&manifest_bytes)?;
+    let manifest = crate::manifest::parse(&manifest_bytes)?;
     ensure!(
         manifest.version == version,
-        "{} is release {}, but luminescent.toml pins {version}",
+        "{} is release {}, but deploy.toml pins {version}",
         source.describe(),
         manifest.version
     );

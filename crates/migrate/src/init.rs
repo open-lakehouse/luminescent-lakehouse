@@ -1,12 +1,12 @@
-//! `luminescent init`: a deploy repository's files. They are `luminescent.toml`
+//! `luminescent init`: a deploy repository's files. They are `deploy.toml`
 //! (the release pin, the Neon project, the web origin, a starter branch policy),
 //! a starter `neon.ts` that spreads `.luminescent/lakehouse.ts`, `package.json`
 //! (the Neon CLI and `@neon/config`, pinned as the release's repository pins
 //! them), `.gitignore`, and `.github/workflows/deploy.yml`.
 //!
 //! Without `--force` it writes only the files that are missing, and keeps an
-//! existing `luminescent.toml` once it parses: the workflow then follows that
-//! file's release. A repository whose `luminescent.toml` was written
+//! existing `deploy.toml` once it parses: the workflow then follows that
+//! file's release. A repository whose `deploy.toml` was written
 //! elsewhere (trestle renders one from an environment's plan) gets the rest
 //! from a plain `luminescent init` (#302).
 
@@ -39,7 +39,7 @@ pub struct Options {
     pub web_origin: Option<String>,
     /// The release to pin; this CLI's own when absent.
     pub release: Option<String>,
-    /// Overwrite files that exist, an invalid `luminescent.toml` included.
+    /// Overwrite files that exist, an invalid `deploy.toml` included.
     pub force: bool,
 }
 
@@ -52,7 +52,7 @@ pub struct Initialized {
     pub kept: Vec<PathBuf>,
 }
 
-/// The `luminescent.toml` `init` writes.
+/// The `deploy.toml` `init` writes.
 pub fn starter_config(options: &Options) -> anyhow::Result<Config> {
     let config = Config {
         schema: CONFIG_SCHEMA,
@@ -82,7 +82,6 @@ pub fn starter_config(options: &Options) -> anyhow::Result<Config> {
                 parent: None,
                 ttl: None,
                 compute: None,
-                authz_reset: None,
             },
             BranchRule {
                 pattern: "preview/*".into(),
@@ -90,16 +89,15 @@ pub fn starter_config(options: &Options) -> anyhow::Result<Config> {
                 parent: None,
                 ttl: Some("7d".into()),
                 compute: None,
-                authz_reset: Some(crate::config::AuthzReset::Legacy),
             },
         ],
     };
     // What it writes, it reads.
-    Config::parse(&config.to_toml()?).context("the starter luminescent.toml")
+    Config::parse(&config.to_toml()).context("the starter deploy.toml")
 }
 
 /// Write the files into `root`. Without `force`, an existing file is kept,
-/// and an existing `luminescent.toml` must be valid.
+/// and an existing `deploy.toml` must be valid.
 pub fn init(root: &Path, options: &Options) -> anyhow::Result<Initialized> {
     let config_path = root.join(CONFIG_FILE);
     let existing = if options.force || !config_path.exists() {
@@ -115,7 +113,7 @@ pub fn init(root: &Path, options: &Options) -> anyhow::Result<Initialized> {
                 "# The luminescent lakehouse this repository deploys (docs: \
                  https://github.com/{DEFAULT_REPOSITORY}/blob/main/docs/deployment.md).\n\
                  # `luminescent deploy <branch>` deploys it; bump `release.version` to upgrade.\n\n{}",
-                config.to_toml()?
+                config.to_toml()
             );
             (config, Some(toml))
         }
@@ -142,7 +140,7 @@ pub fn init(root: &Path, options: &Options) -> anyhow::Result<Initialized> {
             ".github/workflows/deploy.yml",
             Some(workflow(
                 config.release.version(),
-                config.release.repository(),
+                crate::config::repository(&config.release),
             )),
         ),
     ];
@@ -162,14 +160,14 @@ pub fn init(root: &Path, options: &Options) -> anyhow::Result<Initialized> {
     Ok(done)
 }
 
-/// The `luminescent.toml` at `path`, which `init` keeps: valid, and with no
+/// The `deploy.toml` at `path`, which `init` keeps: valid, and with no
 /// option that only shapes a new one.
 fn kept_config(path: &Path, options: &Options) -> anyhow::Result<Config> {
     let text =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     let config = Config::parse(&text).with_context(|| {
         format!(
-            "{} is not a valid luminescent.toml; fix it, or pass --force to replace it",
+            "{} is not a valid deploy.toml; fix it, or pass --force to replace it",
             path.display()
         )
     })?;
@@ -257,7 +255,7 @@ mod tests {
         assert_eq!(done.written.len(), 5);
         assert!(done.kept.is_empty());
 
-        let config = Config::load(&root).unwrap();
+        let config = crate::config::load(&root).unwrap();
         assert_eq!(config.release.version(), crate::RELEASE);
         assert_eq!(
             config.neon.project_id.as_deref(),
@@ -308,7 +306,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(done.written.len(), 5);
-        assert_eq!(Config::load(&root).unwrap().release.version(), "0.0.6");
+        assert_eq!(
+            crate::config::load(&root).unwrap().release.version(),
+            "0.0.6"
+        );
         assert!(
             std::fs::read_to_string(root.join("neon.ts"))
                 .unwrap()
@@ -318,7 +319,7 @@ mod tests {
 
     const WORKFLOW_PATH: &str = ".github/workflows/deploy.yml";
 
-    /// A luminescent.toml as trestle renders one: another release, a fork's
+    /// A deploy.toml as trestle renders one: another release, a fork's
     /// repository, a functions list, inline comments.
     const RENDERED: &str = r#"schema = 1
 functions = ["authz", "unitycatalog"]   # the plan's
@@ -366,7 +367,7 @@ env = { EXTRA = "1" }
         let invalid = RENDERED.replace("schema = 1", "schema = 1\nextra = true");
         std::fs::write(root.join(CONFIG_FILE), &invalid).unwrap();
         let e = format!("{:#}", init(root, &Options::default()).unwrap_err());
-        assert!(e.contains("not a valid luminescent.toml"), "{e}");
+        assert!(e.contains("not a valid deploy.toml"), "{e}");
         assert!(e.contains("--force"), "{e}");
         assert!(e.contains("unknown field `extra`"), "{e}");
         assert_eq!(
@@ -389,7 +390,7 @@ env = { EXTRA = "1" }
         )
         .unwrap();
         assert_eq!(
-            Config::load(root).unwrap().release.version(),
+            crate::config::load(root).unwrap().release.version(),
             crate::RELEASE
         );
     }

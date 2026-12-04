@@ -3,7 +3,7 @@
 //! repository").
 //!
 //! ```text
-//! luminescent init                     luminescent.toml, neon.ts, package.json, .gitignore, workflow
+//! luminescent init                     deploy.toml, neon.ts, package.json, .gitignore, workflow
 //! luminescent fetch                    the pinned release into .luminescent/, and lakehouse.ts
 //! luminescent migrate <branch>         authz, then each service's schema
 //! luminescent auth-setup <branch>      the branch's Neon Auth
@@ -11,7 +11,7 @@
 //! luminescent deploy <branch>          all of the above, then `neon deploy` and /health
 //!
 //! `--release <version>` (fetch and the branch commands) deploys another release
-//! than luminescent.toml pins.
+//! than deploy.toml pins.
 //! luminescent admin …                  the authz data (luminescent-admin)
 //! luminescent migrate-service <fn>     one service over DATABASE_URL (luminescent-migrate)
 //! ```
@@ -35,7 +35,7 @@ use tracing_subscriber::EnvFilter;
     about = "Deploy a luminescent lakehouse release to a Neon branch"
 )]
 struct Cli {
-    /// The deploy repository (where luminescent.toml and neon.ts are).
+    /// The deploy repository (where deploy.toml and neon.ts are).
     #[arg(long, short = 'C', global = true, default_value = ".")]
     dir: PathBuf,
     #[command(subcommand)]
@@ -44,7 +44,7 @@ struct Cli {
 
 #[derive(Args)]
 struct Project {
-    /// The Neon project, over luminescent.toml's and NEON_PROJECT_ID.
+    /// The Neon project, over deploy.toml's and NEON_PROJECT_ID.
     #[arg(long)]
     project_id: Option<String>,
     #[command(flatten)]
@@ -53,7 +53,7 @@ struct Project {
 
 #[derive(Args)]
 struct ReleaseArg {
-    /// The release, over luminescent.toml's pin (e.g. one built from this
+    /// The release, over deploy.toml's pin (e.g. one built from this
     /// commit, with `--assets`).
     #[arg(long = "release", value_name = "VERSION")]
     version: Option<String>,
@@ -73,8 +73,8 @@ struct Source {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Write luminescent.toml, a starter neon.ts, package.json, .gitignore and
-    /// the deploy workflow: the ones missing. An existing luminescent.toml is
+    /// Write deploy.toml, a starter neon.ts, package.json, .gitignore and
+    /// the deploy workflow: the ones missing. An existing deploy.toml is
     /// kept when valid (the workflow follows its release) and refused when not.
     Init {
         #[arg(long)]
@@ -86,7 +86,7 @@ enum Command {
         /// The release to pin; this CLI's by default.
         #[arg(long)]
         release: Option<String>,
-        /// Overwrite existing files, an invalid luminescent.toml included.
+        /// Overwrite existing files, an invalid deploy.toml included.
         #[arg(long)]
         force: bool,
     },
@@ -105,7 +105,7 @@ enum Command {
         #[command(flatten)]
         project: Project,
     },
-    /// Reconcile a branch's Neon Auth with luminescent.toml and the release.
+    /// Reconcile a branch's Neon Auth with deploy.toml and the release.
     AuthSetup {
         branch: String,
         #[command(flatten)]
@@ -122,7 +122,7 @@ enum Command {
         project: Project,
         #[command(flatten)]
         source: Source,
-        /// The branch a missing one is created from, over luminescent.toml's
+        /// The branch a missing one is created from, over deploy.toml's
         /// rule.
         #[arg(long)]
         parent: Option<String>,
@@ -143,11 +143,8 @@ enum Command {
         /// headwaters, opensharing, unitycatalog, workgraph, factory or authz.
         service: String,
         /// authz: drop the schema first.
-        #[arg(long, conflicts_with = "reset_legacy")]
-        reset: bool,
-        /// authz: drop a schema from before olai-auth's migrations first.
         #[arg(long)]
-        reset_legacy: bool,
+        reset: bool,
     },
 }
 
@@ -198,7 +195,8 @@ async fn main() -> anyhow::Result<ExitCode> {
             }
         }
         Command::Fetch { source, release } => {
-            let config = Config::load(root)?.with_release(release.version.as_deref())?;
+            let config = luminescent_migrate::config::load(root)?
+                .with_release(release.version.as_deref())?;
             let assets = release_source(&config, source.assets.as_deref())?;
             let (fetched, got) =
                 release::fetch(root, &config, assets.as_ref(), source.bundles.as_deref()).await?;
@@ -227,7 +225,6 @@ async fn main() -> anyhow::Result<ExitCode> {
                 &migrate_branch::Exec::from_env()?,
                 &project,
                 &b.name,
-                b.default,
                 &config,
                 &manifest,
             )
@@ -284,14 +281,10 @@ async fn main() -> anyhow::Result<ExitCode> {
         Command::MigrateService {
             service: name,
             reset,
-            reset_legacy,
         } => {
             let mut args = vec![name];
             if reset {
                 args.push("--reset".into());
-            }
-            if reset_legacy {
-                args.push("--reset-legacy".into());
             }
             service::run(&args).await?;
         }
@@ -299,10 +292,11 @@ async fn main() -> anyhow::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// luminescent.toml, the Neon project, and the Neon CLI.
+/// deploy.toml, the Neon project, and the Neon CLI.
 fn setup(root: &Path, project: &Project) -> anyhow::Result<(Config, String, NeonCli)> {
-    let config = Config::load(root)?.with_release(project.release.version.as_deref())?;
-    let project = config.project_id(project.project_id.as_deref())?;
+    let config = luminescent_migrate::config::load(root)?
+        .with_release(project.release.version.as_deref())?;
+    let project = luminescent_migrate::config::project_id(&config, project.project_id.as_deref())?;
     let neon = NeonCli::with_program(locate_neon(root)?);
     Ok((config, project, neon))
 }
@@ -324,7 +318,7 @@ fn release_source(
     Ok(match assets {
         Some(dir) => Box::new(DirRelease(dir.to_owned())),
         None => Box::new(GithubRelease::new(
-            config.release.repository(),
+            luminescent_migrate::config::repository(&config.release),
             config.release.version(),
         )?),
     })
@@ -341,5 +335,5 @@ fn fetched_manifest(
         .join(luminescent_migrate::manifest::MANIFEST);
     let bytes = std::fs::read(&path)
         .with_context(|| format!("reading {} (run `luminescent fetch` first)", path.display()))?;
-    luminescent_migrate::manifest::Manifest::parse(&bytes)
+    luminescent_migrate::manifest::parse(&bytes)
 }

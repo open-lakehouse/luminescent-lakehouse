@@ -33,9 +33,12 @@ this repository holds the Neon hosts and the shared harness:
 - `crates/migrate`: the `luminescent` CLI, which deploys a release from
   someone else's repository and Neon project
   ([docs/deployment.md](docs/deployment.md#deploying-from-your-own-repository)).
-  `init` writes `luminescent.toml` (schema 1, the contract trestle#364 will
-  render), and `fetch` puts the release in `.luminescent/` and writes
-  `lakehouse.ts`. `migrate`, `auth-setup` and `secrets check` act on a branch,
+  `init` writes `deploy.toml`, and `fetch` puts the release in
+  `.luminescent/` and writes `lakehouse.ts`. `deploy.toml` and the release's
+  `manifest.json` are trestle's contracts (olai-stack-topology's
+  `deploy_config` and `distribution`, schema 1, git-pinned with
+  `olai-stack-runtime` in the root `Cargo.toml`): `config.rs` and
+  `manifest.rs` only add luminescent's defaults to trestle's types. `migrate`, `auth-setup` and `secrets check` act on a branch,
   and `deploy` chains them around `neon deploy`. It drives Neon (branches,
   `neon deploy`, function env, Neon Auth) through trestle's
   `olai-stack-runtime` (`NeonControl`; its tests use `FakeNeon`). Its aliases
@@ -100,10 +103,10 @@ this repository holds the Neon hosts and the shared harness:
 - `release.ts`: what a release ships (functions, their env and triggers,
   buckets, `TENANT`); `scripts/manifest.ts` writes it into the release's
   `manifest.json`. This repository deploys itself like any deploy repository:
-  `luminescent.toml` (functions, web origin, project, the `[[branches]]`
+  `deploy.toml` (functions, web origin, project, the `[[branches]]`
   policy) and `neon.ts`, which spreads the `.luminescent/lakehouse.ts`
   `luminescent fetch` renders plus `deployment()` (Unity Catalog's vending per
-  branch, which luminescent.toml can't say).
+  branch, which deploy.toml can't say).
   `.github/workflows/neon-deploy.yml` builds the bundles, the CLI and a
   manifest from the same commit and runs `luminescent deploy --release <v>
   --assets` for preview, staging and production;
@@ -127,7 +130,7 @@ this repository holds the Neon hosts and the shared harness:
 To host another service, add a crate under `crates/` following the existing two,
 a case in `scripts/function.sh`, and the function to the CI matrices. To deploy
 it, add it to `release.ts` too, with its OAuth resource in `TENANT.resources`,
-and to `functions` in `luminescent.toml`.
+and to `functions` in `deploy.toml`.
 
 For Neon work, use Neon's agent plugin (skills + MCP server): `just agent-setup`,
 or https://neon.com/prompts/agent-setup.md.
@@ -152,7 +155,7 @@ or https://neon.com/prompts/agent-setup.md.
 | `just release-assets <version>` | A release's assets in `target/release-assets/`: the function zips (after `just build`), the web tarball, `manifest.json`, `SHA256SUMS` ([docs/deployment.md](docs/deployment.md#release-assets)) |
 | `just cli-archive <version> <target>` | A release's `luminescent` (+ the `luminescent-migrate`, `luminescent-admin` aliases) tarball for one target |
 | `cargo run -p luminescent-migrate --bin luminescent -- <cmd>` | The `luminescent` CLI from source: `init`, `fetch`, `migrate`/`auth-setup`/`secrets check`/`deploy <branch>` in a deploy repository (`-C <dir>`) |
-| `just tooling-test` | `bun test` of the deploy tooling: `release.ts` (Neon Auth settings, vending, `deployment`), `luminescent.toml` against it, the release manifest |
+| `just tooling-test` | `bun test` of the deploy tooling: `release.ts` (Neon Auth settings, vending, `deployment`), `deploy.toml` against it, the release manifest and its `steps`, and both against trestle's published JSON Schemas at the pinned olai-stack-topology |
 | `just desktop-dev [query]` | The desktop shell against its Vite dev server (`localhost:4323`); `query` builds in the query engine |
 | `just desktop-check` | `apps/desktop`: Biome, typecheck, `bun test`, fmt, clippy, `cargo test`, bindings current |
 | `just desktop-build` | The release build: an ad-hoc signed `.app` on macOS, the binary on Linux |

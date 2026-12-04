@@ -3,7 +3,16 @@
 import { describe, expect, test } from "bun:test";
 import { NO_OAUTH_RESOURCE, release, REQUIRES, TENANT } from "../release.ts";
 import { join } from "node:path";
-import { type Asset, buildManifest, functionFacts, functionUrlRefs, listed, type ManifestInput, sums } from "./manifest.ts";
+import {
+  type Asset,
+  buildManifest,
+  functionFacts,
+  functionUrlRefs,
+  listed,
+  type ManifestInput,
+  migrateSteps,
+  sums,
+} from "./manifest.ts";
 
 const asset = (name: string): Asset => ({ name, sha256: "ab".repeat(32), size: 1 });
 
@@ -230,6 +239,25 @@ describe("buildManifest", () => {
     for (const [slug, fn] of Object.entries(release.functions) as [string, { env?: Record<string, string> }][]) {
       for (const ref of functionUrlRefs(fn.env)) expect(REQUIRES[slug] ?? []).toContain(ref);
     }
+  });
+
+  test("migrates authz first, then each function that migrates, in release order", () => {
+    expect(buildManifest(input()).steps).toEqual([
+      { phase: "migrate", function: "headwaters", argv: ["luminescent-migrate", "headwaters"], env: { DATABASE_URL: "direct-url" } },
+      { phase: "migrate", function: "unitycatalog", argv: ["luminescent-migrate", "unitycatalog"], env: { DATABASE_URL: "direct-url" } },
+    ]);
+    const steps = migrateSteps({ headwaters: { migrate: true }, opensharing: { migrate: false }, authz: { migrate: true } });
+    expect(steps.map((s) => s.function)).toEqual(["authz", "headwaters"]);
+    expect(steps[0]?.argv).toEqual(["luminescent-migrate", "authz"]);
+  });
+
+  test("this release: authz's migrations run first, and only migrating functions get a step", () => {
+    process.chdir(join(import.meta.dir, ".."));
+    const slugs = Object.keys(release.functions);
+    const facts = Object.fromEntries(slugs.map((s) => [s, functionFacts(s)]));
+    const steps = migrateSteps(facts);
+    expect(steps[0]?.function).toBe("authz");
+    expect(steps.map((s) => s.function).sort()).toEqual(slugs.filter((s) => facts[s]?.migrate).sort());
   });
 
   test("no buckets is an empty map", () => {

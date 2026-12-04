@@ -1,4 +1,4 @@
-//! This repository's own luminescent.toml: it parses, and its `[[branches]]`
+//! This repository's own deploy.toml: it parses, and its `[[branches]]`
 //! give the branch policy neon.ts's `branch` hook, the retired scripts/migrate.sh and the
 //! deploy workflows used to spell out (docs/deployment.md, "This repository's
 //! deploys").
@@ -6,11 +6,11 @@
 use std::path::Path;
 
 use luminescent_migrate::branch::{policy, rule_for, treatment};
-use luminescent_migrate::config::{AuthzReset, Config};
+use luminescent_migrate::config::Config;
 use serde_json::json;
 
 fn config() -> Config {
-    Config::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).unwrap()
+    luminescent_migrate::config::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).unwrap()
 }
 
 #[test]
@@ -18,7 +18,6 @@ fn production_is_protected() {
     let c = config();
     let t = treatment(&c, "main", true);
     assert!(t.protected);
-    assert_eq!(t.authz_reset, AuthzReset::Never);
     // neon.ts: `if (branch.isDefault) return { protected: true }`.
     assert_eq!(
         policy(rule_for(&c, "main", true).unwrap()),
@@ -27,26 +26,23 @@ fn production_is_protected() {
 }
 
 #[test]
-fn staging_is_created_from_production_and_never_reset() {
+fn staging_is_created_from_production() {
     let c = config();
     let t = treatment(&c, "staging", false);
     assert_eq!(t.parent, None);
     assert_eq!(t.ttl, None);
     assert!(!t.protected);
-    assert_eq!(t.authz_reset, AuthzReset::Never);
     assert_eq!(policy(rule_for(&c, "staging", false).unwrap()), json!({}));
 }
 
 #[test]
-fn previews_come_off_staging_expire_and_reset_a_legacy_authz() {
+fn previews_come_off_staging_and_expire() {
     let c = config();
     let t = treatment(&c, "preview/pr-42", false);
     // preview.yml's `parent: staging`.
     assert_eq!(t.parent.as_deref(), Some("staging"));
     assert_eq!(t.ttl, Some(std::time::Duration::from_secs(7 * 86_400)));
     assert!(!t.protected);
-    // scripts/migrate.sh's `preview/*) migrate authz --reset-legacy`.
-    assert_eq!(t.authz_reset, AuthzReset::Legacy);
     // neon.ts's `preview/` branch: the same object it returned.
     assert_eq!(
         policy(rule_for(&c, "preview/pr-42", false).unwrap()),

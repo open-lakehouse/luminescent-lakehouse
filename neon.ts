@@ -7,8 +7,8 @@
 //
 // The functions, triggers, buckets and branch policy come from
 // `.luminescent/lakehouse.ts`, rendered from the release's manifest, which
-// release.ts defines; the branch policy is luminescent.toml's `[[branches]]`.
-// `deployment` (release.ts) adds what luminescent.toml can't say: Unity
+// release.ts defines; the branch policy is deploy.toml's `[[branches]]`.
+// `deployment` (release.ts) adds what deploy.toml can't say: Unity
 // Catalog's credential vending on the branch being deployed.
 
 import { defineConfig } from "@neon/config/v1";

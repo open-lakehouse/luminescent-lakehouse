@@ -4,11 +4,11 @@ import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { DEFAULT_REPOSITORY, resolvePin } from "./pin.ts";
 
-/** docs/deployment.md's luminescent.toml example: the first fenced toml block after `schema = 1`'s mention. */
+/** docs/deployment.md's deploy.toml example: the first fenced toml block after `schema = 1`'s mention. */
 async function docsExample(): Promise<string> {
   const docs = await Bun.file(join(import.meta.dir, "..", "docs", "deployment.md")).text();
   const block = [...docs.matchAll(/```toml\n([\s\S]*?)```/g)].map((m) => m[1]).find((b) => b.includes("[release]"));
-  if (!block) throw new Error("docs/deployment.md has no luminescent.toml example");
+  if (!block) throw new Error("docs/deployment.md has no deploy.toml example");
   return block;
 }
 
@@ -21,12 +21,12 @@ describe("resolvePin", () => {
     expect(resolvePin(toml, {})).toEqual({ version: "0.0.6", repository: DEFAULT_REPOSITORY });
   });
 
-  test("takes a fork's repository from luminescent.toml", () => {
+  test("takes a fork's repository from deploy.toml", () => {
     const toml = '[release]\nversion = "v1.2.3" # a fork\'s release\nrepository = "someone/lakehouse" # theirs\n';
     expect(resolvePin(toml, {})).toEqual({ version: "1.2.3", repository: "someone/lakehouse" });
   });
 
-  test("the inputs win over luminescent.toml", () => {
+  test("the inputs win over deploy.toml", () => {
     const toml = '[release]\nversion = "1.2.3"\nrepository = "someone/lakehouse"\n';
     expect(resolvePin(toml, { version: "v2.0.0", repository: "other/fork" })).toEqual({
       version: "2.0.0",
