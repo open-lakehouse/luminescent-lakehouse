@@ -52,16 +52,23 @@ pub const DEFAULT_CLI_CLIENT: &str = "luminescent CLI";
 /// Its redirect URI, the CLI's loopback listener.
 pub const DEFAULT_CLI_REDIRECT: &str = "http://127.0.0.1:8765/callback";
 
-/// Read and validate the `deploy.toml` in `dir`.
-pub fn load(dir: &Path) -> anyhow::Result<Config> {
-    let path = dir.join(CONFIG_FILE);
-    if !path.exists() && dir.join("luminescent.toml").exists() {
+/// Refuse a `dir` whose config is still the `luminescent.toml` that
+/// `deploy.toml` replaced, naming the rename.
+pub fn check_renamed(dir: &Path) -> anyhow::Result<()> {
+    if !dir.join(CONFIG_FILE).exists() && dir.join("luminescent.toml").exists() {
         anyhow::bail!(
             "{} has a luminescent.toml but no {CONFIG_FILE}: rename it, and drop any \
              `[[branches]]` `authz_reset` (docs/deployment.md)",
             dir.display()
         );
     }
+    Ok(())
+}
+
+/// Read and validate the `deploy.toml` in `dir`.
+pub fn load(dir: &Path) -> anyhow::Result<Config> {
+    check_renamed(dir)?;
+    let path = dir.join(CONFIG_FILE);
     let text = std::fs::read_to_string(&path)
         .with_context(|| format!("reading {} (`luminescent init` writes one)", path.display()))?;
     parse(&text).with_context(|| format!("in {}", path.display()))

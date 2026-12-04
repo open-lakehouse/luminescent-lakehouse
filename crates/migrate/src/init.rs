@@ -97,8 +97,12 @@ pub fn starter_config(options: &Options) -> anyhow::Result<Config> {
 }
 
 /// Write the files into `root`. Without `force`, an existing file is kept,
-/// and an existing `deploy.toml` must be valid.
+/// an existing `deploy.toml` must be valid, and a `luminescent.toml` without
+/// one is refused (renaming it keeps its settings; a starter would drop them).
 pub fn init(root: &Path, options: &Options) -> anyhow::Result<Initialized> {
+    if !options.force {
+        crate::config::check_renamed(root)?;
+    }
     let config_path = root.join(CONFIG_FILE);
     let existing = if options.force || !config_path.exists() {
         None
@@ -393,6 +397,31 @@ env = { EXTRA = "1" }
             crate::config::load(root).unwrap().release.version(),
             crate::RELEASE
         );
+    }
+
+    #[test]
+    fn refuses_a_luminescent_toml_and_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("luminescent.toml"), RENDERED).unwrap();
+        let e = format!("{:#}", init(root, &Options::default()).unwrap_err());
+        assert!(e.contains("rename it"), "{e}");
+        assert_eq!(
+            std::fs::read_dir(root).unwrap().count(),
+            1,
+            "nothing written"
+        );
+
+        // --force writes the starter beside it.
+        init(
+            root,
+            &Options {
+                force: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(root.join(CONFIG_FILE).exists());
     }
 
     #[test]
