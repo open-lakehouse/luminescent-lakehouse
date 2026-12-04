@@ -15,12 +15,12 @@ the `luminescent` CLI ([Deploying from your own
 repository](#deploying-from-your-own-repository)). [`release.ts`](../release.ts)
 says what a release ships: the functions, their env and triggers, the buckets,
 and `TENANT` (OAuth resources, web origin, project).
-[`luminescent.toml`](../luminescent.toml) is our deployment of it: the
+[`deploy.toml`](../deploy.toml) is our deployment of it: the
 functions, the web origin, the project, and the branch policy as `[[branches]]`
 rules (production protected; `staging` off production; `preview/*` off
-staging, with a 7 day TTL, a small compute, and a reset of a legacy `authz`).
+staging, with a 7 day TTL and a small compute).
 [`neon.ts`](../neon.ts) spreads the `.luminescent/lakehouse.ts` the CLI renders
-from the release, plus the one thing luminescent.toml can't say: Unity
+from the release, plus the one thing deploy.toml can't say: Unity
 Catalog's credential vending on the branch being deployed (`deployment` in
 release.ts).
 
@@ -103,7 +103,7 @@ from another repository and another Neon account
 | `<fn>-<version>-linux-arm64.zip` | Each `release.ts` function's `dist/`: the bundle that staged in the same run, as `neon deploy` ships it (unbundled) |
 | `luminescent-<version>-<target>.tar.gz` | The [`luminescent` CLI](#deploying-from-your-own-repository), and its aliases `luminescent-migrate` and `luminescent-admin`, for `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` (glibc 2.28 or newer) and `aarch64-apple-darwin`. The migrations are embedded, so they apply the schema the release's functions check. `luminescent --version` names the release (`v<version>`) |
 | `luminescent-web-<version>.tar.gz` | The self-hostable auth pages ([web.md](web.md#self-hosting)) |
-| `manifest.json` | Per function: its asset and sha256, `env`, secrets, database, whether it migrates, OAuth resource, triggers and `requires` (the functions it doesn't work without); the CLI tarballs by target; the web tarball; the upstream pins and the commit |
+| `manifest.json` | Per function: its asset and sha256, `env`, secrets, database, whether it migrates, OAuth resource, triggers and `requires` (the functions it doesn't work without); the release's deploy `steps`; the CLI tarballs by target; the web tarball; the upstream pins and the commit |
 | `SHA256SUMS` | All of the above, for `sha256sum -c` |
 
 Every asset has a build provenance attestation:
@@ -112,9 +112,19 @@ Every asset has a build provenance attestation:
 The manifest takes each fact from one place: the functions, their `env` and
 triggers from `release.ts`, `requires` from its `REQUIRES`, the OAuth
 resources from `TENANT.resources`, and `SECRETS`, `DATABASE` and `NEEDS_PG`
-from [`scripts/function.sh`](../scripts/function.sh). Its `schema` only
-changes for a change a reader has to handle; a field like `requires` (added after
-v0.0.7) doesn't, and older readers ignore it. `luminescent fetch` and `deploy`
+from [`scripts/function.sh`](../scripts/function.sh). Its `steps` are the
+commands a deploy runs from the release's own CLI tarball, in order: in the
+`migrate` phase, `luminescent-migrate authz`, then `luminescent-migrate <fn>`
+for each function that migrates, each with `DATABASE_URL` set to the branch's
+direct connection string (`direct-url`).
+
+The format is trestle's distribution manifest
+([`olai_stack_topology::distribution`](https://github.com/open-lakehouse/trestle/blob/main/crates/stack-topology/src/distribution.rs)),
+and `just tooling-test` validates the manifest against its published JSON
+Schema (`distribution.v1.schema.json`, from the pinned olai-stack-topology).
+Its `schema` only changes for a change a reader has to handle; fields like
+`requires` and `steps` (added after v0.0.7) don't, and older readers ignore
+them. `luminescent fetch` and `deploy`
 refuse a `functions` list that leaves out a function another one requires
 (`unitycatalog` requires `authz`), naming it, before anything is fetched. To assemble the assets locally, after
 `just build <fn>` for each function (and optionally
@@ -129,12 +139,12 @@ just release-assets <version>    # into target/release-assets/
 The `luminescent` CLI deploys a release to a branch of your own Neon project
 from a repository of your own, with nothing to build
 ([#110](https://github.com/open-lakehouse/luminescent-lakehouse/issues/110)).
-The repository holds a `luminescent.toml`, a `neon.ts` and a short workflow.
+The repository holds a `deploy.toml`, a `neon.ts` and a short workflow.
 
 ```bash
 # The CLI: from a release's luminescent-<version>-<target>.tar.gz (or `cargo
 # run -p luminescent-migrate --bin luminescent --` in this repository).
-luminescent init --project-id <neon-project>   # luminescent.toml, neon.ts, package.json, .gitignore, workflow
+luminescent init --project-id <neon-project>   # deploy.toml, neon.ts, package.json, .gitignore, workflow
 npm install                                    # the Neon CLI and @neon/config it pins
 npx neon login                                 # or NEON_API_KEY
 luminescent deploy dev                         # creates `dev` if missing
@@ -143,7 +153,7 @@ luminescent secrets check dev                  # then set what it lists
 
 | Command | What |
 |---|---|
-| `luminescent init` | Writes `luminescent.toml` (pinned to the CLI's release), a starter `neon.ts`, `package.json` (`neon`, `@neon/config`), `.gitignore` and `.github/workflows/deploy.yml`: the ones missing. It keeps an existing `luminescent.toml` when it is valid (one trestle rendered, say), and the workflow then follows that file's release; an invalid one is an error. `--force` overwrites them all |
+| `luminescent init` | Writes `deploy.toml` (pinned to the CLI's release), a starter `neon.ts`, `package.json` (`neon`, `@neon/config`), `.gitignore` and `.github/workflows/deploy.yml`: the ones missing. It keeps an existing `deploy.toml` when it is valid (one trestle rendered, say), and the workflow then follows that file's release; an invalid one is an error. `--force` overwrites them all |
 | `luminescent fetch` | Downloads the pinned release's `manifest.json`, `SHA256SUMS` and function zips into `.luminescent/v<version>/` (gitignored). It checks each zip against `SHA256SUMS` and the manifest, unpacks it, and writes `.luminescent/lakehouse.ts`. A zip already unpacked isn't fetched again. `--assets <dir>` reads a release's assets from a directory (`just release-assets`), `--bundles <dir>` takes locally built `dist/`s (`<dir>/<fn>/index.mjs`) |
 | `luminescent migrate <branch>` | `authz`, then the schema of each deployed function that has one, over the branch's direct connection string, creating a function's database when missing |
 | `luminescent auth-setup <branch>` | The branch's Neon Auth: OAuth resources, trusted domains, the OAuth server with the web origin's pages, the CLI's client. A second run changes nothing |
@@ -154,7 +164,7 @@ luminescent secrets check dev                  # then set what it lists
 
 `-C <dir>` runs any of them on another directory, and `--release <version>`
 (`fetch` and the branch commands) deploys another release than
-luminescent.toml pins, e.g. one from `--assets`, as this repository's CI
+deploy.toml pins, e.g. one from `--assets`, as this repository's CI
 deploys the release built from its commit. The Neon project is
 `--project-id`, `neon.project_id` or `NEON_PROJECT_ID`, in that order. The CLI
 drives Neon through the repository's own `neon` (`node_modules/.bin/neon`), or
@@ -185,12 +195,16 @@ export default defineConfig({ auth: true, ...lakehouse });
 like any other, and `neon deploy` zips each `bundler: "none"` source from disk.
 So no npm package of ours is needed, and upgrading is a pin bump.
 
-### `luminescent.toml`
+### `deploy.toml`
 
-The contract a deployment is described by, which trestle's Neon renderer
-([trestle#364](https://github.com/open-lakehouse/trestle/issues/364)) will
-emit from a plan. It is typed and strict: unknown keys are errors, and a
-`schema` other than `1` is refused before anything else.
+The contract a deployment is described by: trestle's deploy config
+([`olai_stack_topology::deploy_config`](https://github.com/open-lakehouse/trestle/blob/main/crates/stack-topology/src/deploy_config.rs),
+JSON Schema `deploy-config.v1.schema.json`), which trestle's Neon renderer
+writes from a plan too. It is typed and strict: unknown keys are errors, and a
+`schema` other than `1` is refused before anything else. (It was
+`luminescent.toml` before; rename the file, and drop a `[[branches]]` rule's
+`authz_reset`, which is gone: reset a branch's `authz` by hand, see
+[auth.md](auth.md).)
 
 ```toml
 schema = 1
@@ -227,7 +241,6 @@ protected = true                                     # Neon's protection; deploy
 match = "preview/*"
 parent = "staging"                                   # deploy creates a missing branch from it
 ttl = "7d"                                           # its expiry when created, and neon.ts's ttl
-authz_reset = "legacy"                               # migrate: reset an authz from before olai-auth's migrations
 compute = { min_cu = 0.25, max_cu = 1, suspend_timeout = "5m" }
 ```
 
@@ -285,11 +298,11 @@ are the secret and variable the Neon GitHub integration sets.
 | `branch` | The Neon branch, created when missing (required) |
 | `parent` | The branch a missing one is created from, over its rule's |
 | `allow-protected` | `--allow-protected` where no rule marks the branch `protected` (`false`) |
-| `version` | The release to install and deploy; luminescent.toml's `release.version` by default |
+| `version` | The release to install and deploy; deploy.toml's `release.version` by default |
 | `working-directory` | The deploy repository (`.`) |
 | `assets` | A release-assets directory in place of the GitHub release (CLI tarball, `SHA256SUMS`, zips, manifest), for testing a release before it is out |
 | `install` | Install the npm dependencies (`true`) |
-| `repository` | Whose releases carry the CLI; luminescent.toml's `release.repository` by default, else `open-lakehouse/luminescent-lakehouse` |
+| `repository` | Whose releases carry the CLI; deploy.toml's `release.repository` by default, else `open-lakehouse/luminescent-lakehouse` |
 
 Its outputs are `version`, `log` (the deploy's output as a file, without
 masked values) and `luminescent` (the installed binary, for later steps such

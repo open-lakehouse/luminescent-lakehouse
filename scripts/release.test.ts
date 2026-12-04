@@ -1,5 +1,5 @@
 // release.ts (what a release ships, and this repository's deployment of it)
-// and luminescent.toml: `bun test ./scripts` (`just tooling-test`).
+// and deploy.toml: `bun test ./scripts` (`just tooling-test`).
 
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -214,8 +214,8 @@ describe("trusted compute", () => {
   });
 });
 
-describe("luminescent.toml", () => {
-  const toml = Bun.TOML.parse(readFileSync(join(import.meta.dir, "..", "luminescent.toml"), "utf8")) as {
+describe("deploy.toml", () => {
+  const toml = Bun.TOML.parse(readFileSync(join(import.meta.dir, "..", "deploy.toml"), "utf8")) as {
     functions?: string[];
     neon?: { project_id?: string };
     web: { origin: string };

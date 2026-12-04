@@ -4,7 +4,7 @@
 
 use serde_json::{Map, Value, json};
 
-use crate::config::{AuthzReset, BranchRule, Config, DEFAULT_BRANCH_MATCH, parse_duration};
+use crate::config::{BranchRule, Config, DEFAULT_BRANCH_MATCH, parse_duration};
 
 /// The first rule matching the branch `name` (`is_default`: the project's
 /// default branch).
@@ -103,7 +103,6 @@ pub struct Treatment {
     pub ttl: Option<std::time::Duration>,
     /// `neon deploy --allow-protected`.
     pub protected: bool,
-    pub authz_reset: AuthzReset,
 }
 
 /// The treatment of the branch `name` under `config`'s rules.
@@ -116,7 +115,6 @@ pub fn treatment(config: &Config, name: &str, is_default: bool) -> Treatment {
         // Validated when the config was parsed.
         ttl: rule.ttl.as_deref().and_then(|t| parse_duration(t).ok()),
         protected: rule.protected.unwrap_or(false),
-        authz_reset: rule.authz_reset.unwrap_or_default(),
     }
 }
 
@@ -131,7 +129,6 @@ mod tests {
             parent: None,
             ttl: None,
             compute: None,
-            authz_reset: None,
         }
     }
 

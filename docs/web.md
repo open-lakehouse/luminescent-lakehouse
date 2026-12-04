@@ -167,7 +167,7 @@ when they use the shared deployment:
 
 To serve the pages yourself, take `luminescent-web-<version>.tar.gz` from a
 release (or `just web-bundle`), host its directory as a static site, and set
-`web.origin` in your `luminescent.toml` to the site's origin
+`web.origin` in your `deploy.toml` to the site's origin
 ([deployment.md](deployment.md#luminescenttoml)). The tarball
 carries `vercel.json`, plus `_headers` and `_redirects` for Netlify and
 Cloudflare Pages, and a README covering other hosts. The next deploy points

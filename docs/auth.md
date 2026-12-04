@@ -78,11 +78,9 @@ account, API key, trust rule, group and grant on the branch, then grant again:
 DATABASE_URL=<the branch's direct connection string> luminescent-migrate authz --reset
 ```
 
-Staging and production are reset by hand like this, once, before the first
-deploy that migrates them. A preview resets an inherited old schema by itself
-(luminescent.toml's `preview/*` rule sets `authz_reset = "legacy"`, so `luminescent migrate` runs `authz --reset-legacy` there,
-which resets only such a schema), so previews off a not-yet-reset staging
-still deploy.
+This drops every service account, API key, GitHub trust rule, group and grant
+on the branch. `luminescent migrate` never resets on its own; a branch created
+from a migrated one inherits its `authz`.
 
 | Table | Holds |
 |---|---|
@@ -339,7 +337,7 @@ login role that joins `authz_reader` is a follow-up.
 
 `neon.ts` can only switch Neon Auth on (`auth: true`). The rest is
 `luminescent auth-setup` (`crates/migrate/src/auth_setup.rs`), from
-luminescent.toml's `[web]` and `[auth]` and the release manifest's OAuth
+deploy.toml's `[web]` and `[auth]` and the release manifest's OAuth
 resources, which `luminescent deploy` runs after every `neon deploy` (`just
 deploy`, and CI's [`neon-deploy.yml`](../.github/workflows/neon-deploy.yml)).
 `authSetup` in [`release.ts`](../release.ts) states the same for the web

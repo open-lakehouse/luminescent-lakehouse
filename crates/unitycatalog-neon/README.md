@@ -84,7 +84,7 @@ Child branches inherit the database with the rest of the branch.
   the release sets `AUTHZ_URL = "${AUTHZ_FUNCTION_URL}"` and `luminescent
   deploy` resolves it to the branch's `authz` function
   ([docs/deployment.md](../../docs/deployment.md#function-urls)); a
-  deployment can point it elsewhere in luminescent.toml. Without it, the
+  deployment can point it elsewhere in deploy.toml. Without it, the
   function doesn't start and answers 503 with the reason.
 - **CA certificates.** The token verifier fetches the JWKS over rustls, which
   trusts the system's CA certificates only and refuses to start without any.

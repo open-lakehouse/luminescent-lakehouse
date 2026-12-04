@@ -49,7 +49,7 @@ just desktop-e2e       # in-app smoke test + Playwright WebKit
 ## Deployment
 
 [`release.ts`](release.ts) declares what runs on Neon, and
-[`luminescent.toml`](luminescent.toml) how this repository deploys it, through
+[`deploy.toml`](deploy.toml) how this repository deploys it, through
 the `luminescent` CLI like any deploy repository. GitHub Actions deploys it to
 three kinds of Neon branch: a `preview/pr-<n>` branch per pull request, `staging`
 on every merge to `main`, and production (the project's default branch) by an

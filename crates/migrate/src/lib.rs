@@ -126,8 +126,8 @@ async fn grant_neon_auth(pool: &PgPool) -> anyhow::Result<()> {
 }
 
 /// Drop the `authz` schema and the lakehouse's ledger, with every service
-/// account, API key, GitHub trust rule, group and grant in them. For a branch
-/// whose `authz` predates olai-auth's migrations; [`migrate`] it afterwards.
+/// account, API key, GitHub trust rule, group and grant in them
+/// (`luminescent migrate-service authz --reset`); [`migrate`] it afterwards.
 pub async fn reset(url: &str) -> anyhow::Result<()> {
     let pool = connect(url).await?;
     sqlx::raw_sql(&format!(
@@ -139,29 +139,6 @@ pub async fn reset(url: &str) -> anyhow::Result<()> {
     pool.close().await;
     tracing::warn!("authz schema dropped");
     Ok(())
-}
-
-/// Whether the `authz` schema at `url` predates olai-auth's migrations: its
-/// ledger holds the lakehouse's own `0001_init` (version 1), which olai-auth's
-/// migrator refuses. A branch without an `authz` schema is not one.
-pub async fn is_legacy(url: &str) -> anyhow::Result<bool> {
-    let pool = connect(url).await?;
-    let ledger: Option<String> = sqlx::query_scalar(&format!(
-        "SELECT to_regclass('{AUTHZ_SCHEMA}._sqlx_migrations')::text"
-    ))
-    .fetch_one(&pool)
-    .await?;
-    let legacy =
-        match ledger {
-            None => false,
-            Some(_) => sqlx::query_scalar(&format!(
-                "SELECT EXISTS (SELECT 1 FROM {AUTHZ_SCHEMA}._sqlx_migrations WHERE version = 1)"
-            ))
-            .fetch_one(&pool)
-            .await?,
-        };
-    pool.close().await;
-    Ok(legacy)
 }
 
 /// The database on a branch that Unity Catalog lives in. Not `neondb`: UC keeps

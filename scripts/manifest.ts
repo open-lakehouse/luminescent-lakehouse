@@ -1,13 +1,17 @@
 // Writes a release's `manifest.json`: what a deployer's tooling needs to know
 // about each function the release ships, next to the assets themselves
-// (docs/deployment.md, "Release assets"). Each fact has one source:
+// (docs/deployment.md, "Release assets"). Its format is trestle's distribution
+// manifest (olai-stack-topology's `distribution`, schema 1), whose published
+// JSON Schema `bun test ./scripts` validates it against. Each fact has one
+// source:
 //
 // - release.ts: the functions, their `env` and triggers, the buckets, and
 //   `REQUIRES`, the functions each one needs deployed beside it;
 // - `TENANT.resources` in release.ts: each function's OAuth resource, except
 //   for `NO_OAUTH_RESOURCE` (those only other functions call, and those on
 //   their own bearer tokens);
-// - scripts/function.sh: its secrets, its database, whether it migrates;
+// - scripts/function.sh: its secrets, its database, whether it migrates, and
+//   so the release's `migrate` steps;
 // - the checked-out commit (`git rev-parse HEAD`, else GITHUB_SHA);
 // - the root Cargo.toml: the upstream pins the release was built from;
 // - the assets in the directory: their names and sha256.
@@ -70,6 +74,30 @@ export interface ManifestFunction extends FunctionFacts {
   requires: string[];
 }
 
+/**
+ * A command a deploy runs for a function of the release (trestle's
+ * distribution `Step`): a program from the release's CLI tarball, with the
+ * env it reads. It runs only when its function is deployed; steps run in
+ * order within a phase.
+ */
+export interface Step {
+  phase: "migrate" | "post-apply";
+  function: string;
+  /** The program (a plain name in the CLI tarball) and its arguments. */
+  argv: string[];
+  /** What the deploy sets each variable to: `direct-url`, the branch's direct connection string. */
+  env: Record<string, "direct-url">;
+}
+
+/** The migrator in the CLI tarball: `luminescent-migrate <fn|authz>`. */
+export const MIGRATOR = "luminescent-migrate";
+
+/**
+ * The function whose schema (`authz`) the others' grants and keys live in:
+ * migrated first.
+ */
+export const SHARED_SCHEMA = "authz";
+
 export interface Manifest {
   schema: number;
   version: string;
@@ -83,6 +111,8 @@ export interface Manifest {
   cli: Record<string, Asset>;
   /** `luminescent-web-<version>.tar.gz`: the self-hostable auth pages. */
   web?: Asset;
+  /** The deploy steps, in order: each migrating function's migrations, `authz`'s first. */
+  steps: Step[];
 }
 
 interface NeonFunction {
@@ -123,6 +153,26 @@ export function functionUrlRefs(env: Record<string, string> | undefined): string
     [...v.matchAll(/\$\{([A-Za-z0-9_-]+)_FUNCTION_URL\}/g)].map((m) => (m[1] ?? "").toLowerCase()),
   );
   return [...new Set(refs)].toSorted();
+}
+
+/**
+ * The release's `migrate` steps: `luminescent-migrate <fn>` over the branch's
+ * direct connection string for each function that migrates, `authz` first
+ * (the others' grants and keys are in its schema), then the rest in release
+ * order.
+ */
+export function migrateSteps(functions: Record<string, { migrate: boolean }>): Step[] {
+  const migrating = Object.keys(functions).filter((slug) => functions[slug]?.migrate);
+  const ordered = [
+    ...migrating.filter((slug) => slug === SHARED_SCHEMA),
+    ...migrating.filter((slug) => slug !== SHARED_SCHEMA),
+  ];
+  return ordered.map((slug) => ({
+    phase: "migrate",
+    function: slug,
+    argv: [MIGRATOR, slug],
+    env: { DATABASE_URL: "direct-url" },
+  }));
 }
 
 /** `slug`'s `requires`: sorted, each a function of the release, and covering its env's function URLs. */
@@ -196,6 +246,7 @@ export function buildManifest(input: ManifestInput): Manifest {
     buckets: input.buckets ?? {},
     cli,
     ...(web ? { web } : {}),
+    steps: migrateSteps(functions),
   };
 }
 

@@ -99,7 +99,7 @@ export const NO_OAUTH_RESOURCE: ReadonlySet<string> = INTERNAL_FUNCTIONS;
 
 /**
  * The functions a function doesn't work without, by slug: the manifest's
- * `requires`, which `luminescent fetch` and `deploy` check a luminescent.toml
+ * `requires`, which `luminescent fetch` and `deploy` check a deploy.toml
  * `functions` list against (#304). Every `${<SLUG>_FUNCTION_URL}` in a
  * function's env must name one of them (scripts/manifest.ts checks).
  */
@@ -148,7 +148,7 @@ export interface Vending {
  * Production, and a deploy that doesn't name its branch, stay off.
  *
  * Function env can't vary per branch in neon.ts (the `branch` closure only
- * tunes runtimes and domains), nor in luminescent.toml's `[[branches]]`, so
+ * tunes runtimes and domains), nor in deploy.toml's `[[branches]]`, so
  * the release ships it off and neon.ts turns it on (`deployment`) for the
  * branch `luminescent deploy` names in LUMINESCENT_NEON_BRANCH.
  */
@@ -367,7 +367,7 @@ export interface Lakehouse {
 
 /**
  * This repository's neon.ts: the release `luminescent fetch` rendered, plus
- * the one thing luminescent.toml can't say, Unity Catalog's credential
+ * the one thing deploy.toml can't say, Unity Catalog's credential
  * vending on the branch being deployed (`vending`).
  */
 export function deployment(lakehouse: Lakehouse, branchName: string | undefined) {

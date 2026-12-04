@@ -121,7 +121,7 @@ fn fetch_refuses_a_list_missing_a_required_function() {
     let repo_s = repo.to_str().unwrap();
     let (ok, out, err) = run(bin, &["-C", repo_s, "init", "--release", "0.0.6"]);
     assert!(ok, "{out}{err}");
-    let config = repo.join("luminescent.toml");
+    let config = repo.join("deploy.toml");
     let text = std::fs::read_to_string(&config).unwrap();
     std::fs::write(
         &config,
@@ -212,7 +212,7 @@ async fn migrate_service_is_luminescent_migrate() {
     migrate(env!("CARGO_BIN_EXE_luminescent-migrate"), &["authz"]);
     migrate(
         env!("CARGO_BIN_EXE_luminescent"),
-        &["migrate-service", "authz", "--reset-legacy"],
+        &["migrate-service", "authz"],
     );
     assert_eq!(count().await, applied);
     pool.close().await;

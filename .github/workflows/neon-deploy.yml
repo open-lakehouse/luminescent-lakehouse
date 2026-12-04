@@ -246,7 +246,7 @@ jobs:
         env:
           NEON_BRANCH: ${{ inputs.neon-branch }}
 
-      # The CLI creates a missing branch from its luminescent.toml rule's
+      # The CLI creates a missing branch from its deploy.toml rule's
       # parent (or `--parent`), migrates it, and runs `neon deploy
       # --update-existing` (with `--allow-protected` on a `protected` rule:
       # production), whose neon.ts reads LUMINESCENT_NEON_BRANCH, which it sets.

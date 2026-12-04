@@ -40,6 +40,8 @@ luminescent-authz-admin = { path = "../authz-admin" }
 olai-auth = { workspace = true, features = ["postgres"] }
 # The Neon CLI (`NeonControl`): branches, connection strings, databases, functions.
 olai-stack-runtime = { workspace = true, features = ["neon"] }
+# The distribution manifest and deploy.toml types and readers (trestle owns the contracts).
+olai-stack-topology = { workspace = true, features = ["std-io"] }
 opensharing-server = { workspace = true }
 # `fetch`: the release's assets from GitHub.
 reqwest = { workspace = true }

@@ -3,7 +3,7 @@
 //
 // The lakehouse's functions, triggers and branch policy come from
 // `.luminescent/lakehouse.ts`, which `luminescent fetch` writes from the
-// release luminescent.toml pins (don't edit it; it is regenerated). Add your
+// release deploy.toml pins (don't edit it; it is regenerated). Add your
 // own functions or settings here.
 //
 // Function `env` is for non-secret settings only. Set secrets once per branch

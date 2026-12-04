@@ -202,7 +202,6 @@ pub async fn deploy(
         deps.migrator,
         project,
         &branch.name,
-        branch.default,
         config,
         &fetched.manifest,
     )
@@ -398,7 +397,6 @@ protected = true
 match = "preview/*"
 parent = "staging"
 ttl = "7d"
-authz_reset = "legacy"
 "#,
         )
         .unwrap()
@@ -473,12 +471,12 @@ authz_reset = "legacy"
                 Step::Healthy("workgraph".into()),
             ]
         );
-        // authz first (reset-legacy on a preview), then each service, and the
-        // databases they live in created on the new branch.
+        // authz first, then each service, and the databases they live in
+        // created on the new branch.
         assert_eq!(
             *migrator.0.lock().unwrap(),
             [
-                "authz --reset-legacy",
+                "authz",
                 "headwaters",
                 "wait unitycatalog",
                 "unitycatalog",

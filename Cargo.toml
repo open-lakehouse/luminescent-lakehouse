@@ -1,7 +1,7 @@
 # The release unit for the deployed environments. release-plz only understands
 # Cargo packages, and decides a package changed from the files `cargo package
 # --list` reports, so this placeholder at the root `include`s what a deploy ships
-# that no crate owns: release.ts, neon.ts, luminescent.toml, the deploy action,
+# that no crate owns: release.ts, neon.ts, deploy.toml, the deploy action,
 # the harness scripts, the web app. Cargo leaves
 # nested packages (crates/*) out of it; `changelog_include` in release-plz.toml
 # stands in for them, so their commits release this too. apps/desktop is a
@@ -32,7 +32,7 @@ include = [
   "release.rs",
   "neon.ts",
   "release.ts",
-  "luminescent.toml",
+  "deploy.toml",
   "deploy/**",
   "justfile",
   "package.json",
@@ -77,8 +77,14 @@ olai-auth = "0.0.6"
 # A git pin until it is on crates.io and past the proxy delay.
 olai-pdp = { version = "0.0.1", git = "https://github.com/open-lakehouse/breakwater", rev = "4294ae1cf913df2c6985d908b0cc77aa783e2bc4" }
 # The Neon CLI wrapper (`NeonControl`, `locate_neon`, branch ownership) the
-# `luminescent` CLI drives Neon through; `testing` adds `FakeNeon`.
-olai-stack-runtime = { version = "0.0.21", default-features = false }
+# `luminescent` CLI drives Neon through; `testing` adds `FakeNeon`. With it,
+# olai-stack-topology's contracts: the distribution manifest (`manifest.json`)
+# and the deploy config (`deploy.toml`) the CLI reads, and the JSON Schema the
+# release's manifest is validated against (`just tooling-test`). Git pins at
+# trestle#517's merge commit until a trestle release carrying them is on
+# crates.io and past the proxy delay; move both together.
+olai-stack-runtime = { version = "0.0.21", git = "https://github.com/open-lakehouse/trestle", rev = "e8cd1cb164aa3c1ce5e2970deee84a3a8da0abf5", default-features = false }
+olai-stack-topology = { version = "0.0.30", git = "https://github.com/open-lakehouse/trestle", rev = "e8cd1cb164aa3c1ce5e2970deee84a3a8da0abf5" }
 
 # Both hosts serve their upstream's router, so this must stay the axum major the
 # services build with.

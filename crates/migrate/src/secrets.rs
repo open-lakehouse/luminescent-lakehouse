@@ -16,7 +16,7 @@ use crate::manifest::Manifest;
 pub struct Missing {
     pub function: String,
     pub secret: String,
-    /// luminescent.toml lists it in `optional_secrets`.
+    /// deploy.toml lists it in `optional_secrets`.
     pub optional: bool,
     /// The function isn't deployed on the branch at all.
     pub undeployed: bool,
@@ -116,7 +116,7 @@ mod tests {
 
     #[tokio::test]
     async fn catches_a_missing_kek() {
-        let manifest = Manifest::parse(V006).unwrap();
+        let manifest = crate::manifest::parse(V006).unwrap();
         let config = Config::parse(
             r#"
 schema = 1
