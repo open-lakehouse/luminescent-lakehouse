@@ -554,6 +554,78 @@ ttl = "7d"
         );
     }
 
+    /// The deploy.toml trestle's Neon renderer writes (its neon-hybrid
+    /// scenario): a subset of the release's functions, on a new preview
+    /// branch off the default one and then on the default branch.
+    #[tokio::test]
+    async fn deploys_trestles_rendered_config() {
+        let config = crate::config::parse(include_str!(
+            "../tests/fixtures/trestle-neon-hybrid.deploy.toml"
+        ))
+        .unwrap();
+        let root = repo();
+        let neon = Arc::new(FakeNeon::new("p"));
+        neon.on_deploy(&SLUGS.map(|s| (s, &[][..])));
+        let migrator = Recorder::default();
+        let probes = Probes::default();
+        let rel = release(config.release.version(), &SLUGS);
+        let deps = Deps {
+            neon: neon.as_ref(),
+            migrator: &migrator,
+            release: &rel,
+            prober: &probes,
+        };
+
+        let steps = deploy(
+            &deps,
+            root.path(),
+            "p",
+            "preview/pr-1",
+            &config,
+            &Options::default(),
+        )
+        .await
+        .unwrap();
+        assert!(steps.contains(&Step::CreatedBranch { parent: None }));
+        assert!(steps.contains(&Step::Deployed {
+            allow_protected: false
+        }));
+        // Only the functions it lists: no workgraph.
+        assert_eq!(
+            *migrator.0.lock().unwrap(),
+            ["authz", "headwaters", "wait unitycatalog", "unitycatalog"]
+        );
+        // Probed in deploy.toml's order.
+        assert_eq!(
+            *probes.0.lock().unwrap(),
+            ["headwaters", "authz", "unitycatalog"]
+        );
+        let preview = neon::find_branch(neon.as_ref(), "p", "preview/pr-1")
+            .await
+            .unwrap();
+        assert!(preview.expires_at.is_some(), "the preview rule's TTL");
+
+        // The default branch: protected, authz migrated in place.
+        migrator.0.lock().unwrap().clear();
+        let steps = deploy(
+            &deps,
+            root.path(),
+            "p",
+            "main",
+            &config,
+            &Options::default(),
+        )
+        .await
+        .unwrap();
+        assert!(steps.contains(&Step::Deployed {
+            allow_protected: true
+        }));
+        assert_eq!(
+            *migrator.0.lock().unwrap(),
+            ["authz", "headwaters", "wait unitycatalog", "unitycatalog"]
+        );
+    }
+
     #[tokio::test]
     async fn the_default_branch_is_protected() {
         let root = repo();

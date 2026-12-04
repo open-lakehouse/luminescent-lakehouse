@@ -204,7 +204,8 @@ writes from a plan too. It is typed and strict: unknown keys are errors, and a
 `schema` other than `1` is refused before anything else. (It was
 `luminescent.toml` before; rename the file, and drop a `[[branches]]` rule's
 `authz_reset`, which is gone: reset a branch's `authz` by hand, see
-[auth.md](auth.md).)
+[auth.md](auth.md). Every command, `init` included, refuses a repository that
+has only a `luminescent.toml`.)
 
 ```toml
 schema = 1
