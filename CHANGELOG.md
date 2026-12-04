@@ -10,6 +10,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.8](https://github.com/open-lakehouse/luminescent-lakehouse/compare/v0.0.7...v0.0.8) - 2026-12-04
+
+### Added
+
+- *(migrate)* [**breaking**] read trestle's distribution manifest and deploy.toml ([#322](https://github.com/open-lakehouse/luminescent-lakehouse/pull/322))
+- *(migrate)* manifest requires; init keeps a valid luminescent.toml ([#319](https://github.com/open-lakehouse/luminescent-lakehouse/pull/319))
+- *(desktop)* give a local unity-catalog-rs its keyring on trestle 0.0.21 ([#315](https://github.com/open-lakehouse/luminescent-lakehouse/pull/315))
+
+### Build
+
+- *(migrate)* take olai-stack-runtime 0.0.21 from crates.io ([#314](https://github.com/open-lakehouse/luminescent-lakehouse/pull/314))
+
+### Fixed
+
+- install the deploy action's CLI from luminescent.toml's release repository ([#318](https://github.com/open-lakehouse/luminescent-lakehouse/pull/318))
+
 ## [0.0.7](https://github.com/open-lakehouse/luminescent-lakehouse/compare/v0.0.6...v0.0.7) - 2026-12-02
 
 ### Added
