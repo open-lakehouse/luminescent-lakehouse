@@ -2,10 +2,12 @@ name: deploy
 
 # Every commit on main goes to staging: a long-lived Neon branch off production
 # (created on the first run). Once it staged, release-plz (release-plz.toml)
-# tags a release if the commit carries an untagged version, which is what
-# merging its release PR does, and the release gets its assets (the bundles
-# that staged, the CLI, the web tarball, manifest.json). A release only
-# publishes: promote then opens the PR that pins it in deploy.toml, and
+# tags a release and drafts its GitHub Release if the commit carries an
+# untagged version, which is what merging its release PR does. The release gets
+# its assets (the bundles that staged, the CLI, the web tarball, manifest.json,
+# the desktop app's packages; one SHA256SUMS), and publish makes it public as
+# GitHub's "latest". A release only publishes: promote then opens the PR that
+# pins it in deploy.toml, and
 # merging that PR is what deploys production (production.yml, behind the
 # `production` environment's approval). Then release-plz opens or updates the
 # release PR with the commits since. docs/deployment.md has the flow.
@@ -45,6 +47,7 @@ jobs:
       cancel-in-progress: false
     outputs:
       tag: ${{ steps.released.outputs.tag }}
+      version: ${{ steps.released.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -76,6 +79,7 @@ jobs:
             echo "::notice title=release::released $tag"
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
 
   # The release's CLI (`just cli-archive`): luminescent and its aliases
   # luminescent-migrate and luminescent-admin, built from the released commit,
@@ -130,10 +134,9 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-  # Attaches what a deployer needs to the release (docs/deployment.md,
-  # "Release assets"): the bundles that staged in this run, the CLI, the web
-  # tarball, manifest.json and SHA256SUMS, each with a build provenance
-  # attestation (`gh attestation verify <file> --repo <this repository>`).
+  # The environments' assets (docs/deployment.md, "Release assets"): the
+  # bundles that staged in this run, the CLI, the web tarball and
+  # manifest.json, as the `env-release` artifact for publish.
   assets:
     name: release assets
     needs: [release, cli]
@@ -141,9 +144,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
-      contents: write # upload to the GitHub Release
-      id-token: write # OIDC for the attestations
-      attestations: write
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -178,31 +179,98 @@ jobs:
           path: target/release-assets
           merge-multiple: true
 
+      # publish writes SHA256SUMS over all of the release's assets.
       - name: Assemble
         run: |
           for t in dist-*.tar; do tar -xf "$t"; done
           just release-assets "${TAG#v}"
+          rm target/release-assets/SHA256SUMS
         env:
           TAG: ${{ needs.release.outputs.tag }}
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: env-release
+          path: target/release-assets/*
+          retention-days: 7
+          if-no-files-found: error
+
+  # The desktop app's packages, built at the released commit with the release's
+  # version (desktop-release.yml, read-only), as the `desktop-release` artifact.
+  desktop:
+    name: desktop
+    needs: release
+    if: needs.release.outputs.tag != ''
+    uses: $/.github/workflows/desktop-release.yml
+    permissions:
+      contents: read
+    with:
+      ref: ${{ needs.release.outputs.tag }}
+      version: ${{ needs.release.outputs.version }}
+
+  # The only job that writes the release: one SHA256SUMS over the environments'
+  # and the app's assets, build provenance for each
+  # (`gh attestation verify <file> --repo <this repository>`), the assets on
+  # release-plz's draft, and only then the release published as GitHub's
+  # "latest", so it is never public without them. To retry a release whose
+  # publish failed, re-run this run's failed jobs.
+  publish:
+    name: publish
+    needs: [release, assets, desktop]
+    if: needs.release.outputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # the GitHub Release
+      id-token: write # OIDC for the attestations
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: env-release
+          path: assets
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-release
+          path: assets
+
+      - name: SHA256SUMS
+        working-directory: assets
+        run: |
+          set -euo pipefail
+          [ ! -e SHA256SUMS ] || { echo "an artifact brought its own SHA256SUMS" >&2; exit 1; }
+          files=(*)
+          sha256sum "${files[@]}" > SHA256SUMS
+          cat SHA256SUMS
 
       - uses: actions/attest-build-provenance@0f67c3f4856b2e3261c31976d6725780e5e4c373 # v4.1.1
         with:
-          subject-path: target/release-assets/*
+          subject-path: assets/*
 
-      - name: Upload
-        run: gh release upload "$TAG" target/release-assets/* --clobber
+      - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          draft="$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)"
+          if [ "$draft" != true ]; then
+            echo "$TAG is already published; its assets can't change" >&2
+            exit 1
+          fi
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" assets/* --clobber
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --latest
+          echo "::notice title=release::published $TAG"
 
-  # The PR that promotes the release to production: deploy.toml's `[release]
-  # version`, which production.yml deploys once the PR is merged (and the run
-  # approved). Opened with GITHUB_TOKEN, as the release PR, so no checks run on
+  # The PR that promotes the published release to production: deploy.toml's
+  # `[release] version`, which production.yml deploys once the PR is merged
+  # (and the run approved). Opened with GITHUB_TOKEN, as the release PR, so no checks run on
   # it; the merge is a normal push. Nothing to do when deploy.toml already pins
   # the release. A rollback is the same one-line change, written by hand.
   promote:
     name: promote PR
-    needs: [release, assets]
+    needs: [release, publish]
     if: needs.release.outputs.tag != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10

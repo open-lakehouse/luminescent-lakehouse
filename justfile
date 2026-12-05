@@ -373,8 +373,9 @@ desktop-build: _bun-install
 # docs/desktop-release.md): macOS gets the .app (ad-hoc signed) and a .dmg,
 # Linux an AppImage and a .deb. They're copied to version-free names in
 # target/desktop-assets/, so `releases/latest/download/<name>`
-# links stay stable. `target` defaults to the host's, `version` to the app's
-# (crates/desktop-release, which release-plz bumps), which Tauri is given.
+# links stay stable. `target` defaults to the host's, `version` to the
+# release's (the root Cargo.toml's placeholder, which release-plz bumps), which
+# Tauri is given.
 #
 # build the desktop app's release packages for a target
 desktop-bundle target="" version="": _bun-install
@@ -382,7 +383,7 @@ desktop-bundle target="" version="": _bun-install
     set -euo pipefail
     target="{{ target }}"
     version="{{ version }}"
-    [[ -n "$version" ]] || version="$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/desktop-release/Cargo.toml | head -1)"
+    [[ -n "$version" ]] || version="$(cargo metadata --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "luminescent-lakehouse") | .version')"
     [[ -n "$target" ]] || target="$(rustc -vV | sed -n 's/^host: //p')"
     case "$target" in
     *-apple-darwin) os=macos bundles=app,dmg ;;
