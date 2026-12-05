@@ -4,7 +4,7 @@
 // picked:
 //
 // - Neon branch: where it runs on Neon (NeonTargetForm), for an environment that puts
-//   anything there;
+//   anything there, and the release its Neon Functions are (ReleaseForm);
 // - Models: where its agents get models from (ModelsForm), for one that runs MLflow
 //   or Omnigent;
 // - Work graph agents: its egress routes to its branch's `workgraph` function, one per
@@ -23,6 +23,7 @@ import type { ReactNode } from "react";
 import type { FormState } from "../choices";
 import { ModelsForm, missingQueryKey, modelsLabel } from "../ModelsForm";
 import { NeonTargetForm } from "../NeonTargetForm";
+import { ReleaseForm } from "../ReleaseForm";
 import { type NeonTarget, useShellHost } from "../shell-host";
 import { VariablesEditor } from "../VariablesEditor";
 import { WorkgraphAgentsForm } from "../WorkgraphAgentsForm";
@@ -168,6 +169,7 @@ export function ConfigureTab({
                   actions={actions("neon-target-save", neonLocked)}
                 />
               </fieldset>
+              <ReleaseForm key={m.env.id} environmentId={m.env.id} locked={neonLocked} />
             </Section>
           )}
           {section === "models" && (

@@ -255,6 +255,9 @@ export function createFakeShellHost(
         if (neon instanceof Error) throw neon;
         return FAKE_PROJECTS;
       },
+      release: async (environment) => unwrap(await state.stateRelease(environment)),
+      setRelease: async (environment, version) =>
+        unwrap(await state.stateSetRelease(environment, version)).release,
       setTarget: async (environment, target) => {
         const { [environment]: _, ...rest } = settings.neonTargets;
         settings = { ...settings, neonTargets: target ? { ...rest, [environment]: target } : rest };

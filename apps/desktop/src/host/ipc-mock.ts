@@ -292,6 +292,10 @@ export function installIpcMock() {
           return settle(state.stateRevisions(s("id")));
         case "state_revision":
           return settle(state.stateRevision(s("id"), a.number as number));
+        case "state_release":
+          return settle(state.stateRelease(s("id")));
+        case "state_set_release":
+          return settle(state.stateSetRelease(s("id"), s("version")));
         case "state_commit":
           return settle(state.stateCommit(s("id"), (a.message as string | null) ?? null));
         case "state_import":

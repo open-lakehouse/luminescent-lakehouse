@@ -30,6 +30,7 @@ import type {
   NeonTarget_Serialize as NeonTarget,
   QuitPolicy,
   ReconcileReport,
+  ReleaseInfo,
   RunError,
   SecretNeeds_Serialize as SecretNeeds,
   SendAck,
@@ -85,6 +86,7 @@ export type {
   ProjectSource,
   QuitPolicy,
   ReconcileReport,
+  ReleaseInfo,
   RoleCatalog_Serialize as RoleCatalog,
   RoutesApplied_Serialize as RoutesApplied,
   RouteView_Serialize as RouteView,
@@ -216,6 +218,11 @@ export interface NeonHost {
   deleteBranch(workspace: string, branch: string): Promise<NeonBranch>;
   /** Reset a branch trestle created to its parent's data. */
   resetBranch(workspace: string, branch: string): Promise<void>;
+  /** The release an environment's draft plans its Neon Functions from (`null`: it
+   *  runs nothing on Neon yet). */
+  release(environment: string): Promise<ReleaseInfo | null>;
+  /** Pin another release, once its manifest is fetched (else nothing changes). */
+  setRelease(environment: string, version: string): Promise<ReleaseInfo | null>;
 }
 
 /** Where an environment's models come from (docs/ai-gateway.md): provider keys, a

@@ -29,6 +29,7 @@ luminescent-authz-admin = { workspace = true }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres"] }
 futures = { workspace = true }
 getrandom = { workspace = true }
+olai-stack-host = { workspace = true }
 olai-stack-runtime = { workspace = true }
 olai-stack-state = { workspace = true }
 olai-stack-topology = { workspace = true }

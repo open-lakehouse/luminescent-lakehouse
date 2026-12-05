@@ -252,6 +252,9 @@ export async function createDesktopHosts(): Promise<DesktopHosts> {
         projects: async () => unwrapRun(await commands.neonProjects()),
         setTarget: async (environment, target) =>
           unwrapString(await commands.neonTargetSet(environment, target)),
+        release: async (environment) => unwrap(await commands.stateRelease(environment)),
+        setRelease: async (environment, version) =>
+          unwrap(await commands.stateSetRelease(environment, version)).release,
         createBranch: async (workspace, name, options) =>
           unwrapRun(
             await commands.neonCreateBranch(

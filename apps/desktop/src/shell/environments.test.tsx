@@ -348,6 +348,36 @@ describe("on Neon", () => {
     });
   });
 
+  test("an environment on Neon shows its release, and picks another only once it is fetched", async () => {
+    const shell = await renderFrame();
+    await onNeon(shell, { draft: true });
+    await clickSelector("Neon");
+    await waitFor(() => expect(configureSection()).toBe("neon"));
+    // Going onto Neon pinned the default release.
+    await waitFor(() =>
+      expect(screen.getByTestId("release-current").textContent).toBe(
+        "v0.0.8 of open-lakehouse/luminescent-lakehouse",
+      ),
+    );
+    // A release that can't be fetched says so, and changes nothing.
+    fireEvent.change(screen.getByTestId("release-version"), { target: { value: "0.0.404" } });
+    fireEvent.click(screen.getByTestId("release-save"));
+    await waitFor(() =>
+      expect(screen.getByTestId("release-form").textContent).toContain(
+        "couldn't fetch release v0.0.404's manifest",
+      ),
+    );
+    expect(screen.getByTestId("release-current").textContent).toContain("v0.0.8");
+    // One that can be is pinned.
+    fireEvent.change(screen.getByTestId("release-version"), { target: { value: "v0.0.7" } });
+    fireEvent.click(screen.getByTestId("release-save"));
+    await waitFor(() =>
+      expect(screen.getByTestId("release-current").textContent).toContain("v0.0.7"),
+    );
+    const pinned = await shell.state.stateRelease(shell.dev);
+    expect(pinned.status === "ok" && pinned.data?.version).toBe("0.0.7");
+  });
+
   test("the picker makes a branch on the spot, and picks it", async () => {
     const shell = await renderFrame();
     await onNeon(shell);
