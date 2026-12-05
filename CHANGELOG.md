@@ -12,6 +12,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.9](https://github.com/open-lakehouse/luminescent-lakehouse/compare/v0.0.8...v0.0.9) - 2026-12-05
+
+### Added
+
+- *(desktop)* [**breaking**] release the app with the environments as v* ([#332](https://github.com/open-lakehouse/luminescent-lakehouse/pull/332))
+- production deploys the release deploy.toml pins ([#330](https://github.com/open-lakehouse/luminescent-lakehouse/pull/330))
+- *(migrate)* [**breaking**] deploy with `trestle deploy` ([#325](https://github.com/open-lakehouse/luminescent-lakehouse/pull/325))
+
+### Build
+
+- *(desktop)* join the root Cargo workspace ([#331](https://github.com/open-lakehouse/luminescent-lakehouse/pull/331))
+
 ## [0.0.8](https://github.com/open-lakehouse/luminescent-lakehouse/compare/v0.0.7...v0.0.8) - 2026-12-04
 
 ### Added

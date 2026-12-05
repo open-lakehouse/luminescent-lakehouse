@@ -5293,7 +5293,7 @@ version = "0.0.4"
 
 [[package]]
 name = "luminescent-lakehouse"
-version = "0.0.8"
+version = "0.0.9"
 
 [[package]]
 name = "luminescent-migrate"
