@@ -1223,7 +1223,7 @@ Before the demo, on the machine that runs it:
    just admin demo api-key issue desktop --expires-in-days 7   # prints the key once
    # The seed creates the catalog, its credential and external location.
    just admin demo grant add service-account:desktop all_privileges UnityCatalog::Metastore metastore
-   export LUMINESCENT_SERVICE_TOKENS=unity-catalog=olk_…
+   export LUMINESCENT_SERVICE_TOKENS=unity-catalog=olk_…,headwaters=olk_…   # the same key
    launchctl setenv LUMINESCENT_SERVICE_TOKENS "$LUMINESCENT_SERVICE_TOKENS"
    ```
    A key issued on staging works on `demo` too, if staging's account existed

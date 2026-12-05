@@ -12,7 +12,9 @@
 // the Neon CLI is) and talks to the functions directly. Unity Catalog takes a
 // bearer token: the `unity-catalog` entry of LUMINESCENT_SERVICE_TOKENS (as the
 // app reads it), e.g. a service account's API key (docs/desktop.md, "Demo").
-// headwaters is anonymous for now (docs/auth.md). Safe to run again: what exists is left alone, and the
+// headwaters takes its `headwaters` entry, when set: a release whose functions
+// authenticate their callers (v0.0.9 and later) refuses anonymous ones, and the same
+// API key works for both. Safe to run again: what exists is left alone, and the
 // lineage runs are only posted when their jobs aren't there yet.
 
 import { spawnSync } from "node:child_process";
@@ -212,7 +214,9 @@ async function fail(what: string, res: Response): Promise<never> {
   throw new Error(`${what}: ${res.status} ${(await res.text()).slice(0, 500)}`);
 }
 
-/** GET `item`; when it's missing (404), POST `body` to `collection`. */
+/** GET `item`; when it's missing, POST `body` to `collection`. Unity Catalog answers
+ *  403, not 404, for what the caller can't see, which includes what doesn't exist yet
+ *  (a fresh branch): then the POST says whether the caller may create it. */
 async function ensure(
   label: string,
   item: string,
@@ -221,7 +225,7 @@ async function ensure(
 ): Promise<"created" | "exists"> {
   const got = await call("GET", item);
   if (got.ok) return "exists";
-  if (got.status !== 404) return fail(`reading ${label}`, got);
+  if (got.status !== 404 && got.status !== 403) return fail(`reading ${label}`, got);
   const created = await call("POST", collection, body);
   if (created.ok) return "created";
   // Raced with another run: fine.
@@ -434,6 +438,8 @@ async function main() {
     );
   }
   bearers.set(uc, ucToken);
+  const lineageToken = serviceToken(process.env.LUMINESCENT_SERVICE_TOKENS, "headwaters");
+  if (lineageToken) bearers.set(headwaters, lineageToken);
   console.log(`Unity Catalog ${uc}`);
   await seedCatalog(uc);
   console.log(`headwaters ${headwaters}`);

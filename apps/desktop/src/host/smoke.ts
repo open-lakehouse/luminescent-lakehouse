@@ -110,7 +110,11 @@ function envState(): string | null {
 /** The open environment's hover card, if open; asks it to open (a pointer resting on
  *  the editor tab) when it isn't, so polling finds it after its delay. */
 function envCard(): HTMLElement | null {
-  const card = document.querySelector<HTMLElement>('[aria-label^="About "]');
+  // The open environment's: another's, hovered before a switch, can stay in the document.
+  const name = envTab()?.textContent?.trim();
+  const card = [...document.querySelectorAll<HTMLElement>('[aria-label^="About "]')].find(
+    (c) => c.getAttribute("aria-label") === `About ${name}`,
+  );
   if (card) return card;
   envTab()?.parentElement?.dispatchEvent(
     new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }),
