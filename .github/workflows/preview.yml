@@ -225,8 +225,10 @@ jobs:
           job=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?filter=latest" --paginate \
             --jq '.jobs[] | select(.name == "action") | .id' | head -n1)
           [ -n "$job" ] || { echo "::error::no action job in this run"; exit 1; }
-          # Each line starts with its timestamp.
-          gh api "repos/$REPO/actions/jobs/$job/logs" | sed -E 's/^[0-9]{4}-[0-9-]+T[0-9:.]+Z //' > action.log
+          # Each line starts with its timestamp, and the steps' output has
+          # colours, which gh refuses to print unless told to.
+          gh api --allow-escape-sequences "repos/$REPO/actions/jobs/$job/logs" |
+            sed -E $'s/\x1b\\[[0-9;]*[A-Za-z]//g; s/^\xef\xbb\xbf//; s/^[0-9]{4}-[0-9-]+T[0-9:.]+Z //' > action.log
           fail=0
           if grep -E '→ (creating branch|creating database|enabling Neon Auth)|again, with' action.log; then fail=1; fi
           grep -Eq '^→ Neon Auth on preview/pr-[0-9]+: up to date$' action.log || { echo "::error::Neon Auth was not up to date"; fail=1; }
