@@ -16,11 +16,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::Json;
+use crate::release::{self, Releases};
 use futures::{Stream, StreamExt};
 use olai_stack_state::{
     Draft, ENV_FILE, EnvironmentId, Error as StoreError, Store, WorkspaceId, read_env_dir,
 };
 use olai_stack_topology::manifest::EnvManifest;
+use olai_stack_topology::neon_deploy::NeonRelease;
 use olai_stack_topology::{
     Catalog, PlanCtx, Selection, WORKSPACE_FILE, baseline_catalog, baseline_selection,
 };
@@ -68,11 +70,45 @@ pub struct EnvironmentDraft {
     /// since (by the CLI, another window, a colleague). A JS number: it counts edits.
     #[cfg_attr(feature = "specta", specta(type = u32))]
     pub draft_version: u64,
+    /// The release its Neon Functions come from, when it pins one (an environment on
+    /// Neon does).
+    pub release: Option<ReleaseInfo>,
+}
+
+/// The release a draft pins (`[context.neon_release]`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseInfo {
+    /// Without a leading `v`.
+    pub version: String,
+    /// The GitHub repository (`owner/name`) whose release it is.
+    pub repository: String,
+    /// The draft holds the release's manifest, so it plans from it (else the release
+    /// couldn't be fetched yet).
+    pub fetched: bool,
+}
+
+impl ReleaseInfo {
+    fn of(draft: &Draft) -> Option<Self> {
+        let pin = draft.manifest.context.neon_release.as_ref()?;
+        let fetched = draft
+            .parsed_release_manifest()
+            .ok()
+            .flatten()
+            .is_some_and(|m| m.version() == pin.version());
+        Some(ReleaseInfo {
+            version: pin.version().to_owned(),
+            repository: release::repository(pin).to_owned(),
+            fetched,
+        })
+    }
 }
 
 impl From<olai_stack_state::Environment> for EnvironmentDraft {
     fn from(env: olai_stack_state::Environment) -> Self {
         EnvironmentDraft {
+            release: ReleaseInfo::of(&env.draft),
             selection: selection_json(&env.draft.manifest.selection),
             id: env.id.0,
             name: env.name,
@@ -144,6 +180,15 @@ pub enum StateError {
     Conflict { message: String },
     #[error("{message}")]
     Store { message: String },
+    /// The release an environment on Neon plans from couldn't be fetched.
+    #[error("{message}")]
+    Release { message: String },
+}
+
+impl From<release::ReleaseError> for StateError {
+    fn from(e: release::ReleaseError) -> Self {
+        StateError::Release { message: e.message }
+    }
 }
 
 impl From<StoreError> for StateError {
@@ -188,19 +233,34 @@ fn catalog_for(draft: &Draft) -> Result<Catalog> {
     Ok(catalog)
 }
 
-/// That `draft` plans (what `trestle env create` and `env commit` check).
+/// That `draft` plans (what `trestle env create` and `env commit` check), from the
+/// release it holds.
 pub(crate) fn validate(draft: &Draft) -> Result<()> {
-    draft
-        .manifest
-        .plan(&catalog_for(draft)?)
+    let catalog = catalog_for(draft)?;
+    let ctx = draft.plan_ctx().map_err(|e| invalid(e.to_string()))?;
+    catalog
+        .plan(&draft.manifest.selection, &ctx)
         .map(drop)
         .map_err(|e| invalid(e.to_string()))
+}
+
+/// Give `draft` its release ([`Releases::attach`]) and check that it plans. A release
+/// that can't be fetched is the error, when the draft doesn't plan without it.
+fn attach_and_validate(releases: &Releases, draft: &mut Draft) -> Result<()> {
+    let catalog = catalog_for(draft)?;
+    let attached = releases.attach(draft, &catalog);
+    match (validate(draft), attached.error) {
+        (Ok(()), _) => Ok(()),
+        (Err(_), Some(fetch)) => Err(fetch.into()),
+        (Err(e), None) => Err(e),
+    }
 }
 
 /// The shared state store.
 pub struct SharedState {
     store: Arc<Store>,
     path: PathBuf,
+    releases: Arc<Releases>,
 }
 
 impl SharedState {
@@ -220,7 +280,18 @@ impl SharedState {
         Ok(SharedState {
             store: Arc::new(store),
             path,
+            releases: default_releases(),
         })
+    }
+
+    /// The same, fetching releases from `releases`.
+    pub fn with_releases(self, releases: Arc<Releases>) -> Self {
+        SharedState { releases, ..self }
+    }
+
+    /// Where releases' manifests come from.
+    pub fn releases(&self) -> &Arc<Releases> {
+        &self.releases
     }
 
     /// Where the database is.
@@ -301,8 +372,8 @@ impl SharedState {
             Some(value) => selection_from(value)?,
             None => baseline_selection(),
         };
-        let draft = Draft::new(EnvManifest::new(selection, PlanCtx::default()));
-        validate(&draft)?;
+        let mut draft = Draft::new(EnvManifest::new(selection, PlanCtx::default()));
+        attach_and_validate(&self.releases, &mut draft)?;
         let env = self
             .store
             .create_environment(&WorkspaceId(workspace.to_owned()), name, draft)?;
@@ -327,7 +398,44 @@ impl SharedState {
         // so nothing of it is kept unseen.
         let mut draft = self.store.environment(&id)?.draft;
         draft.manifest.selection = selection;
+        // A selection that goes onto Neon gets its release; one that can't be fetched yet
+        // is fetched again at commit, which says why.
+        let catalog = catalog_for(&draft)?;
+        if let Some(e) = self.releases.attach(&mut draft, &catalog).error {
+            tracing::warn!(env = %id.0, "{e}");
+        }
         Ok(self.store.update_draft_if(&id, &draft, expected)?)
+    }
+
+    /// The release the draft pins, if it pins one.
+    pub fn release(&self, id: &str) -> Result<Option<ReleaseInfo>> {
+        let env = self.store.environment(&EnvironmentId(id.to_owned()))?;
+        Ok(ReleaseInfo::of(&env.draft))
+    }
+
+    /// Pin the draft's Neon Functions to release `version` (of its repository, or the
+    /// default one) and fetch its manifest, as `trestle env set-release`. Nothing is
+    /// written when it can't be fetched.
+    pub fn set_release(&self, id: &str, version: &str) -> Result<EnvironmentDraft> {
+        let version = version.trim().trim_start_matches('v');
+        if version.is_empty() {
+            return Err(invalid("a release has a version"));
+        }
+        let id = EnvironmentId(id.to_owned());
+        let env = self.store.environment(&id)?;
+        let mut draft = env.draft;
+        let release = NeonRelease {
+            version: version.to_owned(),
+            ..draft
+                .manifest
+                .context
+                .neon_release
+                .clone()
+                .unwrap_or_else(release::default_release)
+        };
+        self.releases.set(&mut draft, release)?;
+        self.store.update_draft_if(&id, &draft, env.draft_version)?;
+        Ok(self.store.environment(&id)?.into())
     }
 
     /// [`set_selection_if`](Self::set_selection_if) at the draft's current version.
@@ -377,13 +485,19 @@ impl SharedState {
     /// [`commit`](Self::commit), recording `message` as why (`trestle env commit -m`).
     pub fn commit_with(&self, id: &str, message: Option<&str>) -> Result<RevisionInfo> {
         let env_id = EnvironmentId(id.to_owned());
-        let env = self.store.environment(&env_id)?;
-        validate(&env.draft)?;
+        let mut env = self.store.environment(&env_id)?;
+        let before = env.draft.clone();
+        attach_and_validate(&self.releases, &mut env.draft)?;
+        if env.draft != before {
+            self.store
+                .update_draft_if(&env_id, &env.draft, env.draft_version)?;
+        }
         if let Some(head) = env.head {
             let revision = self.store.revision(&env_id, head)?;
             if revision.manifest() == &env.draft.manifest
                 && revision.modules() == &env.draft.modules
                 && revision.vars() == &env.draft.vars
+                && revision.release_manifest_json() == env.draft.release_manifest.as_deref()
             {
                 return Err(StateError::NoChanges { head });
             }
@@ -436,8 +550,8 @@ impl SharedState {
                 .ok_or_else(|| invalid(format!("{} has no name to use", dir.display())))?
                 .to_owned(),
         };
-        let draft = read_env_dir(dir)?;
-        validate(&draft)?;
+        let mut draft = read_env_dir(dir)?;
+        attach_and_validate(&self.releases, &mut draft)?;
         let env =
             self.store
                 .create_environment(&WorkspaceId(workspace.to_owned()), &name, draft)?;
@@ -481,6 +595,30 @@ impl SharedState {
         Ok(dir)
     }
 
+    /// The release the draft of environment `env_name` pins, and the manifest text it
+    /// holds for it; of the workspace whose member's compose project `project_name` is
+    /// (`<workspace>-<env>`, as the editor plans it), when given. What the editor's
+    /// plans of that environment plan from.
+    pub fn draft_release(
+        &self,
+        project_name: Option<&str>,
+        env_name: &str,
+    ) -> Option<(NeonRelease, Option<String>)> {
+        for ws in self.store.workspaces().ok()? {
+            if project_name.is_some_and(|p| p != format!("{}-{env_name}", ws.name)) {
+                continue;
+            }
+            let Ok(envs) = self.store.environments(&ws.id) else {
+                continue;
+            };
+            if let Some(env) = envs.into_iter().find(|e| e.name == env_name) {
+                let pin = env.draft.manifest.context.neon_release.clone()?;
+                return Some((pin, env.draft.release_manifest));
+            }
+        }
+        None
+    }
+
     /// One item per change to the store (any process's, ours included), checked every
     /// `interval`. Ends if the store can't be read.
     pub fn watch(&self, interval: Duration) -> Result<impl Stream<Item = ()> + Send + 'static> {
@@ -490,6 +628,15 @@ impl SharedState {
             .take_while(|r| futures::future::ready(r.is_ok()))
             .map(drop))
     }
+}
+
+/// The releases a store fetches from: their GitHub releases; in tests, the v0.0.8
+/// fixture, so no test reaches the network.
+fn default_releases() -> Arc<Releases> {
+    #[cfg(test)]
+    return crate::release::tests::fixture_releases();
+    #[cfg(not(test))]
+    Arc::new(Releases::default())
 }
 
 /// `<parent>/<name>`, which mustn't exist yet: an export never writes over files.
@@ -694,6 +841,180 @@ mod tests {
             "{}",
             first.manifest_toml
         );
+    }
+
+    /// `modules`, each of `functions` hosted as a Neon Function.
+    fn hosted_as_functions(modules: &[&str], functions: &[&str]) -> Value {
+        let hosted: serde_json::Map<String, Value> = functions
+            .iter()
+            .map(|m| {
+                (
+                    (*m).to_owned(),
+                    serde_json::json!({ "vendor": "neon-function", "connection": { "kind": "function" } }),
+                )
+            })
+            .collect();
+        serde_json::json!({ "modules": modules, "hosted": hosted })
+    }
+
+    /// The catalog's modules that can run as a Neon Function, and their slugs.
+    fn function_modules() -> Vec<(String, String)> {
+        crate::planner::catalog().0["modules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|m| {
+                Some((
+                    m["id"].as_str()?.to_owned(),
+                    m["function"].as_str()?.to_owned(),
+                ))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_module_the_desktop_hosts_as_a_function_plans_from_its_release() {
+        // trestle refuses a Neon Function that doesn't authenticate its callers unless a
+        // release's manifest says how it does (#525): every module the editor offers to
+        // host as one plans from the pinned release, and those that authenticate their
+        // callers themselves (olai-pdp's token) plan without one too.
+        let (_dir, state) = temp_state();
+        let ws = state.create_workspace("local", false, "dev").unwrap();
+        let functions = function_modules();
+        for wanted in ["unity-catalog-rs", "headwaters", "olai-pdp"] {
+            assert!(
+                functions.iter().any(|(m, _)| m == wanted),
+                "{wanted} in {functions:?}"
+            );
+        }
+        for (module, slug) in &functions {
+            // The release's `unitycatalog` requires its `authz`.
+            let mut hosted = vec![module.as_str()];
+            if slug == "unitycatalog" {
+                hosted.push("olai-pdp");
+            }
+            let selection = hosted_as_functions(&hosted, &hosted);
+            let unreleased = Draft::new(EnvManifest::new(
+                serde_json::from_value(selection.clone()).unwrap(),
+                PlanCtx::default(),
+            ));
+            match (module.as_str(), validate(&unreleased)) {
+                ("olai-pdp", result) => assert!(result.is_ok(), "{result:?}"),
+                (_, Err(StateError::Invalid { message })) => assert!(
+                    message.contains("without authenticating its callers"),
+                    "{module}: {message}"
+                ),
+                (_, other) => panic!("{module} plans without a release: {other:?}"),
+            }
+            let env = state
+                .create_environment(&ws.id, &format!("fn-{slug}"), Some(selection.into()))
+                .unwrap_or_else(|e| panic!("{module}: {e}"));
+            assert_eq!(
+                env.release,
+                Some(ReleaseInfo {
+                    version: release::DEFAULT_VERSION.into(),
+                    repository: "open-lakehouse/luminescent-lakehouse".into(),
+                    fetched: true,
+                }),
+                "{module}"
+            );
+            state.commit(&env.id).unwrap();
+        }
+    }
+
+    #[test]
+    fn identity_on_neon_signs_in_with_neon_auth_from_the_release() {
+        // On Neon, identity defaults to the branch's Neon Auth (#514), whose audiences are
+        // the release's functions'.
+        let (_dir, state) = temp_state();
+        let ws = state.create_workspace("local", false, "dev").unwrap();
+        let mut selection = hosted_as_functions(&["headwaters"], &["headwaters"]);
+        selection["platform"] = serde_json::json!({ "identity": true });
+        let env = state
+            .create_environment(&ws.id, "signed", Some(selection.into()))
+            .unwrap();
+        let draft = state
+            .store
+            .environment(&EnvironmentId(env.id.clone()))
+            .unwrap()
+            .draft;
+        let plan = catalog_for(&draft)
+            .unwrap()
+            .plan(&draft.manifest.selection, &draft.plan_ctx().unwrap())
+            .unwrap();
+        assert!(
+            plan.graph
+                .nodes
+                .iter()
+                .any(|m| m.id().as_str() == "neon-auth"),
+            "{:?}",
+            plan.graph
+        );
+    }
+
+    #[test]
+    fn a_neon_environment_whose_release_can_t_be_fetched_says_so() {
+        let (_dir, state) = temp_state();
+        let state = state.with_releases(crate::release::tests::offline_releases());
+        let ws = state.create_workspace("local", false, "dev").unwrap();
+        let selection = hosted_as_functions(&["headwaters"], &["headwaters"]);
+        let err = state
+            .create_environment(&ws.id, "offline", Some(selection.clone().into()))
+            .unwrap_err();
+        let StateError::Release { message } = &err else {
+            panic!("{err:?}");
+        };
+        assert!(
+            message.contains("couldn't fetch release v0.0.8"),
+            "{message}"
+        );
+        // An edit is saved, pinned, and the commit says why it doesn't plan.
+        let dev = state.workspace(&ws.id).unwrap().environments.remove(0);
+        state.set_selection(&dev.id, selection.into()).unwrap();
+        let read = state.workspace(&ws.id).unwrap().environments.remove(0);
+        assert_eq!(
+            read.release.map(|r| (r.version, r.fetched)),
+            Some((release::DEFAULT_VERSION.into(), false))
+        );
+        assert!(matches!(
+            state.commit(&dev.id),
+            Err(StateError::Release { .. })
+        ));
+    }
+
+    #[test]
+    fn a_draft_is_pinned_to_another_release_only_once_it_is_fetched() {
+        let (_dir, state) = temp_state();
+        let ws = state.create_workspace("local", false, "dev").unwrap();
+        let selection = hosted_as_functions(&["headwaters"], &["headwaters"]);
+        let env = state
+            .create_environment(&ws.id, "pinned", Some(selection.into()))
+            .unwrap();
+        // The fixture holds v0.0.8 only.
+        let err = state.set_release(&env.id, "0.0.7").unwrap_err();
+        assert!(matches!(err, StateError::Release { .. }), "{err:?}");
+        let set = state.set_release(&env.id, "v0.0.8").unwrap();
+        assert_eq!(set.release.unwrap().version, "0.0.8");
+    }
+
+    #[test]
+    fn a_new_release_manifest_is_a_change_to_commit() {
+        let (_dir, state) = temp_state();
+        let ws = state.create_workspace("local", false, "dev").unwrap();
+        let selection = hosted_as_functions(&["headwaters"], &["headwaters"]);
+        let env = state
+            .create_environment(&ws.id, "rel", Some(selection.into()))
+            .unwrap();
+        state.commit(&env.id).unwrap();
+        let id = EnvironmentId(env.id.clone());
+        let mut draft = state.store.environment(&id).unwrap().draft;
+        let text = draft.release_manifest.take().unwrap();
+        // The same release, another manifest text (as a re-fetch keeping fields).
+        draft.release_manifest = Some(format!("{text}\n"));
+        state.store.update_draft(&id, &draft).unwrap();
+        assert_eq!(state.commit(&env.id).unwrap().number, 2);
+        let revision = state.store.revision(&id, 2).unwrap();
+        assert!(revision.release_manifest().is_some());
     }
 
     #[test]

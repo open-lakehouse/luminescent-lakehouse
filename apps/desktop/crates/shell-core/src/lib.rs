@@ -37,6 +37,7 @@ pub mod models;
 pub mod neon;
 pub mod planner;
 pub mod query;
+pub mod release;
 pub mod secrets;
 pub mod services;
 pub mod settings;

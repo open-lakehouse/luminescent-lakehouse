@@ -209,9 +209,10 @@ watcher usually reloads the editor first anyway. Saves of one environment run
 one at a time, each on the version the previous one left. The Models dialog
 sets a single knob on the current draft instead, which keeps any other edit.
 
-**The store's schema.** The app's olai-stack-state (0.0.14 and later) migrates
-`state.db` to schema 3 when it opens it. The migration is one
-way: an older desktop, or `trestle` before 0.0.38, refuses the file afterwards.
+**The store's schema.** The app's olai-stack-state (0.0.21 and later) migrates
+`state.db` to schema 4 when it opens it: each draft and revision keeps the
+release manifest it plans from. The migration is one way: an older desktop, or
+`trestle` before 0.0.45, refuses the file afterwards.
 
 **Import** and **Export** in the workspace bar move workspaces in and out of the
 store in the CLI's exchange formats (olai-stack-state's `transfer`):
@@ -243,7 +244,7 @@ needs no dialog capability.
 - A failed write shows as a toast. The editor itself shows a store's errors only
   while it loads.
 
-The CLI must be one that reads the store's schema 3 (olai-trestle 0.0.38 or
+The CLI must be one that reads the store's schema 4 (olai-trestle 0.0.45 or
 later). Older ones refuse `state.db` once the app has opened it.
 `just desktop-smoke` (and CI) run the app on a throwaway `TRESTLE_HOME`.
 
@@ -585,6 +586,26 @@ prod environment can run side by side on different branches or projects.
   comes from the workspace's parent (`ws set-neon --parent`, else the project's
   default), with its functions, lives 12 hours, a day or 7 days, and is owned
   by trestle. Targets live in the app's `settings.json`, by environment.
+- **The release.** A branch's functions are a release's (`trestle deploy`; see
+  [deployment.md](deployment.md)), and an environment on Neon plans from that
+  release's `manifest.json`. trestle needs it there: identity defaults to the
+  branch's Neon Auth, whose audiences are the release's functions' OAuth
+  resources, and a function that doesn't authenticate its callers itself (Unity
+  Catalog, headwaters) runs only from a release whose manifest says how its
+  callers authenticate. So a draft that goes onto Neon is pinned to the default release
+  (`[context.neon_release]`, shell-core's `release::DEFAULT_VERSION`, bumped with
+  each `v*` release) of trestle's default repository, and the store fetches its
+  `manifest.json` from the GitHub release, checked against its `SHA256SUMS`
+  (olai-stack-host's release source), into the draft. Commits carry it into the
+  revision, so a revision plans offline. Configure's Neon branch shows the release
+  and picks another; the pin changes only once its manifest is fetched. A
+  release that can't be fetched is the editor's plan error, the commit's and
+  the Release field's, and says which release, from where, and what to do. The
+  editor's own plans find the draft's release through the context's project and
+  env name. The release's `requires` hold too: its `unitycatalog` needs its
+  `authz`, so Unity Catalog on Neon brings olai-pdp as a function along. A
+  revision committed before revisions kept a release manifest doesn't plan on
+  Neon: commit the environment again.
 - **Start** binds the target without asking; a new branch then becomes the
   target, so later starts reuse it. Without a target, Start opens Configure's
   Neon branch first, and starts once it is saved. A revision that needs Neon refuses to start unbound.
@@ -712,7 +733,7 @@ stopped environment offers no apps (and the Apps view says nothing runs), and th
 services answer through the proxy with `SMOKE_SERVICES` (the same syntax), e.g.
 `SMOKE_SERVICES=unity-catalog=http://localhost:9080,headwaters=http://localhost:9080`.
 `SMOKE_NEON_BRANCH=<branch> just desktop-smoke` also points `neon-demo` (Unity
-Catalog and headwaters as Neon Functions) at the branch in its header, starts it,
+Catalog, olai-pdp and headwaters as Neon Functions, from the default release) at the branch in its header, starts it,
 and checks that its Catalog app shows `demo` (and the tables of `demo.sales`) and
 its Lineage app `demo.sales.daily_revenue` and `build_daily_revenue`. Seed the
 branch first. This needs the Neon CLI, signed in, and Docker, so it doesn't run
@@ -1202,7 +1223,7 @@ Before the demo, on the machine that runs it:
    just admin demo api-key issue desktop --expires-in-days 7   # prints the key once
    # The seed creates the catalog, its credential and external location.
    just admin demo grant add service-account:desktop all_privileges UnityCatalog::Metastore metastore
-   export LUMINESCENT_SERVICE_TOKENS=unity-catalog=olk_…
+   export LUMINESCENT_SERVICE_TOKENS=unity-catalog=olk_…,headwaters=olk_…   # the same key
    launchctl setenv LUMINESCENT_SERVICE_TOKENS "$LUMINESCENT_SERVICE_TOKENS"
    ```
    A key issued on staging works on `demo` too, if staging's account existed

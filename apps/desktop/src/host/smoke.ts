@@ -110,7 +110,11 @@ function envState(): string | null {
 /** The open environment's hover card, if open; asks it to open (a pointer resting on
  *  the editor tab) when it isn't, so polling finds it after its delay. */
 function envCard(): HTMLElement | null {
-  const card = document.querySelector<HTMLElement>('[aria-label^="About "]');
+  // The open environment's: another's, hovered before a switch, can stay in the document.
+  const name = envTab()?.textContent?.trim();
+  const card = [...document.querySelectorAll<HTMLElement>('[aria-label^="About "]')].find(
+    (c) => c.getAttribute("aria-label") === `About ${name}`,
+  );
   if (card) return card;
   envTab()?.parentElement?.dispatchEvent(
     new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }),
@@ -1095,8 +1099,11 @@ const DEMO_SCHEMA = "sales";
 const DEMO_DATASET = "demo.sales.daily_revenue";
 
 const DEMO_JOB = "build_daily_revenue";
-/** The environment the Neon phase runs: Unity Catalog and headwaters as Neon Functions. */
+/** The environment the Neon phase runs: Unity Catalog, its PDP and headwaters as Neon
+ *  Functions. */
 const NEON_ENV = "neon-demo";
+/** The Cedar PDP, the release's `authz` function. */
+const OLAI_PDP = "olai-pdp";
 
 /** Open environment `name`'s tab through the ⌘K palette's Go to. */
 async function openEnvironment(name: string) {
@@ -1118,7 +1125,8 @@ async function openEnvironment(name: string) {
 
 /**
  * The Neon phase (needs Docker for the gateway, and the Neon CLI signed in): an
- * environment whose Unity Catalog and headwaters run as functions points at branch
+ * environment whose Unity Catalog, its PDP and headwaters run as functions (from the
+ * default release, deployed to the branch) points at branch
  * `branch` (its card's Neon target), starts there, and its tabs show the branch's
  * seeded data.
  */
@@ -1137,9 +1145,11 @@ function neonChecks(branch: string): [string, () => Promise<unknown>][] {
             : undefined;
         if (!env) {
           const fn = { vendor: "neon-function", connection: { kind: "function" } };
+          // The release's `unitycatalog` requires its `authz` (olai-pdp) as a function too;
+          // going onto Neon pins the default release, whose manifest it plans from.
           const created = await commands.stateCreateEnvironment(ws.id, NEON_ENV, {
-            modules: [UNITY_CATALOG_RS, HEADWATERS],
-            hosted: { [UNITY_CATALOG_RS]: fn, [HEADWATERS]: fn },
+            modules: [UNITY_CATALOG_RS, HEADWATERS, OLAI_PDP],
+            hosted: { [UNITY_CATALOG_RS]: fn, [HEADWATERS]: fn, [OLAI_PDP]: fn },
           });
           if (created.status === "error") throw new Error(stateErrorText(created.error));
           env = created.data;

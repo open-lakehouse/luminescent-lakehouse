@@ -32,8 +32,8 @@
 # OSS server. Its first Start mints the environment's key into the login keychain
 # (service `trestle`, account `<environment id>/UC_SERVER_KEK`), which the run leaves.
 #
-# SMOKE_NEON_BRANCH=<branch> also points `neon-demo` (Unity Catalog and headwaters as
-# Neon Functions) at that branch in its header, starts it, and checks that its Catalog
+# SMOKE_NEON_BRANCH=<branch> also points `neon-demo` (Unity Catalog, olai-pdp and
+# headwaters as Neon Functions, from the default release) at that branch in its header, starts it, and checks that its Catalog
 # and Lineage tabs show the branch's seeded data (`just desktop-demo-seed <branch>`).
 # Needs the Neon CLI, signed in, and Docker (the gateway runs locally), and
 # LUMINESCENT_SERVICE_TOKENS=unity-catalog=<API key> for the branch's Unity Catalog,

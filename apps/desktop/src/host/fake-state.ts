@@ -14,6 +14,7 @@ import type {
   LogEntry,
   LogMessage,
   NeonNeeds,
+  ReleaseInfo,
   RevisionInfo_Serialize as RevisionInfo,
   RunError,
   StateError,
@@ -34,7 +35,15 @@ interface Env {
   selection: Json;
   draftVersion: number;
   revisions: RevisionInfo[];
+  /** The release its draft pins, when one was picked (else the default, once on Neon). */
+  release?: string;
 }
+
+/** The release an environment on Neon is pinned to (shell-core's `DEFAULT_VERSION`). */
+export const FAKE_DEFAULT_RELEASE = "0.0.8";
+/** The releases the fake can fetch; any other fails as GitHub would. */
+const FAKE_RELEASES = ["0.0.7", "0.0.8"];
+const RELEASE_REPOSITORY = "open-lakehouse/luminescent-lakehouse";
 
 const NAME = /^[a-z][a-z0-9-]{0,30}$/;
 
@@ -62,6 +71,10 @@ export interface FakeState {
   stateRevisions(id: string): Promise<Result<RevisionInfo[]>>;
   stateRevision(id: string, number: number): Promise<Result<RevisionInfo | null>>;
   stateCommit(id: string, message?: string | null): Promise<Result<RevisionInfo>>;
+  /** The release the draft pins: the default once it runs anything on Neon. */
+  stateRelease(id: string): Promise<Result<ReleaseInfo | null>>;
+  /** Pin another release; only {@link FAKE_RELEASES} can be fetched. */
+  stateSetRelease(id: string, version: string): Promise<Result<EnvironmentDraft>>;
   /** Import an exported directory (only ones this fake exported exist). */
   stateImport(
     dir: string,
@@ -191,12 +204,22 @@ export function createFakeState(baseline: Json = { modules: [] }): FakeState {
   const notFound = <T>(what: string, key: string) =>
     err<T>({ kind: "notFound", message: `no ${what} \`${key}\`` });
 
+  const releaseOf = (env: Env): ReleaseInfo | null =>
+    env.release || functionModules(env.selection).length > 0
+      ? {
+          version: env.release ?? FAKE_DEFAULT_RELEASE,
+          repository: RELEASE_REPOSITORY,
+          fetched: true,
+        }
+      : null;
+
   const draft = (env: Env): EnvironmentDraft => ({
     id: env.id,
     name: env.name,
     head: env.revisions.at(-1)?.number ?? null,
     selection: env.selection,
     draftVersion: env.draftVersion,
+    release: releaseOf(env),
   });
 
   const createEnv = (workspace: string, name: string, selection: Json | null) => {
@@ -264,6 +287,26 @@ export function createFakeState(baseline: Json = { modules: [] }): FakeState {
       if (!envs.delete(envId)) return notFound("environment", envId);
       changed();
       return ok(null);
+    },
+    async stateRelease(envId) {
+      const env = envs.get(envId);
+      if (!env) return notFound("environment", envId);
+      return ok(releaseOf(env));
+    },
+    async stateSetRelease(envId, version) {
+      const env = envs.get(envId);
+      if (!env) return notFound("environment", envId);
+      const v = version.trim().replace(/^v/, "");
+      if (!FAKE_RELEASES.includes(v)) {
+        return err({
+          kind: "release",
+          message: `couldn't fetch release v${v}'s manifest from github.com/${RELEASE_REPOSITORY} (downloading SHA256SUMS: 404 Not Found). An environment on Neon plans from its release: check your connection, or choose another release in Configure → Neon`,
+        });
+      }
+      env.release = v;
+      env.draftVersion += 1;
+      changed();
+      return ok(draft(env));
     },
     async stateSetSelection(envId, selection, expected) {
       const env = envs.get(envId);

@@ -41,6 +41,13 @@ export const commands = {
 	 *  Versions cross as `u32` (specta exports no `u64`; they count edits).
 	 */
 	stateSetSelection: (id: string, selection: Json, expected: number) => typedError<number, StateError>(__TAURI_INVOKE("state_set_selection", { id, selection, expected })),
+	/**  The release the draft pins (`null`: none, it runs nothing on Neon yet). */
+	stateRelease: (id: string) => typedError<ReleaseInfo | null, StateError>(__TAURI_INVOKE("state_release", { id })),
+	/**
+	 *  Pin the draft's Neon Functions to release `version` and fetch its manifest
+	 *  (Configure → Neon); a `release` error, and nothing written, when it can't be fetched.
+	 */
+	stateSetRelease: (id: string, version: string) => typedError<EnvironmentDraft_Serialize, StateError>(__TAURI_INVOKE("state_set_release", { id, version })),
 	stateRenameEnvironment: (id: string, name: string) => typedError<null, StateError>(__TAURI_INVOKE("state_rename_environment", { id, name })),
 	stateRevisions: (id: string) => typedError<RevisionInfo_Serialize[], StateError>(__TAURI_INVOKE("state_revisions", { id })),
 	stateRevision: (id: string, number: number) => typedError<RevisionInfo_Serialize | null, StateError>(__TAURI_INVOKE("state_revision", { id, number })),
@@ -831,6 +838,11 @@ export type EnvironmentDraft_Deserialize = {
 	 *  since (by the CLI, another window, a colleague). A JS number: it counts edits.
 	 */
 	draftVersion: number,
+	/**
+	 *  The release its Neon Functions come from, when it pins one (an environment on
+	 *  Neon does).
+	 */
+	release?: ReleaseInfo | null,
 };
 
 /**  An environment and its draft selection. */
@@ -847,6 +859,11 @@ export type EnvironmentDraft_Serialize = {
 	 *  since (by the CLI, another window, a colleague). A JS number: it counts edits.
 	 */
 	draftVersion: number,
+	/**
+	 *  The release its Neon Functions come from, when it pins one (an environment on
+	 *  Neon does).
+	 */
+	release: ReleaseInfo | null,
 };
 
 /**  An environment's instances. */
@@ -1297,7 +1314,9 @@ export type Placement =
  *  Why planning failed: bad input, or the planner's own error (unknown, conflicting or
  *  cyclic modules, …), whose message the editor shows.
  */
-export type PlanError = { kind: "input"; message: string } | { kind: "plan"; message: string };
+export type PlanError = { kind: "input"; message: string } | { kind: "plan"; message: string } | 
+/**  The release an environment on Neon plans from couldn't be fetched. */
+{ kind: "release"; message: string };
 
 /**  An instance whose profile can't mint tokens, as the Doctor lists it. */
 export type ProfileProblem = {
@@ -1424,6 +1443,19 @@ export type ReconcileReport = {
 /**  The launch's reconcile finished ([`run_reconciled`] has its report). */
 export type Reconciled = {
 	report: ReconcileReport,
+};
+
+/**  The release a draft pins (`[context.neon_release]`). */
+export type ReleaseInfo = {
+	/**  Without a leading `v`. */
+	version: string,
+	/**  The GitHub repository (`owner/name`) whose release it is. */
+	repository: string,
+	/**
+	 *  The draft holds the release's manifest, so it plans from it (else the release
+	 *  couldn't be fetched yet).
+	 */
+	fetched: boolean,
 };
 
 /**  The status line and headers, sent to the UI before the body streams. */
@@ -1819,7 +1851,9 @@ export type StateError = { kind: "notFound"; message: string } | { kind: "duplic
  *  The draft was edited since it was read (by the CLI, another window, a
  *  colleague): nothing was written. Reload and edit again.
  */
-{ kind: "conflict"; message: string } | { kind: "store"; message: string };
+{ kind: "conflict"; message: string } | { kind: "store"; message: string } | 
+/**  The release an environment on Neon plans from couldn't be fetched. */
+{ kind: "release"; message: string };
 
 /**  Whether a text part is complete (the AI SDK's text `state`). */
 export type TextState = "streaming" | "done";

@@ -601,11 +601,8 @@ impl<E: ComposeEngine> Runner<E> {
         let revision = self.store.revision(env, revision)?;
         let catalog = revision_catalog(&revision);
         let plan = revision
-            .manifest()
             .plan(&catalog)
-            .map_err(|e| RunError::Other {
-                message: e.to_string(),
-            })?;
+            .map_err(|e| revision_plan_error(&revision, &catalog, e))?;
         Ok((plan, catalog))
     }
 
@@ -1325,6 +1322,8 @@ impl<E: ComposeEngine> Runner<E> {
             .revision(&instance.environment, instance.revision)?;
         let placement = self.runtime.placement(&instance.id)?;
         let mut manifest: EnvManifest = revision.manifest().clone();
+        // With the release manifest the revision plans from.
+        manifest.context = revision.plan_ctx();
         manifest.context.env_name = env_name.to_owned();
         placement.apply(&mut manifest.context);
         Ok((manifest, revision_catalog(&revision)))
@@ -1339,8 +1338,12 @@ impl<E: ComposeEngine> Runner<E> {
         env_name: &str,
     ) -> Result<(Option<String>, BTreeMap<String, String>)> {
         let (manifest, catalog) = self.placed_manifest(instance, env_name)?;
-        let Ok(plan) = manifest.plan(&catalog) else {
-            return Ok((None, BTreeMap::new()));
+        let plan = match manifest.plan(&catalog) {
+            Ok(plan) => plan,
+            Err(e) => {
+                tracing::warn!(instance = %instance.id.0, "the instance's revision doesn't plan: {e}");
+                return Ok((None, BTreeMap::new()));
+            }
         };
         let keys = ServiceKeys::new(&catalog, &plan.neon_requirements());
         let modules = plan
@@ -1381,8 +1384,12 @@ impl<E: ComposeEngine> Runner<E> {
         let instance = self.store.instance(&InstanceId(instance_id.to_owned()))?;
         let env = self.store.environment(&instance.environment)?;
         let (manifest, catalog) = self.placed_manifest(&instance, &env.name)?;
-        let Ok(plan) = manifest.plan(&catalog) else {
-            return Ok(Vec::new());
+        let plan = match manifest.plan(&catalog) {
+            Ok(plan) => plan,
+            Err(e) => {
+                tracing::warn!(instance = %instance.id.0, "the instance's revision doesn't plan: {e}");
+                return Ok(Vec::new());
+            }
         };
         let Some(origin) = plan.gateway_url() else {
             return Ok(Vec::new());
@@ -1538,6 +1545,26 @@ fn revision_catalog(revision: &Revision) -> Catalog {
     catalog
 }
 
+/// Why `revision` doesn't plan: the planner's message, and for a revision on Neon
+/// committed before revisions kept their release manifest, how to give it one.
+fn revision_plan_error(
+    revision: &olai_stack_state::Revision,
+    catalog: &Catalog,
+    e: olai_stack_topology::PlanError,
+) -> RunError {
+    let mut message = e.to_string();
+    if revision.release_manifest().is_none()
+        && crate::release::on_neon(&revision.manifest().selection, catalog)
+    {
+        message.push_str(
+            ". The revision runs on Neon but holds no release manifest (it was committed \
+             before revisions kept one): commit the environment again to plan it from its \
+             release",
+        );
+    }
+    RunError::Other { message }
+}
+
 #[cfg(test)]
 mod tests {
     use olai_stack_runtime::{FakeCall, FakeEngine};
@@ -1635,7 +1662,7 @@ mod tests {
     }
 
     /// The fixture with Neon: project `p`, whose default branch `main` runs the
-    /// `unitycatalog` and `headwaters` functions.
+    /// `unitycatalog`, `headwaters` and `authz` functions.
     fn neon_fixture() -> (Fixture, Arc<olai_stack_runtime::neon::FakeNeon>) {
         neon_fixture_with(Some("p"))
     }
@@ -1648,6 +1675,7 @@ mod tests {
         let fake = Arc::new(olai_stack_runtime::neon::FakeNeon::new("p"));
         fake.deploy_function("main", "unitycatalog");
         fake.deploy_function("main", "headwaters");
+        fake.deploy_function("main", "authz");
         let neon = Arc::new(NeonEnvironments::new(
             f.state.store(),
             fake.clone(),
@@ -1659,8 +1687,16 @@ mod tests {
         (Fixture { runner, ..f }, fake)
     }
 
-    /// `modules`, each of `functions` hosted as a Neon Function.
+    /// `modules`, each of `functions` hosted as a Neon Function. With a Unity Catalog
+    /// function comes olai-pdp's (`authz`), which the release's `unitycatalog` requires.
     fn on_neon(modules: &[&str], functions: &[&str]) -> crate::Json {
+        let uc = functions.iter().any(|m| m.starts_with("unity-catalog"));
+        let mut modules = modules.to_vec();
+        let mut functions = functions.to_vec();
+        if uc {
+            modules.push("olai-pdp");
+            functions.push("olai-pdp");
+        }
         let hosted: serde_json::Map<String, serde_json::Value> = functions
             .iter()
             .map(|m| {
@@ -1692,7 +1728,7 @@ mod tests {
         store.update_draft(&id, &draft).unwrap();
         f.state.commit(&f.dev).unwrap();
         let needs = f.runner.neon_needs(&f.dev).unwrap();
-        assert_eq!(needs.functions, ["unity-catalog"]);
+        assert_eq!(needs.functions, ["olai-pdp", "unity-catalog"]);
         let started = f
             .runner
             .start(
@@ -1708,8 +1744,8 @@ mod tests {
             .await
             .unwrap();
         let roots = f.runner.function_roots(&started.id).await.unwrap();
-        assert_eq!(roots.len(), 1, "{roots:?}");
-        assert_eq!(roots[0].module_id, "unity-catalog");
+        assert_eq!(roots.len(), 2, "{roots:?}");
+        assert_eq!(roots[1].module_id, "unity-catalog");
     }
 
     #[tokio::test]
@@ -2288,7 +2324,7 @@ mod tests {
         f.state.commit(&f.dev).unwrap();
         let needs = f.runner.neon_needs(&f.dev).unwrap();
         assert!(needs.needed);
-        assert_eq!(needs.functions, ["unity-catalog"]);
+        assert_eq!(needs.functions, ["olai-pdp", "unity-catalog"]);
         assert!(matches!(
             f.runner.start(&f.dev, false, None).await,
             Err(RunError::NeedsBranch { env, needs }) if env == "dev" && needs.contains("unity-catalog")
@@ -2334,7 +2370,10 @@ mod tests {
         let started = f.runner.start(&f.dev, false, Some(&choice)).await.unwrap();
         let branch = started.branch.clone().unwrap();
         assert_eq!(branch.name, "main");
-        assert_eq!(branch.functions, ["headwaters", "unity-catalog"]);
+        assert_eq!(
+            branch.functions,
+            ["olai-pdp", "headwaters", "unity-catalog"]
+        );
         // Nothing of the functions runs locally.
         let Some(FakeCall::Up { dir, .. }) = f.engine.calls().into_iter().next() else {
             panic!("no up");
@@ -2349,6 +2388,10 @@ mod tests {
                 ServiceRoot {
                     module_id: "headwaters".into(),
                     url: "https://br-main-headwaters.compute.fake.neon.tech/".into()
+                },
+                ServiceRoot {
+                    module_id: "olai-pdp".into(),
+                    url: "https://br-main-authz.compute.fake.neon.tech/".into()
                 },
                 ServiceRoot {
                     module_id: "unity-catalog".into(),
@@ -2421,7 +2464,7 @@ mod tests {
         assert!(made.is_owned());
         assert!(made.expires_at.is_some());
         let roots = f.runner.function_roots(&started.id).await.unwrap();
-        assert_eq!(roots.len(), 1);
+        assert_eq!(roots.len(), 2);
         assert!(roots[0].url.contains(&made.id), "{roots:?}");
     }
 
@@ -2486,7 +2529,10 @@ mod tests {
             .unwrap();
         assert_eq!(started.branch.unwrap().name, "main");
         let roots = f.runner.function_roots(&started.id).await.unwrap();
-        assert_eq!(roots[0].module_id, "unity-catalog");
+        assert!(
+            roots.iter().any(|r| r.module_id == "unity-catalog"),
+            "{roots:?}"
+        );
     }
 
     #[tokio::test]

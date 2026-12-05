@@ -12,7 +12,7 @@ use shell_core::instances::KEYCHAIN_SERVICE;
 use shell_core::models::{ModelsApplied, ModelsChoice, ModelsInfo};
 use shell_core::planner::{self, PlanError};
 use shell_core::state::{
-    EnvironmentDraft, Imported, RevisionInfo, SharedState, StateError, WATCH_INTERVAL,
+    EnvironmentDraft, Imported, ReleaseInfo, RevisionInfo, SharedState, StateError, WATCH_INTERVAL,
     WorkspaceInfo, WorkspaceSnapshot,
 };
 use shell_core::vars::{VarInput, VarTarget, VarsView};
@@ -321,6 +321,28 @@ pub async fn state_commit(
     with_store(&state, move |s| s.commit_with(&id, message.as_deref())).await
 }
 
+/// The release the draft pins (`null`: none, it runs nothing on Neon yet).
+#[tauri::command]
+#[specta::specta]
+pub async fn state_release(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Option<ReleaseInfo>, StateError> {
+    with_store(&state, move |s| s.release(&id)).await
+}
+
+/// Pin the draft's Neon Functions to release `version` and fetch its manifest
+/// (Configure → Neon); a `release` error, and nothing written, when it can't be fetched.
+#[tauri::command]
+#[specta::specta]
+pub async fn state_set_release(
+    state: State<'_, AppState>,
+    id: String,
+    version: String,
+) -> Result<EnvironmentDraft, StateError> {
+    with_store(&state, move |s| s.set_release(&id, &version)).await
+}
+
 /// The editor's `Planner.catalog()`.
 #[tauri::command]
 #[specta::specta]
@@ -334,12 +356,14 @@ pub async fn planner_catalog() -> Json {
 #[tauri::command]
 #[specta::specta]
 pub async fn planner_plan(
+    state: State<'_, AppState>,
     selection: Json,
     target: Option<String>,
     context: Option<Json>,
 ) -> Result<Json, PlanError> {
+    let store = state.store.clone().ok();
     tauri::async_runtime::spawn_blocking(move || {
-        planner::plan(selection, target.as_deref(), context)
+        planner::plan(selection, target.as_deref(), context, store.as_deref())
     })
     .await
     .map_err(|e| PlanError::Plan {
@@ -351,13 +375,21 @@ pub async fn planner_plan(
 #[tauri::command]
 #[specta::specta]
 pub async fn planner_bundle(
+    state: State<'_, AppState>,
     selection: Json,
     target: Option<String>,
     credentials: BTreeMap<String, String>,
     context: Option<Json>,
 ) -> Result<Json, PlanError> {
+    let store = state.store.clone().ok();
     tauri::async_runtime::spawn_blocking(move || {
-        planner::bundle(selection, target.as_deref(), credentials, context)
+        planner::bundle(
+            selection,
+            target.as_deref(),
+            credentials,
+            context,
+            store.as_deref(),
+        )
     })
     .await
     .map_err(|e| PlanError::Plan {
