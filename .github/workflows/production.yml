@@ -1,69 +1,149 @@
 name: production
 
-# Promotes a commit to the production Neon branch (the project default). Run it
-# from main; the `production` environment requires a reviewer's approval and
-# only admits main. Only a commit that deployed cleanly to staging is accepted,
-# so a rollback is this workflow with an earlier staged commit.
+# Deploys the release deploy.toml pins (`[release] version`) to the production
+# Neon branch (the project's default), the way any deploy repository deploys
+# one (docs/deployment.md): trestle's deploy action fetches the published
+# release from GitHub, checks every asset against its SHA256SUMS, and runs
+# `trestle deploy @default`. Nothing is built here. The `production`
+# environment requires a reviewer's approval and only admits main.
 #
-# deploy.yml calls it for each release (release-plz.toml), with the released
-# commit; a manual run promotes or rolls back by hand. Both wait for the same
-# approval.
+# It runs when a push to main changes the pin: the PR deploy.yml opens after
+# each release (promote), or one written by hand to an earlier release (a
+# rollback). A manual run redeploys the current pin. A release only publishes;
+# it never deploys production itself.
 
 on:
-  workflow_call:
-    inputs:
-      sha:
-        description: "Commit to deploy"
-        type: string
-        required: true
-    secrets:
-      NEON_API_KEY:
-        required: true
+  push:
+    branches: [main]
+    paths: [deploy.toml]
   workflow_dispatch:
-    inputs:
-      sha:
-        description: "Commit to deploy (default: the head of main)"
-        type: string
-        default: ""
 
 permissions: {}
 
 jobs:
-  staged:
-    name: staged on staging
+  # The pin, and whether to deploy it: on a push, only when `[release]
+  # version` changed (not for a comment or a branch rule). Only a published
+  # release whose commit deployed cleanly to staging is accepted, which every
+  # release is: release-plz only tags a commit that staged.
+  pin:
+    name: pin
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      contents: read
       deployments: read
     outputs:
-      sha: ${{ steps.check.outputs.sha }}
+      version: ${{ steps.pin.outputs.version }}
+      deploy: ${{ steps.pin.outputs.deploy }}
     steps:
-      - id: check
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Pin
+        id: pin
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          sha="${SHA:-$GITHUB_SHA}"
+          set -euo pipefail
+          pinned() { python3 -c 'import sys, tomllib; print(tomllib.load(sys.stdin.buffer)["release"]["version"])'; }
+          version="$(pinned < deploy.toml)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT" = push ] && [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
+            git fetch --quiet --depth=1 origin "$BEFORE"
+            previous="$(git show FETCH_HEAD:deploy.toml | pinned || true)"
+            if [ "$previous" = "$version" ]; then
+              echo "::notice title=production::deploy.toml still pins $version; nothing to deploy"
+              echo "deploy=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "→ the pin moved from ${previous:-none} to $version"
+          fi
+          tag="v$version"
+          draft="$(gh release view "$tag" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || true)"
+          if [ "$draft" != false ]; then
+            echo "::error::$tag is not a published release${draft:+ (it is a draft)}; pin a published one"
+            exit 1
+          fi
+          sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)"
           state=$(gh api "repos/$GITHUB_REPOSITORY/deployments?environment=staging&sha=$sha" \
             --jq '.[].id' | while read -r id; do
               gh api "repos/$GITHUB_REPOSITORY/deployments/$id/statuses" --jq '.[0].state'
             done | grep -m1 -x success || true)
           if [ "$state" != success ]; then
-            echo "::error::$sha has no successful staging deployment; let deploy.yml stage it first"
+            echo "::error::$tag ($sha) has no successful staging deployment"
             exit 1
           fi
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SHA: ${{ inputs.sha }}
+          echo "::notice title=production::deploying $tag ($sha), which staged cleanly"
+          echo "deploy=true" >> "$GITHUB_OUTPUT"
 
   production:
     name: production
-    needs: staged
-    uses: $/.github/workflows/neon-deploy.yml
+    needs: pin
+    if: needs.pin.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
-    with:
-      ref: ${{ needs.staged.outputs.sha }}
-      environment: production
-      allow-protected: true
-    secrets:
+    environment:
+      name: production
+      url: ${{ steps.health.outputs.url }}
+    # neon-deploy.yml's group for the default branch: one deploy at a time,
+    # never cancelled halfway through a migration.
+    concurrency:
+      group: neon-deploy-production
+      cancel-in-progress: false
+    env:
       NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+      NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.14
+
+      # As neon-deploy.yml: only the root package's dependencies (the Neon CLI,
+      # @neon/config), never with local registry proxy URLs in bun.lock.
+      - name: Install the deploy tooling
+        run: |
+          bun run scripts/strip-bun-lock-proxy.ts --check
+          bun install --frozen-lockfile --ignore-scripts --filter luminescent-lakehouse
+
+      # No branch: `@default`, the project's default branch, which deploy.toml
+      # marks protected. No release: deploy.toml's pin, from its GitHub
+      # release. Vending is off on production (release.ts), so neither the
+      # vending key nor the storage registration neon-deploy.yml does applies.
+      - name: Deploy
+        uses: open-lakehouse/trestle/deploy@074b3cd3e2c0f91a0751ec8906ba97aa2af284db # olai-trestle-v0.0.46
+        with:
+          trestle-version: "0.0.46"
+          install: "false"
+
+      # trestle checked each function's /health; this is the environment's URL.
+      # deploy.toml's functions: what this deployment ships, which main's
+      # release.ts (scripts/deployed.mjs) may already have moved past.
+      - name: Function URLs
+        id: health
+        run: |
+          set -euo pipefail
+          branch=$(bunx neon branches list --project-id "$NEON_PROJECT_ID" -o json |
+            jq -er '[.[] | select(.default)][0].name')
+          first=""
+          fns=$(python3 -c 'import tomllib; print("\n".join(tomllib.load(open("deploy.toml", "rb"))["functions"]))')
+          for fn in $fns; do
+            url=$(bunx neon functions get "$fn" --project-id "$NEON_PROJECT_ID" --branch "$branch" -o json |
+              jq -er '.invocation_url // .function.invocation_url')
+            echo "→ $fn: ${url%/}"
+            first="${first:-${url%/}}"
+          done
+          echo "url=$first" >> "$GITHUB_OUTPUT"
