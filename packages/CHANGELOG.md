@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.5](https://github.com/open-lakehouse/luminescent-lakehouse/compare/factory-v0.0.4...factory-v0.0.5) - 2026-12-05
+
+### Added
+
+- *(desktop)* [**breaking**] release the app with the environments as v* ([#332](https://github.com/open-lakehouse/luminescent-lakehouse/pull/332))
+
 ## [0.0.4](https://github.com/open-lakehouse/luminescent-lakehouse/compare/factory-v0.0.3...factory-v0.0.4) - 2026-12-01
 
 ### Added
