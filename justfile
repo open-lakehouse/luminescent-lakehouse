@@ -362,7 +362,7 @@ desktop-dev features="": _bun-install
     bun run --cwd apps/desktop tauri dev {{ if features == "" { "" } else { "--features " + quote(features) } }}
 
 # Ad-hoc signed (no Developer ID yet). macOS:
-# apps/desktop/target/release/bundle/macos/*.app; Linux: the bare binary
+# target/release/bundle/macos/*.app; Linux: the bare binary
 # (`desktop-bundle` builds the packages).
 #
 # build the desktop shell for release
@@ -372,7 +372,7 @@ desktop-build: _bun-install
 # What a desktop release ships for one target (desktop-release.yml builds each;
 # docs/desktop-release.md): macOS gets the .app (ad-hoc signed) and a .dmg,
 # Linux an AppImage and a .deb. They're copied to version-free names in
-# apps/desktop/target/release-assets/, so `releases/latest/download/<name>`
+# target/desktop-assets/, so `releases/latest/download/<name>`
 # links stay stable. `target` defaults to the host's, `version` to the app's
 # (crates/desktop-release, which release-plz bumps), which Tauri is given.
 #
@@ -392,8 +392,8 @@ desktop-bundle target="" version="": _bun-install
     arch="${target%%-*}"
     bun run --cwd apps/desktop tauri build --features query --target "$target" --bundles "$bundles" \
         --config "{\"version\": \"$version\"}"
-    bundle="apps/desktop/target/$target/release/bundle"
-    out=apps/desktop/target/release-assets
+    bundle="target/$target/release/bundle"
+    out=target/desktop-assets
     mkdir -p "$out"
     one() { # the one file a glob matches
         local files=($1)
@@ -420,11 +420,14 @@ desktop-check:
     bun run test
     # src-tauri embeds dist/ (tauri.conf.json `frontendDist`), so build it first.
     bun run build
-    cargo fmt --all --check
-    cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+    # The shell's two crates, members of the root workspace that its
+    # `--workspace` checks leave out (Tauri's system libraries, the UI's dist/).
+    crates=(-p luminescent-desktop -p shell-core)
+    cargo fmt "${crates[@]}" --check
+    cargo clippy --locked "${crates[@]}" --all-targets --all-features -- -D warnings
     # Without the query engine too: the build everyday work uses.
-    cargo clippy --locked --workspace --all-targets -- -D warnings
-    cargo test --locked --workspace --all-features
+    cargo clippy --locked "${crates[@]}" --all-targets -- -D warnings
+    cargo test --locked "${crates[@]}" --all-features
     git diff --exit-code -- src/host/bindings.ts || { echo "src/host/bindings.ts is stale: commit the regenerated file" >&2; exit 1; }
 
 # crates/omnigent-client: buf builds the hand-written omnigent.v1

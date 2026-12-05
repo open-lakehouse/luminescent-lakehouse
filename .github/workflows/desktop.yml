@@ -15,6 +15,9 @@ on:
     branches: [main]
     paths: &paths
       - apps/desktop/**
+      # The root workspace the shell's crates are members of, and its lock.
+      - Cargo.toml
+      - Cargo.lock
       # Omnigent's client, which the shell builds by path.
       - crates/omnigent-client/**
       # The reference factory the shell serves in-process, by path too, and the
@@ -91,7 +94,6 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: apps/desktop
           env-vars: ImageOS
           shared-key: desktop
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -109,8 +111,8 @@ jobs:
       - name: Install
         run: |
           bun run scripts/strip-bun-lock-proxy.ts --check
-          if grep -q '^\[\[patch.unused\]\]' apps/desktop/Cargo.lock; then
-            echo "apps/desktop/Cargo.lock was resolved under a local [patch]" >&2; exit 1
+          if grep -q '^\[\[patch.unused\]\]' Cargo.lock; then
+            echo "Cargo.lock was resolved under a local [patch]" >&2; exit 1
           fi
           bun install --frozen-lockfile --ignore-scripts
 
@@ -190,7 +192,6 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: apps/desktop
           env-vars: ImageOS
           shared-key: desktop
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -218,14 +219,14 @@ jobs:
 
       # The bundle itself, in the real WKWebView: IPC, CSP, the proxy.
       - name: Smoke test and e2e
-        run: just desktop-e2e "apps/desktop/target/release/bundle/macos/Luminescent Lakehouse.app/Contents/MacOS/luminescent-desktop"
+        run: just desktop-e2e "target/release/bundle/macos/Luminescent Lakehouse.app/Contents/MacOS/luminescent-desktop"
 
       - name: Zip the .app
-        working-directory: apps/desktop/target/release/bundle/macos
+        working-directory: target/release/bundle/macos
         run: ditto -c -k --keepParent "Luminescent Lakehouse.app" luminescent-lakehouse-macos.zip
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: luminescent-lakehouse-macos
-          path: apps/desktop/target/release/bundle/macos/luminescent-lakehouse-macos.zip
+          path: target/release/bundle/macos/luminescent-lakehouse-macos.zip
           retention-days: 14
