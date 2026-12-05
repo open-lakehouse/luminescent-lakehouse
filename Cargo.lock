@@ -6300,7 +6300,7 @@ dependencies = [
 [[package]]
 name = "olai-stack-host"
 version = "0.0.2"
-source = "git+https://github.com/open-lakehouse/trestle?rev=acfdf5a9c3493aea3ec6405ab5f261b69ed510df#acfdf5a9c3493aea3ec6405ab5f261b69ed510df"
+source = "git+https://github.com/open-lakehouse/trestle?rev=2994dec6822adc10329bafc5eb7f044c338eee54#2994dec6822adc10329bafc5eb7f044c338eee54"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -6327,7 +6327,7 @@ dependencies = [
 [[package]]
 name = "olai-stack-runtime"
 version = "0.0.23"
-source = "git+https://github.com/open-lakehouse/trestle?rev=acfdf5a9c3493aea3ec6405ab5f261b69ed510df#acfdf5a9c3493aea3ec6405ab5f261b69ed510df"
+source = "git+https://github.com/open-lakehouse/trestle?rev=2994dec6822adc10329bafc5eb7f044c338eee54#2994dec6822adc10329bafc5eb7f044c338eee54"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -6349,7 +6349,7 @@ dependencies = [
 [[package]]
 name = "olai-stack-state"
 version = "0.0.22"
-source = "git+https://github.com/open-lakehouse/trestle?rev=acfdf5a9c3493aea3ec6405ab5f261b69ed510df#acfdf5a9c3493aea3ec6405ab5f261b69ed510df"
+source = "git+https://github.com/open-lakehouse/trestle?rev=2994dec6822adc10329bafc5eb7f044c338eee54#2994dec6822adc10329bafc5eb7f044c338eee54"
 dependencies = [
  "dirs 5.0.1",
  "futures",
@@ -6368,7 +6368,7 @@ dependencies = [
 [[package]]
 name = "olai-stack-topology"
 version = "0.0.32"
-source = "git+https://github.com/open-lakehouse/trestle?rev=acfdf5a9c3493aea3ec6405ab5f261b69ed510df#acfdf5a9c3493aea3ec6405ab5f261b69ed510df"
+source = "git+https://github.com/open-lakehouse/trestle?rev=2994dec6822adc10329bafc5eb7f044c338eee54#2994dec6822adc10329bafc5eb7f044c338eee54"
 dependencies = [
  "minijinja",
  "schemars 1.2.3",
