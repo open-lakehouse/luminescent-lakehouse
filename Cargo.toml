@@ -16,7 +16,7 @@
 # (apps/desktop/crates/shell-core/build.rs, `just desktop-bundle`).
 [package]
 name = "luminescent-lakehouse"
-version = "0.0.8"
+version = "0.0.9"
 description = "Release placeholder for the deployed Neon Functions"
 publish = false
 # Not the repository README: a docs-only change releases nothing.
