@@ -26,7 +26,7 @@ The packages have a release-plz stream of their own:
   [`packages/CHANGELOG.md`](../../packages/CHANGELOG.md). The release PR is
   `chore(factory): release v<version>` on a `factory-release-plz-*` branch.
   The release starts as a draft and is never marked latest, since GitHub's
-  latest release belongs to the desktop. Commits that change the packages
+  latest release is the environments' and the desktop app's (`v*`). Commits that change the packages
   count toward a release, so scope them `factory` or `factory-ui`.
 - **The workflow** is
   [`factory-release.yml`](../../.github/workflows/factory-release.yml). On a

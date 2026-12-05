@@ -1,22 +1,31 @@
 name: desktop release
 
-# Releases of the desktop app (docs/desktop-release.md), a release-plz stream
-# apart from the environments' (release-plz-desktop.toml, on the same workspace).
-# On every push to main, release-plz tags `desktop-v<version>` and creates a
-# draft GitHub Release if the commit carries an untagged version (what merging
-# its release PR does), then opens or updates the desktop's release PR. A new
-# tag is built for every platform, smoke-tested, and published with its
-# packages, SHA256SUMS and build provenance as GitHub's "latest" release (the
-# environments' releases never are). Run it by hand with a tag to retry a
-# release that didn't publish. Pull requests that change the pipeline build
-# everything and publish nothing.
+# The desktop app's packages for a release (docs/desktop-release.md): built for
+# every platform, smoke-tested, and collected as the `desktop-release`
+# artifact. The app is released with the environments, as one `v<version>`
+# (release-plz.toml): deploy.yml calls this for each release, at the released
+# commit, and its publish job attaches the packages to the release with the
+# functions' assets, attests them and publishes the release as GitHub's
+# "latest". This workflow writes nothing itself.
+#
+# Pull requests that change the pipeline build everything at the current
+# version, and check what release-plz would put in each release PR; nothing is
+# published.
 #
 # Ad-hoc signed (no Apple Developer ID yet): a downloaded app needs "Open
 # Anyway" on its first launch (docs/desktop.md, "Install").
 
 on:
-  push:
-    branches: [main]
+  workflow_call:
+    inputs:
+      ref:
+        description: The released commit (its tag)
+        type: string
+        required: true
+      version:
+        description: The release's version, which Tauri is given
+        type: string
+        required: true
   pull_request:
     branches: [main]
     paths:
@@ -24,20 +33,13 @@ on:
       - .github/actions/pinned-toolchain/**
       - release.rs
       - release-plz.toml
-      - release-plz-desktop.toml
       - release-plz-factory.toml
-      - crates/desktop-release/**
       - apps/desktop/src-tauri/tauri.conf.json
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: "The desktop-v<version> tag whose draft release to build and publish"
-        required: true
+      - apps/desktop/crates/shell-core/build.rs
 
 concurrency:
-  # Pull requests: one dry run per branch. Pushes and retries: each run on its
-  # own; the release-plz jobs serialize themselves.
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.head_ref || github.run_id }}
+  # Pull requests: one dry run per branch. A release: its own run.
+  group: desktop-release-${{ github.event_name == 'pull_request' && github.head_ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}
@@ -47,89 +49,6 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
-  # A no-op unless the commit's desktop version (crates/desktop-release) has no
-  # `desktop-v<version>` tag yet.
-  release:
-    name: release
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: write # the tag and the draft GitHub Release
-    concurrency:
-      group: release-plz-desktop-release
-      cancel-in-progress: false
-    outputs:
-      tag: ${{ steps.released.outputs.tag }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0 # release-plz reads the tags and the history
-          persist-credentials: false
-
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
-        with:
-          toolchain: "1.99"
-
-      - name: Tag and draft the release
-        id: release
-        uses: release-plz/action@f67a7e724bdad4a0f6875f186060a0ca2770d76c # v0.5.147
-        with:
-          command: release
-          config: release-plz-desktop.toml
-          version: "0.4.3"
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      # `releases` lists what this run released ([] or empty when nothing).
-      - name: Released tag
-        id: released
-        env:
-          RELEASES: ${{ steps.release.outputs.releases }}
-        run: |
-          set -euo pipefail
-          tag="$(jq -r '[.[]? | select(.package_name == "luminescent-desktop-release")][0].tag // empty' <<< "${RELEASES:-[]}")"
-          if [ -n "$tag" ]; then
-            echo "::notice title=desktop release::released $tag; building it"
-          fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-
-  # After `release`, so the PR never proposes the version just tagged. Opened
-  # with GITHUB_TOKEN, so GitHub runs no workflows on it (as the environments'
-  # release PR); push an empty commit to its branch to run CI anyway.
-  release-pr:
-    name: release PR
-    needs: release
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: write # the desktop-release-plz-* branch
-      pull-requests: write # the release PR
-    concurrency:
-      group: release-plz-desktop-pr
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
-        with:
-          toolchain: "1.99"
-
-      - name: Open or update the release PR
-        uses: release-plz/action@f67a7e724bdad4a0f6875f186060a0ca2770d76c # v0.5.147
-        with:
-          command: release-pr
-          config: release-plz-desktop.toml
-          version: "0.4.3"
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  # A pull request's check of both release-plz streams against crates.io (the
-  # local proxy hides fresh releases, so this can't run locally): what each
-  # would put in its release PR now. Changes nothing.
   release-plz-check:
     name: release-plz (${{ matrix.config }})
     if: github.event_name == 'pull_request'
@@ -140,7 +59,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        config: [release-plz.toml, release-plz-desktop.toml, release-plz-factory.toml]
+        config: [release-plz.toml, release-plz-factory.toml]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -168,21 +87,16 @@ jobs:
           git status --short
           git diff -- '*.toml' '*CHANGELOG.md'
 
-  # What to build, and whether to publish it: the tag `release` created, the
-  # tag a retry names, or (on a pull request) the current version, unpublished.
+  # What to build: the release deploy.yml names, or on a pull request this
+  # commit at the root placeholder's version.
   plan:
     name: plan
-    needs: release
-    if: always() && (needs.release.result == 'success' || needs.release.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
     outputs:
-      build: ${{ steps.plan.outputs.build }}
-      publish: ${{ steps.plan.outputs.publish }}
       ref: ${{ steps.plan.outputs.ref }}
-      tag: ${{ steps.plan.outputs.tag }}
       version: ${{ steps.plan.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -192,37 +106,25 @@ jobs:
       - name: Plan
         id: plan
         env:
-          EVENT: ${{ github.event_name }}
-          RELEASED: ${{ needs.release.outputs.tag }}
-          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_REF: ${{ inputs.ref }}
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          case "$EVENT" in
-          push) tag="$RELEASED" publish=true ;;
-          workflow_dispatch) tag="$INPUT_TAG" publish=true ;;
-          *) tag="" publish=false ;;
-          esac
-          if [ -n "$tag" ]; then
-            [[ "$tag" == desktop-v* ]] || { echo "not a desktop tag: $tag" >&2; exit 1; }
-            version="${tag#desktop-v}" ref="$tag" build=true
-          elif [ "$EVENT" = pull_request ]; then
-            version="$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/desktop-release/Cargo.toml | head -1)"
-            ref="$GITHUB_SHA" build=true
+          if [ -n "$INPUT_VERSION" ]; then
+            ref="$INPUT_REF" version="$INPUT_VERSION"
           else
-            version="" ref="" build=false
+            ref="$GITHUB_SHA"
+            version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
           fi
+          echo "→ building $ref as $version"
           {
-            echo "build=$build"
-            echo "publish=$publish"
             echo "ref=$ref"
-            echo "tag=$tag"
             echo "version=$version"
           } >> "$GITHUB_OUTPUT"
 
   build:
     name: build (${{ matrix.target }})
     needs: plan
-    if: always() && needs.plan.outputs.build == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     permissions:
@@ -326,12 +228,13 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-  # Every target's packages and SHA256SUMS, as one artifact: what `publish`
-  # releases, and what a pull request's dry run can be checked against.
+  # Every target's packages, as one artifact (`desktop-release`): what
+  # deploy.yml's publish attaches to the release, with one SHA256SUMS over all
+  # of the release's assets, and what a pull request's dry run can be checked
+  # against.
   assets:
     name: assets
-    needs: [plan, build]
-    if: always() && needs.build.result == 'success'
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -343,7 +246,7 @@ jobs:
           path: assets
           merge-multiple: true
 
-      - name: SHA256SUMS
+      - name: Check
         working-directory: assets
         run: |
           set -euo pipefail
@@ -358,8 +261,10 @@ jobs:
           for f in "${expected[@]}"; do
             [ -f "$f" ] || { echo "missing $f" >&2; exit 1; }
           done
-          sha256sum "${expected[@]}" > SHA256SUMS
-          cat SHA256SUMS
+          for f in *; do
+            [[ " ${expected[*]} " == *" $f "* ]] || { echo "unexpected asset $f" >&2; exit 1; }
+          done
+          sha256sum "${expected[@]}"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -367,41 +272,3 @@ jobs:
           path: assets/*
           retention-days: 7
           if-no-files-found: error
-
-  # The only job that can write the release: build provenance for every asset,
-  # the assets on release-plz's draft, and only then publishing it as "latest",
-  # so the release is never public without them.
-  publish:
-    name: publish
-    needs: [plan, assets]
-    if: always() && needs.assets.result == 'success' && needs.plan.outputs.publish == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: write # the GitHub Release
-      id-token: write # OIDC for the attestations
-      attestations: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: desktop-release
-          path: assets
-
-      - uses: actions/attest-build-provenance@0f67c3f4856b2e3261c31976d6725780e5e4c373 # v4.1.1
-        with:
-          subject-path: assets/*
-
-      - name: Publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.plan.outputs.tag }}
-        run: |
-          set -euo pipefail
-          draft="$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)"
-          if [ "$draft" != true ]; then
-            echo "$TAG is already published; its assets can't change" >&2
-            exit 1
-          fi
-          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" assets/* --clobber
-          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --latest
-          echo "::notice title=desktop release::published $TAG"

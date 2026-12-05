@@ -65,22 +65,30 @@ Auth change, and no second `neon deploy` for a function URL.
 
 ## Releases
 
-A release is a version of what is deployed: the functions, their migrations,
-`release.ts` and the web app's pages. [release-plz](https://release-plz.dev)
-([`release-plz.toml`](../release-plz.toml)) versions it through
-`luminescent-lakehouse`, a placeholder package in the root
-[`Cargo.toml`](../Cargo.toml) whose `include` lists the files no crate owns.
-Commits to those files or to the four crates count toward the next release.
-Commits that touch only `apps/desktop`, the docs or the workflows don't count.
+A release is a version of what is deployed and of the desktop app, released
+together: the functions, their migrations, `release.ts`, the web app's pages
+and the app ([desktop-release.md](desktop-release.md#3-release-pipeline)).
+[release-plz](https://release-plz.dev) ([`release-plz.toml`](../release-plz.toml))
+versions it through `luminescent-lakehouse`, a placeholder package in the root
+[`Cargo.toml`](../Cargo.toml) whose `include` lists the files no crate owns
+(the app's UI among them). Commits to those files or to the crates its
+`changelog_include` names (the functions', the CLI's, the app's) count toward
+the next release. Commits that touch only the docs, the workflows or
+`deploy.toml` don't count.
 
 On each push to `main`, [`deploy.yml`](../.github/workflows/deploy.yml) runs:
 
 1. **staging**, as above;
 2. **release**: if the commit's version has no `v<version>` tag yet, release-plz
-   tags it and creates the GitHub Release from [`CHANGELOG.md`](../CHANGELOG.md).
-   Otherwise this step does nothing. Only a commit that staged gets tagged;
-3. **cli** and **release assets**, only for a release: the release's assets
-   ([Release assets](#release-assets));
+   tags it and creates the GitHub Release from [`CHANGELOG.md`](../CHANGELOG.md),
+   as a draft. Otherwise this step does nothing. Only a commit that staged gets
+   tagged;
+3. **cli**, **release assets** and **desktop**, only for a release: the
+   release's assets ([Release assets](#release-assets)), the app's packages
+   ([`desktop-release.yml`](../.github/workflows/desktop-release.yml)), then
+   **publish**: one `SHA256SUMS` over all of them, attestations, the upload,
+   and the release published as GitHub's "latest". To retry a failed publish,
+   re-run the run's failed jobs;
 4. **promote PR**, only for a release: the `chore: deploy v<version> to
    production` PR (branch `deploy-production`), which sets `deploy.toml`'s
    `[release] version` to the new release
@@ -95,8 +103,9 @@ On each push to `main`, [`deploy.yml`](../.github/workflows/deploy.yml) runs:
 A release only publishes: it never deploys production. Shipping to production
 means merging the release PR, then the promote PR, and approving the production
 run. The conventional commit types set the version bump, and release
-notes skip `chore`, `ci` and `test` commits. Service releases are never marked as
-GitHub's "latest" release, which is kept for the desktop app's updater.
+notes skip `chore`, `ci` and `test` commits. Every release is GitHub's "latest",
+which the desktop app's updater will read; the factory's `factory-v*` releases
+never are.
 
 If staging fails, nothing is tagged. Fix it and push again, and the release goes
 out with that push.
@@ -106,7 +115,7 @@ out with that push.
 Each release carries what it takes to deploy it without building anything,
 from another repository and another Neon account
 ([#108](https://github.com/open-lakehouse/luminescent-lakehouse/issues/108)). `deploy.yml`'s
-`assets` job attaches them after tagging:
+`publish` job attaches them after tagging, with the desktop app's packages:
 
 | Asset | What |
 |---|---|
@@ -114,6 +123,7 @@ from another repository and another Neon account
 | `luminescent-<version>-<target>.tar.gz` | The programs the release's deploy steps run: `luminescent-migrate` (a service's migrations, `luminescent migrate-service`) and `luminescent-admin` (the `authz` data, `luminescent admin`, [auth.md](auth.md)), for `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` (glibc 2.28 or newer) and `aarch64-apple-darwin`. The migrations are embedded, so they apply the schema the release's functions check. `luminescent --version` names the release (`v<version>`) |
 | `luminescent-web-<version>.tar.gz` | The self-hostable auth pages ([web.md](web.md#self-hosting)) |
 | `manifest.json` | Per function: its asset and sha256, `env`, secrets (and `optionalSecrets`, those it runs without), database, whether it migrates, OAuth resource, `callers` (how it authenticates them), the `schemas` it reads, triggers and `requires` (the functions it doesn't work without); the release's deploy `steps`; its sign-in pages and CLI client (`auth`); the CLI tarballs by target; the web tarball; the upstream pins and the commit |
+| `luminescent-desktop-*` | The desktop app's packages: `.dmg` for macOS, AppImage and `.deb` for Linux ([desktop-release.md](desktop-release.md#3-release-pipeline)) |
 | `SHA256SUMS` | All of the above, for `sha256sum -c` |
 
 Every asset has a build provenance attestation:

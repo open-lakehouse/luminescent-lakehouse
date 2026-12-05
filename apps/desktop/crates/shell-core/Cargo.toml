@@ -12,6 +12,10 @@ rust-version.workspace = true
 # `specta::Type` on the DTOs the shell's commands return, for the generated bindings.
 specta = ["dep:specta", "dep:specta-typescript"]
 
+# The release this app ships with, from the root placeholder (build.rs).
+[build-dependencies]
+toml = { version = "1", default-features = false, features = ["parse", "display", "serde", "std"] }
+
 [dependencies]
 async-trait = { workspace = true }
 axum = { workspace = true }

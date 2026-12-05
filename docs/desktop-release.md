@@ -4,8 +4,9 @@ How `apps/desktop` is published: a download from the GitHub Release now, and
 the plan for one-step installs (Homebrew) and in-place updates. Every artifact
 can be verified. [desktop.md](desktop.md) covers the app itself.
 
-**Built:** the release stream and its packages for macOS (Apple Silicon and
-Intel) and Linux (x86_64 and arm64), ad-hoc signed (sections 3 and 4). They
+**Built:** the app's packages for macOS (Apple Silicon and Intel) and Linux
+(x86_64 and arm64), ad-hoc signed, released with the environments as one
+`v<version>` (sections 3 and 4). They
 ship under the current name, "Luminescent Lakehouse" (`luminescent-desktop`).
 **Not yet:** the updater (section 2) and the Homebrew cask (section 5). Both
 wait on the app's name, because the name ends up in places that can't change
@@ -72,9 +73,11 @@ with the asset names in `just desktop-bundle` and `desktop-release.yml`.
   `plugins.updater.endpoints: ["https://github.com/open-lakehouse/luminescent-lakehouse/releases/latest/download/latest.json"]`.
   The bundle targets and the minimum macOS are already there, and the version
   comes from the release (section 3).
-- **"latest" belongs to the app.** The endpoint resolves through GitHub's latest
-  release. The environment releases are never marked latest (`git_release_latest = false`,
-  see [deployment.md](deployment.md), from #64). Every desktop release is marked latest.
+- **"latest" is the app's release.** The endpoint resolves through GitHub's
+  latest release. The app is released with the environments, and every `v*`
+  release is marked latest (`git_release_latest = true` in
+  [`release-plz.toml`](../release-plz.toml)); the factory's `factory-v*`
+  releases never are.
 - **UI.** Check at launch and every 6 hours. When there's an update, a `sonner`
   toast says "Version X is available · Restart to update", and there's a manual
   "Check for updates" entry too. Nothing installs until the user clicks. Running
@@ -93,56 +96,66 @@ instead).
 
 ## 3. Release pipeline
 
-The desktop app has its own release stream next to the environments' one
-([deployment.md](deployment.md)), so a service change never ships an app update
-and an app change never deploys production. The factory's npm packages have a third
-([factory/packages.md](factory/packages.md)).
+The app is released with the environments: one version, one tag
+(`v<version>`), one [`CHANGELOG.md`](../CHANGELOG.md) section and one GitHub
+Release, which carries the functions' assets ([deployment.md](deployment.md#release-assets))
+and the app's packages. The app plans Neon environments from the release it
+ships with, so the two are always known to work together. A release only
+publishes: production deploys the release `deploy.toml` pins
+([deployment.md](deployment.md#promoting-to-production)), so an app-only
+release costs production nothing. The factory's npm packages keep a stream of
+their own ([factory/packages.md](factory/packages.md)). The app's releases
+before that, `desktop-v0.0.1` and `desktop-v0.0.2`, stay as they are; their
+notes are at the end of `CHANGELOG.md`.
 
-- **release-plz**, on the root workspace, with a config of its own:
-  [`release-plz-desktop.toml`](../release-plz-desktop.toml) releases only
-  `luminescent-desktop-release`, and [`release-plz.toml`](../release-plz.toml)
-  (the environments') leaves it out; every other package is `release = false`
-  in the desktop's file. Tags are `desktop-v{{ version }}`, the changelog is
-  [`apps/desktop/CHANGELOG.md`](../apps/desktop/CHANGELOG.md), the release PR
-  is `chore(desktop): release v{{ version }}` on `desktop-release-plz-*`
-  branches (not `release-plz-*`, which the environments' release PR job takes
-  as its own), and the release is a draft (`git_release_draft`) marked latest.
-  The first version is `0.0.1`.
-- **The placeholder**, [`crates/desktop-release`](../crates/desktop-release/Cargo.toml):
-  release-plz decides a package changed from the files `cargo package --list`
-  reports and their contents, at each commit it walks. The app is a Cargo
-  workspace of its own (`apps/desktop`), and release-plz can't release from a
-  nested workspace: its `git_only` mode opens the git repository at the
-  workspace's directory (libgit2's `Repository::open`, as of 0.4.3), which
-  isn't the repository's root. Nor can a crate's `include` name files outside its
-  directory (Cargo drops `../` patterns). So the placeholder's `app/` mirrors
-  what the app is built from with relative symlinks, which Cargo follows: the
-  UI, the Tauri crate, shell-core, the workspace's manifest and lock, and the
-  root crates and packages the app builds by path (omnigent-client, the factory).
-  Linked manifests are named `Cargo.toml.link`, because Cargo leaves out a
-  directory that holds a `Cargo.toml`; only tracked sources are linked, because
-  Cargo walks a linked directory on disk, ignored files included. Add a link
-  when the app starts building from somewhere new.
-- **The version** is the placeholder's. Tauri gets it at build time
-  (`just desktop-bundle <target> <version>`, `--config`); `src-tauri`'s own
-  version and `tauri.conf.json` don't set it.
-- **`desktop-release.yml`**, least privilege throughout:
-  1. **release** and **release PR** (on pushes to main): release-plz tags the
-     commit and creates the draft release when it carries an untagged version
-     (merging the release PR), then opens or updates the release PR. **plan**
-     picks what to build: the new tag, the tag a manual run names, or on a pull
-     request the current version, unpublished.
-  2. **build**, a matrix with `contents: read` only: `macos-15`
-     (`aarch64-apple-darwin`), `macos-15-intel` (`x86_64-apple-darwin`),
-     `ubuntu-22.04` and `ubuntu-22.04-arm` (22.04 gives the AppImage an older
-     glibc floor). Each runs `just desktop-bundle <target>` (`tauri build
-     --features query --target … --bundles …`), then the smoke test against
-     the packaged app: the `.app`'s binary, or the AppImage (extracted, so no
-     FUSE). Not `tauri-action`: it wants a write token in the job that runs
-     every dependency's build script.
-  3. **assets** (`contents: read`) collects the packages under version-free
-     names, so `releases/latest/download/<name>` links stay stable, and writes
-     `SHA256SUMS`:
+- **release-plz** ([`release-plz.toml`](../release-plz.toml)) versions the
+  release through `luminescent-lakehouse`, the root `Cargo.toml`'s placeholder.
+  The app counts like every other part of a release: its UI is in the
+  placeholder's `include` (`apps/desktop/**`), and its crates, `src-tauri`
+  (`luminescent-desktop`) and `crates/shell-core`, are members of the root
+  Cargo workspace, in the placeholder's `changelog_include`. Cargo leaves a
+  directory with its own `Cargo.toml` out of a package, so the app's crates
+  count through `changelog_include`, and the app has no Cargo workspace of its
+  own any more (which is what kept release-plz from seeing it before, and
+  made both `desktop-v*` releases hand-made PRs). The release is a draft
+  (`git_release_draft`) until every asset is on it, then marked latest.
+- **The version** is the placeholder's. `just desktop-bundle <target>
+  <version>` gives it to Tauri (`--config`; it defaults to the placeholder's),
+  so `src-tauri`'s own version and `tauri.conf.json` don't set it. shell-core's
+  `build.rs` reads it too: `release::DEFAULT_VERSION`, the release a new Neon
+  environment is pinned to, is the app's own version, and needs no bump after
+  a release.
+- **[`deploy.yml`](../.github/workflows/deploy.yml)**, least privilege
+  throughout, for each release (merging the release PR):
+  1. **release**: release-plz tags the commit once it staged and creates the
+     draft release.
+  2. **release assets** and **desktop**, in parallel, read-only: the
+     functions' assets (an `env-release` artifact) and the app's packages from
+     [`desktop-release.yml`](../.github/workflows/desktop-release.yml) (a
+     `desktop-release` artifact), both built from the released commit.
+  3. **publish**, the only job with `contents: write`, `id-token: write` and
+     `attestations: write`: one `SHA256SUMS` over every asset, a build
+     provenance attestation for each (`actions/attest-build-provenance`), the
+     assets on the draft, and only then the release published as GitHub's
+     "latest" (`gh release edit --draft=false --latest`), so it is never
+     public without them. The tag exists from the release job on. To retry a
+     release whose publish failed, re-run that run's failed jobs.
+  4. **promote PR**: the PR that pins the release in `deploy.toml`.
+- **[`desktop-release.yml`](../.github/workflows/desktop-release.yml)**, a
+  reusable workflow with `contents: read` only:
+  1. **plan**: the commit and version deploy.yml passes, or on a pull request
+     this commit at the placeholder's version.
+  2. **build**, a matrix: `macos-15` (`aarch64-apple-darwin`),
+     `macos-15-intel` (`x86_64-apple-darwin`), `ubuntu-22.04` and
+     `ubuntu-22.04-arm` (22.04 gives the AppImage an older glibc floor). Each
+     runs `just desktop-bundle <target>` (`tauri build --features query
+     --target … --bundles …`), then the smoke test against the packaged app:
+     the `.app`'s binary, or the AppImage (extracted, so no FUSE). Not
+     `tauri-action`: it wants a write token in the job that runs every
+     dependency's build script.
+  3. **assets** collects the packages under version-free names, so
+     `releases/latest/download/<name>` links stay stable, and checks that they
+     are all there and nothing else is:
 
      | Asset | Platform |
      |---|---|
@@ -150,19 +163,12 @@ and an app change never deploys production. The factory's npm packages have a th
      | `luminescent-desktop-macos-x86_64.dmg` | macOS, Intel |
      | `luminescent-desktop-linux-{x86_64,aarch64}.AppImage` | Linux, any distribution |
      | `luminescent-desktop-linux-{x86_64,aarch64}.deb` | Debian, Ubuntu |
-     | `SHA256SUMS` | |
 
-  4. **publish**, the only job with `contents: write`, `id-token: write` and
-     `attestations: write`, and only for a release: it attests every asset
-     (`actions/attest-build-provenance`), uploads the assets to release-plz's
-     draft, and only then publishes it as GitHub's "latest"
-     (`gh release edit --draft=false --latest`), so the release is never
-     public without them. The tag exists from the release job on.
-- **Dry runs:** a pull request that changes the workflow, either release-plz
-  config or the placeholder runs `release-plz update` with each config
-  (against crates.io, printing what its release PR would hold), and every build
-  job; nothing publishes. To retry a release whose publish failed, run the
-  workflow by hand with its tag.
+     The release's `SHA256SUMS` lists them with the functions' assets.
+- **Dry runs:** a pull request that changes `desktop-release.yml`, either
+  release-plz config or shell-core's `build.rs` runs `release-plz update` with
+  each config (against crates.io, printing what its release PR would hold) and
+  every build job; nothing publishes.
 - **Repository settings:** turn on immutable releases, so a published
   release's assets and tag can't change (the assets are uploaded before
   publishing, which immutability allows).
@@ -178,7 +184,7 @@ signing key), and publish writes `latest.json` with a small Bun script
 date, the notes, and for each `{darwin,linux}-{aarch64,x86_64}` the URL and
 the signature inline, all platforms complete because the updater validates
 the whole file. An SBOM (`actions/attest-sbom`, CycloneDX) can come with it.
-The **homebrew** job (section 5) follows publish.
+The **homebrew** job (section 5) follows publish, in deploy.yml.
 
 ## 4. macOS signing
 
@@ -219,7 +225,7 @@ same way: never hand-edited.
   `depends_on macos:` matching `minimumSystemVersion`, and a `zap` for the app's
   Application Support, Caches and Preferences under
   `org.openlakehouse.luminescent`.
-- The `homebrew` job in `desktop-release.yml` mints a token for the existing tap
+- The `homebrew` job in `deploy.yml`, after publish, mints a token for the existing tap
   App (`HOMEBREW_TAP_APP_ID`, `HOMEBREW_TAP_APP_PRIVATE_KEY`, scoped to
   `homebrew-tap`) and proposes the cask as a PR through the Contents API, as
   trestle's `bump-homebrew` does. The tap's README gets a Casks table.

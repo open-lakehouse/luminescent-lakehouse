@@ -13,8 +13,9 @@ comes later.
 ## Install
 
 Download the app from the [latest release](https://github.com/open-lakehouse/luminescent-lakehouse/releases/latest)
-(`desktop-v<version>`; [desktop-release.md](desktop-release.md) covers how
-releases are made):
+(`v<version>`, released with the environments; [desktop-release.md](desktop-release.md)
+covers how releases are made, and the app's earlier releases are
+`desktop-v<version>`):
 
 | Platform | Asset |
 |---|---|
@@ -593,8 +594,8 @@ prod environment can run side by side on different branches or projects.
   resources, and a function that doesn't authenticate its callers itself (Unity
   Catalog, headwaters) runs only from a release whose manifest says how its
   callers authenticate. So a draft that goes onto Neon is pinned to the default release
-  (`[context.neon_release]`, shell-core's `release::DEFAULT_VERSION`, bumped with
-  each `v*` release) of trestle's default repository, and the store fetches its
+  (`[context.neon_release]`, shell-core's `release::DEFAULT_VERSION`: the release
+  the app ships with, its own version) of trestle's default repository, and the store fetches its
   `manifest.json` from the GitHub release, checked against its `SHA256SUMS`
   (olai-stack-host's release source), into the draft. Commits carry it into the
   revision, so a revision plans offline. Configure's Neon branch shows the release

@@ -2,8 +2,8 @@
 # and @open-lakehouse/factory-ui (docs/factory/packages.md). release-plz only
 # understands Cargo packages, decides a package changed from the files `cargo
 # package --list` reports, and in `git_only` mode walks only the history under the
-# package's own directory. So this placeholder sits in packages/ itself (symlinks,
-# as crates/desktop-release uses, hide the changes from that walk) and `include`s
+# package's own directory. So this placeholder sits in packages/ itself (symlinks
+# from elsewhere would hide the changes from that walk) and `include`s
 # what the two tarballs are built from. Plan review's view
 # (factory-plan-review) ships inside workgraph-mcp instead, so it isn't here.
 #
