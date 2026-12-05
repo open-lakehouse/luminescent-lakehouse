@@ -51,7 +51,8 @@ if [[ -z "$binary" ]]; then
     # `custom-protocol` serves dist/ from the binary, as `tauri build` does;
     # without it a debug build loads the dev server URL.
     cargo build -p luminescent-desktop --features tauri/custom-protocol,query
-    binary=target/debug/luminescent-desktop
+    # The root workspace's target/: the shell is one of its members.
+    binary=../../target/debug/luminescent-desktop
 fi
 
 port_file="$(mktemp)"

@@ -44,9 +44,9 @@ models. Its Doctor (Settings → Doctor) checks them.
 ## Layout
 
 ```
-apps/desktop/
-  Cargo.toml, Cargo.lock   its own Cargo workspace (members below), apart from the
-                           root's Neon Function workspace and its size gate
+apps/desktop/              its crates (below) are root Cargo workspace members, on
+                           the root Cargo.lock; the root's checks leave them out,
+                           and `just desktop-check` builds them
   package.json             a member of the root Bun workspace (root bun.lock)
   src/
     main.ts                registers the host, then imports the UI
@@ -801,7 +801,7 @@ editor, turn the feature on for rust-analyzer (`rust-analyzer.cargo.features =
   editor. Both run against the current environment, which is the instance the
   Apps view selected.
 
-hydrofoil is unpublished, so `apps/desktop/Cargo.toml` pins it by `rev`, a full
+hydrofoil is unpublished, so the root `Cargo.toml` pins it by `rev`, a full
 SHA on its `main`. Its own git pin comes along: the roeap/delta-rs fork
 (deltalake-core); breakwater, datafusion-openlineage and mangrove's crates come
 from crates.io. To move it, set the `rev`, then let any Cargo command (`cargo
@@ -817,9 +817,8 @@ which brotli 9.1 (through tauri-utils) can't use, so the lock holds brotli
 
 `crates/omnigent-client` (in the root workspace) is the Rust client of
 [Omnigent](https://github.com/omnigent-ai/omnigent)'s REST API, pinned to
-v0.23.0. It is the one Omnigent client, shared by the desktop, which builds it
-by path from its own workspace, and the agentic factory
-([docs/factory](factory/README.md)), whose crates are in the same root
+v0.23.0. It is the one Omnigent client, shared by the desktop and the agentic
+factory ([docs/factory](factory/README.md)), whose crates are all in the root
 workspace. The factory reuses it for its Omnigent driver, which the reconciler
 brings; the factory crates don't depend on it yet.
 It is unpublished (`publish = false`) and released with nothing. The pin
@@ -1231,7 +1230,7 @@ Before the demo, on the machine that runs it:
 4. `just desktop-demo-seed demo` seeds it. A rerun reports `exists` for
    everything.
 5. `just desktop-build`, then `SMOKE_NEON_BRANCH=demo just desktop-smoke
-   "apps/desktop/target/release/bundle/macos/Luminescent Lakehouse.app/Contents/MacOS/luminescent-desktop"`
+   "target/release/bundle/macos/Luminescent Lakehouse.app/Contents/MacOS/luminescent-desktop"`
    passes. The first calls wake the functions (about 2 s on a cold start), so
    run it shortly before the demo.
 6. Open the `.app` from the Finder once (right-click → Open: it is ad-hoc signed, not notarized).
@@ -1484,7 +1483,7 @@ just desktop-e2e [binary]    # smoke test, then Playwright WebKit
 
 Tests, from fastest:
 
-- `cargo test` in `apps/desktop`: the doctor against canned `docker` output
+- `cargo test -p shell-core -p luminescent-desktop`: the doctor against canned `docker` output
   (Docker Desktop, OrbStack, Colima, a stopped daemon, missing tools), the
   proxy's path handling and streaming against a local server, the bindings.
 - `bun test`: the fetch adapter on mocked IPC, the views on fakes.

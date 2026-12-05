@@ -66,8 +66,10 @@ jobs:
           shared-key: dev
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
+      # Not the desktop shell's crates: they need Tauri's system libraries and
+      # the UI's dist/, and desktop.yml checks them (`just desktop-check`).
       - name: Clippy
-        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked --workspace --exclude luminescent-desktop --exclude shell-core --all-targets --all-features -- -D warnings
 
   # Each function's handler end to end on the host: the debug addon behind the
   # real fetch handler, under `node --test`. Postgres-backed functions get a
