@@ -23,7 +23,7 @@ on:
       - justfile
       - .github/workflows/factory.yml
       - .github/workflows/factory-release.yml
-      - release-plz-factory.toml
+      - release-plz.toml
   pull_request:
     branches: [main]
     paths: *paths

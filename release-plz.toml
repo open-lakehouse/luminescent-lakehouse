@@ -1,8 +1,17 @@
-# release-plz (https://release-plz.dev, not Google's release-please): releases
-# of the deployed environments and the desktop app, one version for both. On
-# every push to main, deploy.yml opens or updates one release PR that bumps
-# `luminescent-lakehouse` (the placeholder package in the root Cargo.toml) and
-# its CHANGELOG.md from the conventional commits since the last release.
+# release-plz (https://release-plz.dev, not Google's release-please): this
+# repository's one release config, for two released packages with versions of
+# their own. On every push to main, deploy.yml opens or updates one release PR
+# that bumps either or both from the conventional commits since their last
+# release:
+#
+# - `luminescent-lakehouse` (the placeholder package in the root Cargo.toml) and
+#   its CHANGELOG.md: the deployed environments and the desktop app, one version
+#   for both (`v<version>`).
+# - `luminescent-factory-packages` (packages/Cargo.toml) and
+#   packages/CHANGELOG.md: the factory's npm packages (`factory-v<version>`),
+#   which have consumers outside this repository (docs/factory/packages.md).
+#
+# For the environments and the app:
 # Merging that PR makes deploy.yml stage the commit, tag `v<version>`, create
 # the GitHub Release as a draft, attach the functions' and the app's assets and
 # publish it as GitHub's "latest". A release doesn't deploy production:
@@ -10,9 +19,11 @@
 # does (production.yml, behind the `production` environment's approval;
 # docs/deployment.md, docs/desktop-release.md).
 #
-# Nothing here is published to crates.io. The factory's npm packages are
-# released on their own, from release-plz-factory.toml (docs/factory/packages.md);
-# a package added to the workspace needs an entry in both files.
+# For the factory's packages, the same merge makes deploy.yml tag
+# `factory-v<version>`, create its draft GitHub Release and call
+# factory-release.yml to pack and publish it, never as "latest".
+#
+# Nothing here is published to crates.io.
 #
 # Config reference: https://release-plz.dev/docs/config
 
@@ -27,10 +38,15 @@ publish = false
 # every `git_only` package's history, a `release = false` one too, and rebuilds
 # the workspace at its newest tag, which fails for a crate added since. The
 # others are `publish = false`, so release-plz leaves them alone.
-# Only the placeholder is released, so the tag needs no package prefix.
+# Tags and releases are set on the two released packages.
 git_tag_enable = false
 git_release_enable = false
-pr_name = "chore: release v{{ version }}"
+# release-plz defines `package` only when the PR bumps one package, and
+# `version` only when the bumped versions are equal; a variable it leaves
+# undefined fails the release PR job. So: `chore: release v<version>` for the
+# environments, `chore(factory): release v<version>` for the packages, and
+# `chore: release` when both bump to different versions.
+pr_name = """{% if package is defined and package == "luminescent-factory-packages" %}chore(factory): release v{{ version }}{% elif version is defined %}chore: release v{{ version }}{% else %}chore: release{% endif %}"""
 pr_labels = ["release"]
 
 [[package]]
@@ -75,8 +91,7 @@ changelog_include = [
 ]
 
 # Every workspace crate needs an entry: release-plz releases any package it
-# doesn't know, and one more package leaves `{{ version }}` in `pr_name`
-# undefined, which fails the release PR job.
+# doesn't know, and `pr_name` only tells the two released ones apart.
 [[package]]
 name = "headwaters-neon"
 release = false
@@ -144,11 +159,24 @@ release = false
 name = "workgraph-mcp"
 release = false
 
-# The factory's npm packages' release placeholder (packages/Cargo.toml),
-# released by release-plz-factory.toml.
+# The factory's npm packages' release placeholder (packages/Cargo.toml). It
+# sits in packages/ itself, as release-plz 0.4.3 only walks the history under a
+# package's own directory, and its `include` lists what the tarballs are built
+# from.
 [[package]]
 name = "luminescent-factory-packages"
-release = false
+release = true
+git_only = true
+git_tag_enable = true
+git_tag_name = "factory-v{{ version }}"
+git_release_enable = true
+git_release_name = "Factory packages v{{ version }}"
+git_release_body = "{{ changelog }}"
+# A draft until factory-release.yml has uploaded the tarballs.
+git_release_draft = true
+# GitHub's "latest" release is the environments' and the app's.
+git_release_latest = false
+changelog_path = "packages/CHANGELOG.md"
 
 # The desktop shell's crates (apps/desktop). Not `git_only` until a release
 # tag contains them, like workgraph-neon.

@@ -88,7 +88,10 @@ On each push to `main`, [`deploy.yml`](../.github/workflows/deploy.yml) runs:
    ([`desktop-release.yml`](../.github/workflows/desktop-release.yml)), then
    **publish**: one `SHA256SUMS` over all of them, attestations, the upload,
    and the release published as GitHub's "latest". To retry a failed publish,
-   re-run the run's failed jobs;
+   re-run the run's failed jobs. **factory**, when the release PR also bumped
+   the factory's npm packages and `release` tagged `factory-v<version>`:
+   factory-release.yml packs and publishes them, on their own
+   ([factory/packages.md](factory/packages.md));
 4. **promote PR**, only for a release: the `chore: deploy v<version> to
    production` PR (branch `deploy-production`), which sets `deploy.toml`'s
    `[release] version` to the new release
@@ -96,7 +99,9 @@ On each push to `main`, [`deploy.yml`](../.github/workflows/deploy.yml) runs:
    it's opened with the default token, so no checks run on it;
 5. **release PR**: release-plz opens or updates the `chore: release v<next>` PR,
    which bumps the version and adds the commits since the last release to
-   `CHANGELOG.md`. Review the changelog there. It's opened with the default
+   `CHANGELOG.md`, and does the same for the factory's packages when they
+   changed (`packages/Cargo.toml`, `packages/CHANGELOG.md`). It's the one
+   release PR for both. Review the changelog there. It's opened with the default
    token, so no checks run on it (GitHub runs no workflows for that token's PRs);
    push an empty commit to its branch if you want CI on it.
 

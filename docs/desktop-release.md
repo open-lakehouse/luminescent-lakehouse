@@ -103,8 +103,9 @@ and the app's packages. The app plans Neon environments from the release it
 ships with, so the two are always known to work together. A release only
 publishes: production deploys the release `deploy.toml` pins
 ([deployment.md](deployment.md#promoting-to-production)), so an app-only
-release costs production nothing. The factory's npm packages keep a stream of
-their own ([factory/packages.md](factory/packages.md)). The app's releases
+release costs production nothing. The factory's npm packages keep a version
+of their own (`factory-v*`), from the same release PR
+([factory/packages.md](factory/packages.md)). The app's releases
 before that, `desktop-v0.0.1` and `desktop-v0.0.2`, stay as they are; their
 notes are at the end of `CHANGELOG.md`.
 

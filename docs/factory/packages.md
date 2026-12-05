@@ -9,31 +9,36 @@ such as olai-sigint's Factory pages, pins them by version. The desktop app and
 
 ## Releases
 
-The packages have a release-plz stream of their own:
+The packages are the second released package in this repository's one
+release-plz config, with a version of their own:
 
 - **The placeholder** is [`packages/Cargo.toml`](../../packages/Cargo.toml)
   (`luminescent-factory-packages`). Its version is the version of both
   packages, which are always released together. It sits in `packages/` rather
   than under `crates/` because release-plz 0.4.3 only walks the history under a
-  package's own directory. The desktop's symlinked placeholder can't see its
-  app's changes for that reason (#235). Its `include` lists what the tarballs
+  package's own directory. Its `include` lists what the tarballs
   are built from: both packages' manifests and sources, `tsconfig.base.json`
   and `packages/scripts/`. Plan review's view isn't part of it, because it
   ships inside workgraph-mcp.
-- **The config** is
-  [`release-plz-factory.toml`](../../release-plz-factory.toml). Tags are
+- **The config** is [`release-plz.toml`](../../release-plz.toml), next to the
+  environments' and the desktop app's placeholder. Tags are
   `factory-v<version>`, and the changelog is
-  [`packages/CHANGELOG.md`](../../packages/CHANGELOG.md). The release PR is
-  `chore(factory): release v<version>` on a `factory-release-plz-*` branch.
-  The release starts as a draft and is never marked latest, since GitHub's
-  latest release is the environments' and the desktop app's (`v*`). Commits that change the packages
-  count toward a release, so scope them `factory` or `factory-ui`.
-- **The workflow** is
-  [`factory-release.yml`](../../.github/workflows/factory-release.yml). On a
-  push to main it tags any untagged version, which is what merging the release
-  PR does. It then packs that tag (`just factory-pack`), attests the tarballs'
-  build provenance, uploads them with `SHA256SUMS` to the draft and publishes
-  it. To retry, run it by hand with the tag. `factory.yml` packs on every pull
+  [`packages/CHANGELOG.md`](../../packages/CHANGELOG.md). There's one release
+  PR for both: `chore(factory): release v<version>` when only the packages
+  bump, `chore: release v<version>` or `chore: release` when the environments
+  do too. The release starts as a draft and is never marked latest, since
+  GitHub's latest release is the environments' and the desktop app's (`v*`).
+  Commits that change the packages count toward a release, so scope them
+  `factory` or `factory-ui`. Any change to `packages/Cargo.toml` counts too, a
+  comment included.
+- **The workflows.** On a push to main, after staging,
+  [`deploy.yml`](../../.github/workflows/deploy.yml)'s `release` job tags any
+  untagged version, which is what merging the release PR does. Its `factory`
+  job then calls
+  [`factory-release.yml`](../../.github/workflows/factory-release.yml), which
+  packs the tag (`just factory-pack`), attests the tarballs' build provenance,
+  uploads them with `SHA256SUMS` to the draft and publishes it. To retry, run
+  factory-release.yml by hand with the tag. `factory.yml` packs on every pull
   request that touches the packages, as a dry run.
 
 `just factory-pack [version]` writes

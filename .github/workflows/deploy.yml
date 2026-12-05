@@ -9,8 +9,11 @@ name: deploy
 # GitHub's "latest". A release only publishes: promote then opens the PR that
 # pins it in deploy.toml, and
 # merging that PR is what deploys production (production.yml, behind the
-# `production` environment's approval). Then release-plz opens or updates the
-# release PR with the commits since. docs/deployment.md has the flow.
+# `production` environment's approval). The same release PR can bump the
+# factory's npm packages (release-plz.toml's second released package): `release`
+# then also tags `factory-v<version>`, and factory-release.yml packs and
+# publishes it. Then release-plz opens or updates the release PR with the
+# commits since. docs/deployment.md has the flow.
 
 on:
   push:
@@ -33,7 +36,8 @@ jobs:
       NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
 
   # Only a commit that staged cleanly is tagged. A no-op unless the commit's
-  # version (the root Cargo.toml) has no `v<version>` tag yet.
+  # version (the root Cargo.toml's, or packages/Cargo.toml's) has no
+  # `v<version>` (`factory-v<version>`) tag yet.
   release:
     name: release
     needs: staging
@@ -48,6 +52,7 @@ jobs:
     outputs:
       tag: ${{ steps.released.outputs.tag }}
       version: ${{ steps.released.outputs.version }}
+      factory-tag: ${{ steps.released.outputs.factory-tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,6 +85,11 @@ jobs:
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+          factory="$(jq -r '[.[]? | select(.package_name == "luminescent-factory-packages")][0].tag // empty' <<< "${RELEASES:-[]}")"
+          if [ -n "$factory" ]; then
+            echo "::notice title=factory release::released $factory"
+          fi
+          echo "factory-tag=$factory" >> "$GITHUB_OUTPUT"
 
   # The release's CLI (`just cli-archive`): luminescent and its aliases
   # luminescent-migrate and luminescent-admin, built from the released commit,
@@ -262,6 +272,22 @@ jobs:
           gh release upload "$TAG" -R "$GITHUB_REPOSITORY" assets/* --clobber
           gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --latest
           echo "::notice title=release::published $TAG"
+
+  # The factory's npm packages, when `release` tagged them: pack the tag and
+  # publish its draft (factory-release.yml). Apart from the environments' jobs:
+  # neither waits for the other. To retry, run factory-release.yml by hand with
+  # the tag.
+  factory:
+    name: factory
+    needs: release
+    if: needs.release.outputs.factory-tag != ''
+    uses: $/.github/workflows/factory-release.yml
+    permissions:
+      contents: write # the GitHub Release
+      id-token: write # OIDC for the attestations
+      attestations: write
+    with:
+      tag: ${{ needs.release.outputs.factory-tag }}
 
   # The PR that promotes the published release to production: deploy.toml's
   # `[release] version`, which production.yml deploys once the PR is merged
