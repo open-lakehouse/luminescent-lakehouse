@@ -1,12 +1,13 @@
 name: neon-deploy
 
-# Deploys the release built from this commit onto one Neon branch through the
-# `luminescent` CLI, the path a deploy repository takes (docs/deployment.md):
-# build the linux-arm64 bundles of every function release.ts ships, zip them
-# with a manifest.json of this commit, then `luminescent deploy --release
-# <version> --assets` (fetch and verify, create the branch if missing, migrate,
-# `neon deploy`, Neon Auth, secrets check, /health), and, where Unity Catalog
-# vends Neon storage keys, register the branch's storage with it
+# Deploys the release built from this commit onto one Neon branch with
+# trestle's deploy action, the path a deploy repository takes
+# (docs/deployment.md): build the linux-arm64 bundles of every function
+# release.ts ships and this runner's CLI, zip them with a manifest.json of this
+# commit, then `trestle deploy --release <version> --assets` (fetch and verify,
+# create the branch if missing, the release's migrate steps, `neon deploy`,
+# Neon Auth, secrets check, /health), and, where Unity Catalog vends Neon
+# storage keys, register the branch's storage with it
 # (scripts/storage-seed.ts).
 # Called by preview.yml (PR branches), deploy.yml (staging) and production.yml;
 # see docs/deployment.md.
@@ -209,22 +210,25 @@ jobs:
           bun run scripts/strip-bun-lock-proxy.ts --check
           bun install --frozen-lockfile --ignore-scripts --filter luminescent-lakehouse
 
-      # From this commit, as the manifest below: `luminescent migrate` refuses
-      # a CLI built from another commit than the release it deploys.
+      # From this commit, as the manifest below: the release's migrate steps
+      # (`luminescent-migrate <fn>`) run from this runner's CLI tarball, a
+      # debug build (`just cli-archive`'s release builds are deploy.yml's).
       - name: Build luminescent
         id: cli
         run: |
-          cargo build --locked -p luminescent-migrate --bin luminescent --bin luminescent-admin
-          version=$(target/debug/luminescent --version | awk '{print $2}')
-          echo "version=${version#v}" >> "$GITHUB_OUTPUT"
+          version=$(cargo metadata --no-deps --format-version 1 |
+            jq -er '.packages[] | select(.name == "luminescent-lakehouse") | .version')
+          just cli-archive-dev "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: dist-${{ inputs.environment }}-*
           merge-multiple: true
 
-      # The release's function zips and manifest.json, as deploy.yml attaches
-      # them to a release (`just release-assets` without the web tarball).
+      # The release's function zips, CLI and manifest.json, as deploy.yml
+      # attaches them to a release (`just release-assets` without the web
+      # tarball).
       - name: Release assets
         run: |
           for t in dist-*.tar; do tar -xf "$t"; done
@@ -233,7 +237,8 @@ jobs:
         env:
           VERSION: ${{ steps.cli.outputs.version }}
 
-      # Production is the project's default branch, whatever its name.
+      # Production is the project's default branch, whatever its name
+      # (trestle resolves `@default` itself from olai-trestle v0.0.46).
       - name: Resolve the Neon branch
         id: branch
         run: |
@@ -246,27 +251,31 @@ jobs:
         env:
           NEON_BRANCH: ${{ inputs.neon-branch }}
 
-      # The CLI creates a missing branch from its deploy.toml rule's
-      # parent (or `--parent`), migrates it, and runs `neon deploy
-      # --update-existing` (with `--allow-protected` on a `protected` rule:
-      # production), whose neon.ts reads LUMINESCENT_NEON_BRANCH, which it sets.
+      # trestle creates a missing branch from its deploy.toml rule's parent (or
+      # `parent`), runs the release's migrate steps, and runs `neon deploy
+      # --update-existing` (with `--allow-protected` on the project's default
+      # branch: production), whose neon.ts reads TRESTLE_NEON_BRANCH, which it
+      # sets. The tooling installed above is the Neon CLI it runs.
       - name: Deploy
-        run: |
-          flags=(--release "$VERSION" --assets target/release-assets)
-          if [ -n "$PARENT" ]; then flags+=(--parent "$PARENT"); fi
-          if [ "$ALLOW_PROTECTED" = true ]; then flags+=(--allow-protected); fi
-          target/debug/luminescent deploy "$BRANCH" "${flags[@]}"
-        env:
-          BRANCH: ${{ steps.branch.outputs.name }}
-          VERSION: ${{ steps.cli.outputs.version }}
-          PARENT: ${{ inputs.parent }}
-          ALLOW_PROTECTED: ${{ inputs.allow-protected }}
+        uses: open-lakehouse/trestle/deploy@c887db40bc63c55143b14eb0e9b649b3a2c54271 # olai-trestle-v0.0.45
+        with:
+          trestle-version: "0.0.45"
+          branch: ${{ steps.branch.outputs.name }}
+          release: ${{ steps.cli.outputs.version }}
+          assets: target/release-assets
+          parent: ${{ inputs.parent }}
+          allow-protected: ${{ inputs.allow-protected }}
+          install: "false"
 
-      # What the action test (preview.yml) deploys again, with a CLI tarball.
+      # What the action test (preview.yml) deploys again.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-assets-${{ inputs.environment }}
-          path: target/release-assets/*-linux-arm64.zip
+          path: |
+            target/release-assets/*-linux-arm64.zip
+            target/release-assets/luminescent-*.tar.gz
+            target/release-assets/manifest.json
+            target/release-assets/SHA256SUMS
           retention-days: 7
           if-no-files-found: error
 
@@ -300,7 +309,7 @@ jobs:
           BRANCH: ${{ steps.branch.outputs.name }}
           NEON_VENDING_API_KEY: ${{ secrets.NEON_VENDING_API_KEY }}
 
-      # The CLI checked each function's /health; this is the environment's URL.
+      # trestle checked each function's /health; this is the environment's URL.
       - name: Function URLs
         id: health
         run: |

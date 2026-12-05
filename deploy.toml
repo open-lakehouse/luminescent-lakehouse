@@ -1,28 +1,33 @@
-# This repository's own deployment, as `luminescent deploy` reads it: the same
+# This repository's own deployment, as `trestle deploy` reads it: the same
 # file a deploy repository has (docs/deployment.md, "Deploying from your own
-# repository"). neon.ts spreads the `.luminescent/lakehouse.ts` it renders.
+# repository"). neon.ts spreads the `.trestle/release.ts` it renders.
 #
 # CI (neon-deploy.yml) and `just deploy` deploy the release built from the
 # checked-out commit: `--release <the root Cargo.toml's version> --assets
-# target/release-assets`. The pin below is the latest published release, which
-# a bare `luminescent deploy <branch>` here deploys, as a user's would.
+# target/release-assets`. The pin below is a published release, which a bare
+# `trestle deploy <branch>` here would deploy, as a user's would. trestle
+# deploys only releases whose functions say how they authenticate their
+# callers, v0.0.9 and later, so bump it once v0.0.9 is out.
 schema = 1
 # Every function release.ts ships (`just tooling-test` checks it).
 functions = ["headwaters", "authz", "workgraph", "unitycatalog"]
 
 [release]
 version = "0.0.6"
+repository = "open-lakehouse/luminescent-lakehouse"
 
 [neon]
 project_id = "cool-poetry-28343550"
 
 [web]
-# release.ts's TENANT.webOrigin. The CLI's client is the CLI's default, which
-# is TENANT.cliClient, so there is no [auth].
+# release.ts's TENANT.webOrigin. The CLI's client is the release's own
+# (`auth.cli_client` in its manifest: TENANT.cliClient), so there is no [auth].
 origin = "https://luminescent-lakehouse.vercel.app"
 
 [function.unitycatalog]
 # Its vending key: vending is on for staging and previews only (release.ts).
+# The release marks it optional too (`optionalSecrets`), which trestle reads
+# from olai-trestle v0.0.46; drop this once scripts/trestle.ts pins that.
 optional_secrets = ["NEON_API_KEY"]
 
 # The branch policy, first match wins.

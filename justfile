@@ -133,7 +133,9 @@ test-arm64 fn: (build fn)
 
 # A release's CLI for one target (deploy.yml builds each): `luminescent`, and
 # its aliases luminescent-migrate and luminescent-admin, with the migrations
-# embedded, so it applies exactly the schema the release's functions check. Linux builds go through cargo-zigbuild
+# embedded, so it applies exactly the schema the release's functions check.
+# `trestle deploy` runs the manifest's steps (`luminescent-migrate <fn>`) from
+# the tarball for its host's target. Linux builds go through cargo-zigbuild
 # for the functions' glibc 2.28 floor.
 #
 # build a release's CLI tarball for a target into target/release-assets/
@@ -153,11 +155,32 @@ cli-archive version target:
     rm -rf "$out/$name"
     echo "→ $out/$name.tar.gz"
 
+# The same tarball for this host, from a debug build in target/debug/ (what CI's
+# deploy and `just deploy` hand `trestle deploy`: quicker than `cli-archive`,
+# and only ever run on the host that built it).
+#
+# build this host's CLI tarball from a debug build into target/release-assets/
+cli-archive-dev version:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # Offline: with DATABASE_URL set, sqlx's macros (mangrove's) would check
+    # their queries against a branch at compile time.
+    SQLX_OFFLINE=true cargo build --locked -p luminescent-migrate --bins
+    target=$(rustc -vV | sed -n 's/^host: //p')
+    name="luminescent-{{ version }}-$target"
+    out=target/release-assets
+    rm -rf "$out/$name" && mkdir -p "$out/$name"
+    for bin in luminescent luminescent-migrate luminescent-admin; do cp "target/debug/$bin" "$out/$name/"; done
+    cp LICENSE "$out/$name/"
+    tar -C "$out" -czf "$out/$name.tar.gz" "$name"
+    rm -rf "$out/$name"
+    echo "→ $out/$name.tar.gz"
+
 # A release's function zips: each release.ts function's dist/, as `just build`
 # left it (CI: the bundles that staged), as `<fn>-<version>-linux-arm64.zip` in
 # target/release-assets/. With `bun scripts/manifest.ts <version>
-# target/release-assets` after it, that's what `luminescent deploy --assets`
-# deploys (neon-deploy.yml, `just deploy`).
+# target/release-assets` after it (and a CLI tarball), that's what `trestle
+# deploy --assets` deploys (neon-deploy.yml, `just deploy`).
 #
 # zip the built functions as a release's assets in target/release-assets/
 release-functions version:
@@ -190,33 +213,36 @@ release-assets version:
     just web-bundle {{ version }}
     bun scripts/manifest.ts {{ version }} target/release-assets
 
-# The release built from this checkout onto one Neon branch, through the
-# `luminescent` CLI as CI deploys it (neon-deploy.yml; docs/deployment.md):
-# build every function, zip them with a manifest of this commit, then
-# `luminescent deploy --release <version> --assets` (fetch, create the branch if
-# missing, migrate, `neon deploy`, Neon Auth, secrets, /health), then register
-# its storage. Asks before the project's default branch (production), which
-# deploy.toml marks protected.
+# The release built from this checkout onto one Neon branch, with `trestle
+# deploy` as CI deploys it (neon-deploy.yml; docs/deployment.md): build every
+# function and this host's CLI, zip them with a manifest of this commit, then
+# `trestle deploy <branch> --release <version> --assets` (fetch, create the
+# branch if missing, the release's migrate steps, `neon deploy`, Neon Auth,
+# secrets, /health), then register its storage. Asks before the project's
+# default branch (production), which deploy.toml marks protected. trestle comes
+# from Homebrew (`brew install open-lakehouse/tap/trestle`) or its release
+# tarball, at scripts/trestle.ts's version.
 #
-# build this checkout's release and deploy it to a Neon branch (needs `bun install`, `neon login`)
+# build this checkout's release and deploy it to a Neon branch (needs `bun install`, `neon login`, trestle)
 deploy branch:
     #!/usr/bin/env bash
     set -euo pipefail
+    command -v trestle >/dev/null || { echo "error: no trestle; brew install open-lakehouse/tap/trestle (docs/deployment.md)" >&2; exit 1; }
+    flags=()
     if bunx neon branches get {{ quote(branch) }} --project-id {{ quote(neon_project) }} -o json 2>/dev/null | jq -e '.default // .branch.default' >/dev/null; then
         read -r -p "{{ branch }} is the project's default (production) branch; deploy to it? [y/N] " ok
         [ "$ok" = y ] || exit 1
+        flags+=(--allow-protected)
     fi
     for fn in $(node scripts/deployed.mjs); do just build "$fn"; done
     version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "luminescent-lakehouse") | .version')
-    rm -f target/release-assets/*-linux-arm64.zip
+    rm -f target/release-assets/*-linux-arm64.zip target/release-assets/luminescent-*.tar.gz
     just release-functions "$version"
+    just cli-archive-dev "$version"
     bun scripts/manifest.ts "$version" target/release-assets
-    # Offline: with DATABASE_URL set, sqlx's macros (mangrove's) would check
-    # their queries against a branch at compile time.
-    SQLX_OFFLINE=true cargo run -q -p luminescent-migrate --bin luminescent -- \
-        deploy {{ quote(branch) }} --project-id {{ quote(neon_project) }} \
-        --release "$version" --assets target/release-assets
-    bun scripts/storage-seed.ts {{ quote(branch) }}
+    NEON_CLI="$PWD/node_modules/.bin/neon" trestle deploy {{ quote(branch) }} --project-id {{ quote(neon_project) }} \
+        --release "$version" --assets target/release-assets ${flags[@]+"${flags[@]}"}
+    LUMINESCENT_ADMIN="$PWD/target/debug/luminescent-admin" bun scripts/storage-seed.ts {{ quote(branch) }}
 
 # Against the local test Postgres (`pg-up`), one database per test.
 #
@@ -305,9 +331,9 @@ web-bundle version="dev":
     rm -rf "$out/$name"
     echo "→ $out/$name.tar.gz"
 
-# test the deploy tooling: release.ts and its Neon Auth settings, deploy.toml, the release manifest (against trestle's schemas), the deploy action's pin read
+# test the deploy tooling: release.ts and its Neon Auth settings, deploy.toml, the release manifest (against trestle's schemas), the trestle pin
 tooling-test:
-    bun test ./scripts ./deploy
+    bun test ./scripts
 
 # Signs up a throwaway user on the branch (preview/* only) and deletes it
 # afterwards; see docs/web.md. Needs `neon login` (or NEON_API_KEY) and

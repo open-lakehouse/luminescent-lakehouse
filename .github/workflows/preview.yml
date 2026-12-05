@@ -155,61 +155,13 @@ jobs:
       - name: End-to-end test
         run: bun test ./crates/unitycatalog-neon/e2e/vending.e2e.ts
 
-  # A release's CLI tarball for the action test below, built from this commit
-  # the way deploy.yml builds a release's (`just cli-archive`).
-  cli:
-    name: cli
-    if: github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    permissions:
-      contents: read
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
-        with:
-          toolchain: "1.99"
-          targets: x86_64-unknown-linux-gnu
-
-      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
-        with:
-          version: 0.15.2
-
-      - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2.88.0
-        with:
-          tool: just,cargo-zigbuild
-
-      - id: version
-        run: |
-          version=$(cargo metadata --no-deps --format-version 1 |
-            jq -er '.packages[] | select(.name == "luminescent-lakehouse") | .version')
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
-      - name: Build
-        run: just cli-archive "$VERSION" x86_64-unknown-linux-gnu
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: cli-preview
-          path: target/release-assets/*.tar.gz
-          retention-days: 7
-          if-no-files-found: error
-
-  # The reusable action (deploy/action.yml), as a deploy repository uses it,
-  # on this preview again: the CLI tarball above, checked against SHA256SUMS,
-  # and the release the deploy job built, from a directory instead of a GitHub
-  # release. A second deploy of the same release changes nothing. After the
-  # end-to-end tests, which a redeploy would disturb.
+  # trestle's deploy action, as a deploy repository uses it, on this preview
+  # again: the release the deploy job built (its CLI tarball included), from a
+  # directory instead of a GitHub release. After the end-to-end tests, which a
+  # redeploy would disturb. `nothing-changed` checks its log.
   action:
     name: action
-    needs: [deploy, cli, e2e, vending-e2e]
+    needs: [deploy, e2e, vending-e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -229,43 +181,61 @@ jobs:
         with:
           bun-version: 1.3.14
 
-      # bun.lock must ship without local registry proxy URLs (see AGENTS.md);
-      # the action installs it frozen.
-      - name: Check the lock
-        run: bun run scripts/strip-bun-lock-proxy.ts --check
+      # bun.lock must ship without local registry proxy URLs (see AGENTS.md).
+      # Only the root package's dependencies (the Neon CLI, @neon/config), as
+      # neon-deploy.yml installs them.
+      - name: Install the deploy tooling
+        run: |
+          bun run scripts/strip-bun-lock-proxy.ts --check
+          bun install --frozen-lockfile --ignore-scripts --filter luminescent-lakehouse
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-assets-preview
           path: target/release-assets
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: cli-preview
-          path: target/release-assets
+      - id: release
+        run: echo "version=$(jq -er .version target/release-assets/manifest.json)" >> "$GITHUB_OUTPUT"
 
-      # The manifest and SHA256SUMS again, now listing the CLI tarball.
-      - name: Release assets
-        run: bun scripts/manifest.ts "$VERSION" target/release-assets
-        env:
-          VERSION: ${{ needs.cli.outputs.version }}
-
-      - id: deploy
-        uses: $/deploy
+      - uses: open-lakehouse/trestle/deploy@c887db40bc63c55143b14eb0e9b649b3a2c54271 # olai-trestle-v0.0.45
         with:
+          trestle-version: "0.0.45"
           branch: preview/pr-${{ github.event.number }}
-          version: ${{ needs.cli.outputs.version }}
+          release: ${{ steps.release.outputs.version }}
           assets: target/release-assets
+          install: "false"
 
-      - name: Nothing changed
+  # A second deploy of the same release changes nothing: no branch, database
+  # or Neon Auth change, and no second `neon deploy` for a function URL. The
+  # action has no log output, so this reads the action job's log once it is
+  # done.
+  nothing-changed:
+    name: nothing changed
+    needs: action
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: Check the action's log
         run: |
+          set -euo pipefail
+          # The latest attempt of each job, so a re-run of this one alone
+          # still finds the action's.
+          job=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?filter=latest" --paginate \
+            --jq '.jobs[] | select(.name == "action") | .id' | head -n1)
+          [ -n "$job" ] || { echo "::error::no action job in this run"; exit 1; }
+          # Each line starts with its timestamp.
+          gh api "repos/$REPO/actions/jobs/$job/logs" | sed -E 's/^[0-9]{4}-[0-9-]+T[0-9:.]+Z //' > action.log
           fail=0
-          if grep -E '→ (creating branch|creating database|enabling Neon Auth)' "$LOG"; then fail=1; fi
-          grep -Eq '^→ Neon Auth on preview/pr-[0-9]+: up to date$' "$LOG" || { echo "::error::Neon Auth was not up to date"; fail=1; }
-          grep -Eq '^→ deployed v' "$LOG" || { echo "::error::no deploy in the log"; fail=1; }
+          if grep -E '→ (creating branch|creating database|enabling Neon Auth)|again, with' action.log; then fail=1; fi
+          grep -Eq '^→ Neon Auth on preview/pr-[0-9]+: up to date$' action.log || { echo "::error::Neon Auth was not up to date"; fail=1; }
+          grep -Eq '^→ deployed v' action.log || { echo "::error::no deploy in the log"; fail=1; }
           exit "$fail"
         env:
-          LOG: ${{ steps.deploy.outputs.log }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
 
   cleanup:
     name: cleanup
