@@ -98,6 +98,7 @@ export type {
   SessionInfo_Serialize as SessionInfo,
   SessionMessage_Serialize as SessionMessage,
   Settings_Serialize as Settings,
+  Support,
   Tool,
   VarEntry,
   VarInput,

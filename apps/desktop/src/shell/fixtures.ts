@@ -14,7 +14,11 @@ export const READY_REPORT: DoctorReport = {
   },
   neon: { status: "missing" },
   databricks: { status: "missing" },
+  databricksBundles: { status: "unknown" },
   databricksProblems: [],
+  kubectl: { status: "missing" },
+  helm: { status: "missing" },
+  kind: { status: "missing" },
   path: ["/opt/homebrew/bin", "/usr/bin", "/bin"],
 };
 

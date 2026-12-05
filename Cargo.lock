@@ -6299,30 +6299,35 @@ dependencies = [
 
 [[package]]
 name = "olai-stack-host"
-version = "0.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "290a4799a2b83760f986510d0dd9af524d9857647e7a5daef6f0d76501b00bd3"
+version = "0.0.2"
+source = "git+https://github.com/open-lakehouse/trestle?rev=acfdf5a9c3493aea3ec6405ab5f261b69ed510df#acfdf5a9c3493aea3ec6405ab5f261b69ed510df"
 dependencies = [
  "anyhow",
  "async-trait",
+ "axum",
+ "chrono",
  "flate2",
+ "getrandom 0.3.4",
  "olai-stack-runtime",
  "olai-stack-state",
  "olai-stack-topology",
  "reqwest 0.13.4",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
+ "specta",
  "tar",
+ "thiserror 2.0.21",
  "tokio",
+ "tracing",
  "url",
  "zip",
 ]
 
 [[package]]
 name = "olai-stack-runtime"
-version = "0.0.22"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b3f8a579df4966a55e4405abae79030d0cb5dfd76b24a3840a0a681958424a6a"
+version = "0.0.23"
+source = "git+https://github.com/open-lakehouse/trestle?rev=acfdf5a9c3493aea3ec6405ab5f261b69ed510df#acfdf5a9c3493aea3ec6405ab5f261b69ed510df"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -6343,9 +6348,8 @@ dependencies = [
 
 [[package]]
 name = "olai-stack-state"
-version = "0.0.21"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3ed3a780fa4047951dceb12b4ec108d1fcd5ccee9f58e66cd306c99336775fb"
+version = "0.0.22"
+source = "git+https://github.com/open-lakehouse/trestle?rev=acfdf5a9c3493aea3ec6405ab5f261b69ed510df#acfdf5a9c3493aea3ec6405ab5f261b69ed510df"
 dependencies = [
  "dirs 5.0.1",
  "futures",
@@ -6363,9 +6367,8 @@ dependencies = [
 
 [[package]]
 name = "olai-stack-topology"
-version = "0.0.31"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "02bc92da76f37631bff11110957c8ffa4349bae4cd017b6f5cae6f88263a0d5f"
+version = "0.0.32"
+source = "git+https://github.com/open-lakehouse/trestle?rev=acfdf5a9c3493aea3ec6405ab5f261b69ed510df#acfdf5a9c3493aea3ec6405ab5f261b69ed510df"
 dependencies = [
  "minijinja",
  "schemars 1.2.3",

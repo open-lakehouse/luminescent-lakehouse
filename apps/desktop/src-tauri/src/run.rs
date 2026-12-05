@@ -871,6 +871,7 @@ pub async fn databricks_profiles() -> Result<Vec<DatabricksProfile>, RunError> {
     tauri::async_runtime::spawn_blocking(|| databricks::list_profiles(&HostSystem))
         .await
         .map_err(other)?
+        .map_err(RunError::from)
 }
 
 /// The Neon AI Gateway of the environment's branch, for its Models choice: the branch

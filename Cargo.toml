@@ -139,20 +139,22 @@ shell-core = { path = "apps/desktop/crates/shell-core" }
 # break between patch releases. Keep olai-stack-state and olai-stack-topology on
 # the versions the olai-stack-runtime release depends on.
 #
-# olai-stack-state 0.0.21 migrates state.db to schema 4 on open (the release
+# While the host core moves into olai-stack-host (trestle#511, docs/environment-host.md
+# "Cost"), they come from trestle by git rev, one rev for all four, with `version`
+# kept so the pins go back to crates.io once the extraction settles.
+#
+# olai-stack-state 0.0.21 migrated state.db to schema 4 on open (the release
 # manifest each revision plans from), one way: older desktops and `trestle` before
 # 0.0.45 refuse the file afterwards.
 #
-# A fresh release sits behind the local crates.io proxy for 7 days (CI resolves
-# from crates.io directly): build locally under trestle's crates-proxy patch and
-# restore the lock with its lock-registry.sh before committing (docs/desktop.md).
-# olai-stack-host, the environment host the runtime, state and topology serve:
-# the desktop fetches releases' distribution manifests through its deploy engine's
-# release source (docs/desktop.md, "Neon branch"). Same release as the three.
-olai-stack-host = "=0.0.1"
-olai-stack-runtime = { version = "=0.0.22", features = ["keychain", "neon"] }
-olai-stack-state = "=0.0.21"
-olai-stack-topology = { version = "=0.0.31", features = ["std-io", "catalog"] }
+# olai-stack-host, the environment host the runtime, state and topology serve: the
+# desktop fetches releases' distribution manifests through its deploy engine's
+# release source (docs/desktop.md, "Neon branch"), and takes the toolchain doctor,
+# the Databricks CLI's profiles and the token endpoint from it.
+olai-stack-host = { git = "https://github.com/open-lakehouse/trestle", rev = "acfdf5a9c3493aea3ec6405ab5f261b69ed510df", version = "=0.0.2" }
+olai-stack-runtime = { git = "https://github.com/open-lakehouse/trestle", rev = "acfdf5a9c3493aea3ec6405ab5f261b69ed510df", version = "=0.0.23", features = ["keychain", "neon"] }
+olai-stack-state = { git = "https://github.com/open-lakehouse/trestle", rev = "acfdf5a9c3493aea3ec6405ab5f261b69ed510df", version = "=0.0.22" }
+olai-stack-topology = { git = "https://github.com/open-lakehouse/trestle", rev = "acfdf5a9c3493aea3ec6405ab5f261b69ed510df", version = "=0.0.32", features = ["std-io", "catalog"] }
 
 # hydrofoil's DataFusion query engine (Unity Catalog + Delta), embedded in the host
 # for the Query app (docs/desktop.md, "Query"). Unpublished: pinned by rev, a full
