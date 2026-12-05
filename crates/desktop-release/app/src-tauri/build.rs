@@ -1,1 +1,0 @@
-../../../../apps/desktop/src-tauri/build.rs

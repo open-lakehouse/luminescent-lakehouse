@@ -1,18 +1,19 @@
-# The release unit for the deployed environments. release-plz only understands
-# Cargo packages, and decides a package changed from the files `cargo package
-# --list` reports, so this placeholder at the root `include`s what a deploy ships
-# that no crate owns: release.ts, neon.ts, the harness scripts, the web app.
+# The release unit for the deployed environments and the desktop app, one
+# version for both. release-plz only understands Cargo packages, and decides a
+# package changed from the files `cargo package --list` reports, so this
+# placeholder at the root `include`s what a release ships that no crate owns:
+# release.ts, neon.ts, the harness scripts, the web app, the desktop app's UI.
 # Not deploy.toml: it is this repository's deployment (production's pin), not
-# part of a release. Cargo leaves nested packages (crates/*) out of it;
-# `changelog_include` in release-plz.toml stands in for them, so their commits
-# release this too. apps/desktop is a
-# separate Cargo workspace with releases of its own and never counts here.
+# part of a release. Cargo leaves nested packages (crates/*, the desktop's
+# src-tauri and crates/shell-core) out of it; `changelog_include` in
+# release-plz.toml stands in for them, so their commits release this too.
 #
 # Never published (`publish = false`, `git_only` in release-plz.toml). Its
 # `version` is the release's: release-plz bumps it from conventional commits,
 # writes CHANGELOG.md and tags `v<version>`, and deploy.yml publishes the
 # release and opens the PR that pins it in deploy.toml, which deploys production
-# (docs/deployment.md).
+# (docs/deployment.md). The desktop app's version is this one too
+# (apps/desktop/crates/shell-core/build.rs, `just desktop-bundle`).
 [package]
 name = "luminescent-lakehouse"
 version = "0.0.8"
@@ -41,6 +42,7 @@ include = [
   "rust-toolchain.toml",
   "scripts/**",
   "apps/web/**",
+  "apps/desktop/**",
 ]
 
 [lib]

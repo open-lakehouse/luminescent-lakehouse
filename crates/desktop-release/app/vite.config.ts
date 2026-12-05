@@ -1,1 +1,0 @@
-../../../apps/desktop/vite.config.ts

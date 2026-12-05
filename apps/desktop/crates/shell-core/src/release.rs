@@ -6,7 +6,8 @@
 //! its callers runs only from a release whose manifest says how it does.
 //!
 //! An environment that goes onto Neon is pinned to [`DEFAULT_VERSION`] of trestle's
-//! default release repository (Configure → Neon changes it). [`Releases`] fetches a
+//! default release repository, the release this app ships with (Configure → Neon
+//! changes it). [`Releases`] fetches a
 //! pinned release's manifest from its GitHub release through olai-stack-host's release
 //! source, checked against the release's `SHA256SUMS`, and the draft keeps it, so its
 //! revisions plan from it offline too.
@@ -24,8 +25,16 @@ use olai_stack_topology::neon_deploy::{DEFAULT_RELEASE_REPOSITORY, NeonRelease};
 use olai_stack_topology::{Catalog, Selection};
 use serde::Serialize;
 
-/// The release an environment that goes onto Neon is pinned to: the newest release of
-/// the environments (`v*`, `release.ts`). Bump it with each release.
+/// The release an environment that goes onto Neon is pinned to: the one this app ships
+/// with. The app and the environments are released together as `v<version>`, so this
+/// is the app's own version, the root placeholder's (`build.rs`), and moves with each
+/// release.
+#[cfg(not(test))]
+pub const DEFAULT_VERSION: &str = env!("LUMINESCENT_RELEASE");
+
+/// In this crate's tests, the release their fixture holds
+/// (`tests/fixtures/release-v0.0.8`), whatever version the app is at.
+#[cfg(test)]
 pub const DEFAULT_VERSION: &str = "0.0.8";
 
 /// How long one fetch may take before it fails.
@@ -288,6 +297,18 @@ pub(crate) mod tests {
     /// Releases read from [`fixture_dir`].
     pub(crate) fn fixture_releases() -> Arc<Releases> {
         Releases::from_dir(fixture_dir())
+    }
+
+    #[test]
+    fn the_app_ships_with_the_root_placeholder_s_release() {
+        // What DEFAULT_VERSION is outside these tests: build.rs's, from the root
+        // Cargo.toml, so the default moves with every release and no one bumps it.
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../Cargo.toml");
+        let doc: toml::Table = toml::from_str(&std::fs::read_to_string(root).unwrap()).unwrap();
+        assert_eq!(
+            doc["package"]["version"].as_str(),
+            Some(env!("LUMINESCENT_RELEASE"))
+        );
     }
 
     /// Releases that can't be fetched.

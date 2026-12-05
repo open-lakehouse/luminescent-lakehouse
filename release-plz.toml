@@ -1,16 +1,18 @@
 # release-plz (https://release-plz.dev, not Google's release-please): releases
-# of the deployed environments. On every push to main, deploy.yml opens or
-# updates one release PR that bumps `luminescent-lakehouse` (the placeholder
-# package in the root Cargo.toml) and its CHANGELOG.md from the conventional
-# commits since the last release. Merging that PR makes deploy.yml stage the
-# commit, tag `v<version>` and create the GitHub Release with its assets. A
-# release doesn't deploy production: deploy.yml then opens the PR that pins it
-# in deploy.toml, and merging that one does (production.yml, behind the
-# `production` environment's approval; docs/deployment.md).
+# of the deployed environments and the desktop app, one version for both. On
+# every push to main, deploy.yml opens or updates one release PR that bumps
+# `luminescent-lakehouse` (the placeholder package in the root Cargo.toml) and
+# its CHANGELOG.md from the conventional commits since the last release.
+# Merging that PR makes deploy.yml stage the commit, tag `v<version>`, create
+# the GitHub Release as a draft, attach the functions' and the app's assets and
+# publish it as GitHub's "latest". A release doesn't deploy production:
+# deploy.yml then opens the PR that pins it in deploy.toml, and merging that one
+# does (production.yml, behind the `production` environment's approval;
+# docs/deployment.md, docs/desktop-release.md).
 #
-# Nothing here is published to crates.io. The desktop app is released on its
-# own, from release-plz-desktop.toml (docs/desktop-release.md); a package added
-# to the workspace needs an entry in both files.
+# Nothing here is published to crates.io. The factory's npm packages are
+# released on their own, from release-plz-factory.toml (docs/factory/packages.md);
+# a package added to the workspace needs an entry in both files.
 #
 # Config reference: https://release-plz.dev/docs/config
 
@@ -41,9 +43,12 @@ git_tag_name = "v{{ version }}"
 git_release_enable = true
 git_release_name = "v{{ version }}"
 git_release_body = "{{ changelog }}"
-# GitHub's "latest" release is kept for the desktop app, whose updater reads
-# `releases/latest` (docs/desktop-release.md).
-git_release_latest = false
+# A draft until deploy.yml has uploaded every asset (the functions', the CLI's,
+# the web tarball and the desktop packages); it then publishes the release as
+# GitHub's "latest", which the desktop app's updater will read
+# (docs/desktop-release.md).
+git_release_draft = true
+git_release_latest = true
 changelog_path = "CHANGELOG.md"
 # The crates are nested packages, so their files aren't the placeholder's:
 # their commits release it through here.
@@ -61,6 +66,12 @@ changelog_include = [
   "factory-proto",
   "factory-core",
   "workgraph-mcp",
+  # The desktop app (its UI is in the placeholder's `include`), and the root
+  # crates it builds that nothing deployed does.
+  "luminescent-desktop",
+  "shell-core",
+  "omnigent-client",
+  "factory-server",
 ]
 
 # Every workspace crate needs an entry: release-plz releases any package it
@@ -103,16 +114,16 @@ git_only = true
 name = "luminescent-authz-admin"
 release = false
 
-# Omnigent's client, shared by the desktop and the factory. Nothing deployed
-# builds it, so it isn't in the placeholder's `changelog_include`.
+# Omnigent's client, shared by the desktop and the factory; it releases through
+# the desktop app.
 [[package]]
 name = "omnigent-client"
 release = false
 
 # The agentic factory (docs/factory): unreleased for now; its consumers pin
 # this repository by git rev. The `workgraph` function builds plan-tree,
-# factory-proto, factory-core and workgraph-mcp, so they're in the
-# placeholder's `changelog_include`; factory-server isn't deployed.
+# factory-proto, factory-core and workgraph-mcp, and the desktop app
+# factory-server, so they're in the placeholder's `changelog_include`.
 [[package]]
 name = "plan-tree"
 release = false
@@ -133,20 +144,14 @@ release = false
 name = "workgraph-mcp"
 release = false
 
-# The desktop app's release placeholder (crates/desktop-release), released by
-# release-plz-desktop.toml.
-[[package]]
-name = "luminescent-desktop-release"
-release = false
-
 # The factory's npm packages' release placeholder (packages/Cargo.toml),
 # released by release-plz-factory.toml.
 [[package]]
 name = "luminescent-factory-packages"
 release = false
 
-# The desktop shell's crates (apps/desktop), root workspace members since it
-# joined the root workspace.
+# The desktop shell's crates (apps/desktop). Not `git_only` until a release
+# tag contains them, like workgraph-neon.
 [[package]]
 name = "luminescent-desktop"
 release = false

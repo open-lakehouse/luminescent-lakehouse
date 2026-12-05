@@ -57,10 +57,11 @@ this repository holds the Neon hosts and the shared harness:
   in-process by default.
   [docs/desktop.md](docs/desktop.md) covers it;
   [docs/desktop-release.md](docs/desktop-release.md) covers its releases
-  (`desktop-v*`: release-plz with `release-plz-desktop.toml` over the
-  `crates/desktop-release` placeholder, whose `app/` symlinks mirror the app's
-  sources; `desktop-release.yml` builds the packages for macOS and Linux) and
-  the plan for the rest (updater, Homebrew cask), which waits on the app's name.
+  (with the environments, as one `v*`: `deploy.yml` calls
+  `desktop-release.yml` to build the packages for macOS and Linux, and its
+  publish attaches them; the app's version, and the release it plans Neon
+  environments from, is the root placeholder's) and the plan for the rest
+  (updater, Homebrew cask), which waits on the app's name.
   [docs/ai-gateway.md](docs/ai-gateway.md) is the (not yet built) design for
   an environment's models: MLflow's AI Gateway (or Omnigent directly) backed
   by a Databricks CLI profile or a Neon branch's AI Gateway.
@@ -117,8 +118,9 @@ this repository holds the Neon hosts and the shared harness:
   installs its release tarball, and `just deploy` the one on your `PATH`
   (`brew install open-lakehouse/tap/trestle`).
 - `release-plz.toml` + the root `Cargo.toml`'s `luminescent-lakehouse`
-  placeholder package: releases of the deployed environments (`v<version>`,
-  `CHANGELOG.md`). Merging release-plz's release PR publishes the release
+  placeholder package: releases of the deployed environments and the desktop
+  app, one version (`v<version>`, `CHANGELOG.md`, GitHub's "latest"; its
+  `include` names the app's UI, `changelog_include` its crates). Merging release-plz's release PR publishes the release
   through `deploy.yml`, which then opens the PR pinning it in `deploy.toml`;
   merging that one deploys production (`production.yml`, approval still
   required), from the published release's assets. A rollback is a PR to an

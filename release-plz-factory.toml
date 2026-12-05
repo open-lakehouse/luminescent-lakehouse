@@ -1,7 +1,7 @@
 # release-plz (https://release-plz.dev): releases of the factory's npm packages,
 # @open-lakehouse/factory-client and @open-lakehouse/factory-ui, a stream apart
-# from the environments' (release-plz.toml) and the desktop's
-# (release-plz-desktop.toml), on the same Cargo workspace. On every push to main,
+# from the environments' and the desktop app's (release-plz.toml), on the same
+# Cargo workspace. On every push to main,
 # factory-release.yml opens or updates the packages' release PR, which bumps
 # `luminescent-factory-packages` (packages/Cargo.toml, the placeholder for both)
 # and packages/CHANGELOG.md from the conventional commits that changed them.
@@ -10,7 +10,7 @@
 # (docs/factory/packages.md).
 #
 # Nothing here is published to crates.io or npm. A package added to the
-# workspace needs an entry here as well as in the other two files.
+# workspace needs an entry here as well as in release-plz.toml.
 #
 # Config reference: https://release-plz.dev/docs/config
 
@@ -20,7 +20,8 @@ dependencies_update = false
 semver_check = false
 publish = false
 # `git_only` (versions from tags, not a registry) is set on the released
-# package alone, as in release-plz-desktop.toml.
+# package alone: release-plz walks every `git_only` package's history and
+# rebuilds the workspace at its newest tag, which fails for a crate added since.
 git_tag_enable = false
 git_release_enable = false
 pr_name = "chore(factory): release v{{ version }}"
@@ -40,7 +41,7 @@ git_release_name = "Factory packages v{{ version }}"
 git_release_body = "{{ changelog }}"
 # A draft until factory-release.yml has uploaded the tarballs.
 git_release_draft = true
-# GitHub's "latest" release is the desktop app's (its updater reads it).
+# GitHub's "latest" release is the environments' and the app's (release-plz.toml).
 git_release_latest = false
 changelog_path = "packages/CHANGELOG.md"
 
@@ -101,12 +102,7 @@ release = false
 name = "workgraph-mcp"
 release = false
 
-[[package]]
-name = "luminescent-desktop-release"
-release = false
-
-# The desktop shell's crates (apps/desktop), root workspace members since it
-# joined the root workspace.
+# The desktop shell's crates (apps/desktop), released by release-plz.toml.
 [[package]]
 name = "luminescent-desktop"
 release = false

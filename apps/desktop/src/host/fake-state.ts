@@ -39,7 +39,10 @@ interface Env {
   release?: string;
 }
 
-/** The release an environment on Neon is pinned to (shell-core's `DEFAULT_VERSION`). */
+/**
+ * The release an environment on Neon is pinned to in the fakes: a fixed one, as
+ * shell-core's tests fix theirs, not the app's version (`DEFAULT_VERSION`).
+ */
 export const FAKE_DEFAULT_RELEASE = "0.0.8";
 /** The releases the fake can fetch; any other fails as GitHub would. */
 const FAKE_RELEASES = ["0.0.7", "0.0.8"];
