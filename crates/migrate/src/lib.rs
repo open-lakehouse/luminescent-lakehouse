@@ -1,7 +1,8 @@
-//! The `luminescent` CLI, which deploys a lakehouse release to a Neon branch
-//! ([`deploy`]: `init`, `fetch`, `migrate`, `auth-setup`, `secrets check`), and
-//! the `authz` schema: the permission data the functions on a branch share,
-//! its migrations, and the operations of `luminescent-admin`.
+//! The programs a luminescent lakehouse release's deploy runs on a Neon branch
+//! (`luminescent-migrate <fn|authz>`, the manifest's migrate steps, which
+//! `trestle deploy` runs from the release's CLI tarball), and the `authz`
+//! schema: the permission data the functions on a branch share, its
+//! migrations, and the operations of `luminescent-admin`.
 //!
 //! The schema lives in the branch's main database next to Neon Auth's
 //! `neon_auth`, which it refers to. Its tables are olai-auth's
@@ -18,26 +19,12 @@
 // The operations, in a crate of their own so the desktop links them too.
 pub use luminescent_authz_admin::{admin, api_key};
 
-pub mod auth_setup;
-pub mod branch;
 pub mod cli;
-pub mod config;
-pub mod deploy;
-pub mod init;
-pub mod manifest;
-pub mod migrate_branch;
-pub mod release;
-pub mod render;
-pub mod secrets;
 
 /// The env release (`v*`) this binary was built for: the root Cargo.toml's
-/// `luminescent-lakehouse` version, without the `v`. `luminescent init` pins
-/// it, and every binary's `--version` reports it.
+/// `luminescent-lakehouse` version, without the `v`. Every binary's
+/// `--version` reports it.
 pub const RELEASE: &str = env!("LUMINESCENT_RELEASE");
-
-/// The commit this binary was built from (empty when unknown). A release's
-/// CLI is built from the commit its `manifest.json` names.
-pub const COMMIT: &str = env!("LUMINESCENT_COMMIT");
 
 /// [`RELEASE`] as the tag names it (`v0.0.6`), for `--version`.
 pub const RELEASE_VERSION: &str = concat!("v", env!("LUMINESCENT_RELEASE"));

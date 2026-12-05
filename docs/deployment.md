@@ -10,38 +10,40 @@ deploy to one never touches another.
 | Staging | `staging`, off production | [`deploy.yml`](../.github/workflows/deploy.yml) | every push to `main` |
 | Production | the project's default branch (protected) | [`production.yml`](../.github/workflows/production.yml) | each release (merging the release PR), or a manual run on `main`; approved in the `production` environment either way |
 
-This repository deploys itself the way any deploy repository does, through
-the `luminescent` CLI ([Deploying from your own
-repository](#deploying-from-your-own-repository)). [`release.ts`](../release.ts)
-says what a release ships: the functions, their env and triggers, the buckets,
-and `TENANT` (OAuth resources, web origin, project).
+This repository deploys itself the way any deploy repository does, with
+[trestle](https://github.com/open-lakehouse/trestle)'s `trestle deploy`
+([Deploying from your own repository](#deploying-from-your-own-repository)).
+[`release.ts`](../release.ts) says what a release ships: the functions, their
+env and triggers, the buckets, how each authenticates its callers, the schemas
+they share, and `TENANT` (OAuth resources, web origin, project).
 [`deploy.toml`](../deploy.toml) is our deployment of it: the
 functions, the web origin, the project, and the branch policy as `[[branches]]`
 rules (production protected; `staging` off production; `preview/*` off
 staging, with a 7 day TTL and a small compute).
-[`neon.ts`](../neon.ts) spreads the `.luminescent/lakehouse.ts` the CLI renders
-from the release, plus the one thing deploy.toml can't say: Unity
-Catalog's credential vending on the branch being deployed (`deployment` in
-release.ts).
+[`neon.ts`](../neon.ts) spreads the `.trestle/release.ts` trestle renders from
+the release, plus the one thing deploy.toml can't say: Unity Catalog's
+credential vending on the branch being deployed (`deployment` in release.ts).
 
 All three workflows call
 [`neon-deploy.yml`](../.github/workflows/neon-deploy.yml), which:
 
 1. builds the linux-arm64 bundle of every function in `release.ts`;
-2. builds `luminescent` from the same commit, zips the bundles and writes a
-   `manifest.json` of this commit (`just release-functions` + `bun
-   scripts/manifest.ts`), the release's own assets but the web tarball. The
-   CLI refuses to migrate with a build from another commit than the manifest's;
-3. runs `luminescent deploy <branch> --release <version> --assets
-   target/release-assets`, the path a deploy repository takes but the
-   download. It checks each zip against `SHA256SUMS` and the manifest and
-   unpacks it, creates the branch from its rule's `parent` when missing,
-   enables Neon Auth, migrates the branch (`authz` first, over its direct
-   connection string), runs `neon deploy --update-existing` (with
-   `--allow-protected` on production), reconciles Neon Auth (see
-   [auth.md](auth.md)), reports missing secrets, and checks `GET /health` on
-   each function. The handler starts the service, and checks its schema,
-   before it answers, so a failed start fails the deploy;
+2. builds this runner's `luminescent` CLI tarball from the same commit (`just
+   cli-archive-dev`), zips the bundles and writes a `manifest.json` of this
+   commit (`just release-functions` + `bun scripts/manifest.ts`): the
+   release's own assets but the web tarball;
+3. runs trestle's deploy action (`trestle deploy <branch> --release <version>
+   --assets target/release-assets`), the path a deploy repository takes but
+   the download. It checks each asset against `SHA256SUMS` and the manifest and
+   unpacks it, refuses a function that doesn't say how it authenticates its
+   callers, creates the branch from its rule's `parent` when missing, enables
+   Neon Auth, creates the functions' databases, runs the release's `migrate`
+   steps (`luminescent-migrate authz` first, over the branch's direct
+   connection string, from the CLI tarball), runs `neon deploy
+   --update-existing` (with `--allow-protected` on production), reconciles
+   Neon Auth (see [auth.md](auth.md)), reports missing secrets, and checks `GET
+   /health` on each function. The handler starts the service, and checks its
+   schema, before it answers, so a failed start fails the deploy;
 4. on previews, sets the preview's own vending key ([The vending
    key](#the-vending-key));
 5. where Unity Catalog vends Neon storage keys (staging and previews, `vending`
@@ -54,9 +56,10 @@ The deploy job runs in the matching GitHub environment, so each PR and commit
 links to its deployment. On previews, `preview.yml`'s `e2e` job then runs an
 OAuth sign-in through the web app's pages for the branch, with a throwaway user
 it deletes afterwards ([web.md](web.md#end-to-end-test)). Its `action` job
-then deploys the same release to the preview again through the reusable action
-([Using the action](#using-the-action)), with a CLI tarball built from the PR
-(`just cli-archive`), and checks that the second deploy changes nothing.
+then deploys the same release to the preview again with trestle's deploy action
+([Using the action](#using-the-action)), and `nothing changed` reads that job's
+log to check the second deploy changed nothing: no branch, database or Neon
+Auth change, and no second `neon deploy` for a function URL.
 
 ## Releases
 
@@ -101,34 +104,52 @@ from another repository and another Neon account
 | Asset | What |
 |---|---|
 | `<fn>-<version>-linux-arm64.zip` | Each `release.ts` function's `dist/`: the bundle that staged in the same run, as `neon deploy` ships it (unbundled) |
-| `luminescent-<version>-<target>.tar.gz` | The [`luminescent` CLI](#deploying-from-your-own-repository), and its aliases `luminescent-migrate` and `luminescent-admin`, for `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` (glibc 2.28 or newer) and `aarch64-apple-darwin`. The migrations are embedded, so they apply the schema the release's functions check. `luminescent --version` names the release (`v<version>`) |
+| `luminescent-<version>-<target>.tar.gz` | The programs the release's deploy steps run: `luminescent-migrate` (a service's migrations, `luminescent migrate-service`) and `luminescent-admin` (the `authz` data, `luminescent admin`, [auth.md](auth.md)), for `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` (glibc 2.28 or newer) and `aarch64-apple-darwin`. The migrations are embedded, so they apply the schema the release's functions check. `luminescent --version` names the release (`v<version>`) |
 | `luminescent-web-<version>.tar.gz` | The self-hostable auth pages ([web.md](web.md#self-hosting)) |
-| `manifest.json` | Per function: its asset and sha256, `env`, secrets, database, whether it migrates, OAuth resource, triggers and `requires` (the functions it doesn't work without); the release's deploy `steps`; the CLI tarballs by target; the web tarball; the upstream pins and the commit |
+| `manifest.json` | Per function: its asset and sha256, `env`, secrets (and `optionalSecrets`, those it runs without), database, whether it migrates, OAuth resource, `callers` (how it authenticates them), the `schemas` it reads, triggers and `requires` (the functions it doesn't work without); the release's deploy `steps`; its sign-in pages and CLI client (`auth`); the CLI tarballs by target; the web tarball; the upstream pins and the commit |
 | `SHA256SUMS` | All of the above, for `sha256sum -c` |
 
 Every asset has a build provenance attestation:
 `gh attestation verify <file> --repo open-lakehouse/luminescent-lakehouse`.
 
 The manifest takes each fact from one place: the functions, their `env` and
-triggers from `release.ts`, `requires` from its `REQUIRES`, the OAuth
-resources from `TENANT.resources`, and `SECRETS`, `DATABASE` and `NEEDS_PG`
-from [`scripts/function.sh`](../scripts/function.sh). Its `steps` are the
-commands a deploy runs from the release's own CLI tarball, in order: in the
-`migrate` phase, `luminescent-migrate authz`, then `luminescent-migrate <fn>`
-for each function that migrates, each with `DATABASE_URL` set to the branch's
-direct connection string (`direct-url`).
+triggers from `release.ts`, `requires` from its `REQUIRES`, `callers` from
+`CALLERS`, the schemas from `READS` and `MIGRATES`, `optionalSecrets` from
+`OPTIONAL_SECRETS`, `auth` from `releaseAuth`, the OAuth resources from
+`TENANT.resources`, and `SECRETS`, `DATABASE` and `NEEDS_PG` from
+[`scripts/function.sh`](../scripts/function.sh). Its `steps` are the commands
+a deploy runs from the release's own CLI tarball, in order: in the `migrate`
+phase, `luminescent-migrate authz` (which migrates the `authz` and
+`luminescent` schemas), then `luminescent-migrate <fn>` for each function that
+migrates, each with `DATABASE_URL` set to the branch's direct connection
+string (`direct-url`).
+
+A step runs only when its own function is deployed. So a function that reads a
+schema another function's step migrates requires that function: every function
+checks its callers' API keys in `authz.api_keys`, so headwaters, workgraph and
+unitycatalog each require `authz`, and a deployment of any of them migrates
+`authz` first. trestle deploys a function with what it requires and refuses a
+`functions` list that leaves one out, naming it, before anything is fetched.
+`bun scripts/manifest.ts` refuses a release that breaks the rule, as trestle's
+reader does from the step and function `schemas`, and `just tooling-test`
+checks it for every function of this release.
+
+Every function says how it authenticates its callers (`callers`), because a
+Neon Function's URL is reachable from the internet, and trestle deploys no
+function that doesn't: headwaters, workgraph and unitycatalog take the
+branch's Neon Auth (tokens for their OAuth resource) or an `olk_` API key
+(`neon-auth`), and authz a token per calling service (`token`). Releases
+before v0.0.9 don't say, so trestle can't deploy them.
 
 The format is trestle's distribution manifest
 ([`olai_stack_topology::distribution`](https://github.com/open-lakehouse/trestle/blob/main/crates/stack-topology/src/distribution.rs)),
 and `just tooling-test` validates the manifest against its published JSON
-Schema (`distribution.v1.schema.json`, from the pinned olai-stack-topology).
-Its `schema` only changes for a change a reader has to handle; fields like
-`requires` and `steps` (added after v0.0.7) don't, and older readers ignore
-them. `luminescent fetch` and `deploy`
-refuse a `functions` list that leaves out a function another one requires
-(`unitycatalog` requires `authz`), naming it, before anything is fetched. To assemble the assets locally, after
-`just build <fn>` for each function (and optionally
-`just cli-archive <version> <target>`):
+Schema (`distribution.v1.schema.json`, at the trestle release
+[`scripts/trestle.ts`](../scripts/trestle.ts) pins). Its `schema` only changes
+for a change a reader has to handle; fields like `requires`, `steps`,
+`callers` and `schemas` don't, and older readers ignore them. To assemble the
+assets locally, after `just build <fn>` for each function and `just
+cli-archive <version> <target>`:
 
 ```bash
 just release-assets <version>    # into target/release-assets/
@@ -136,59 +157,55 @@ just release-assets <version>    # into target/release-assets/
 
 ## Deploying from your own repository
 
-The `luminescent` CLI deploys a release to a branch of your own Neon project
-from a repository of your own, with nothing to build
-([#110](https://github.com/open-lakehouse/luminescent-lakehouse/issues/110)).
-The repository holds a `deploy.toml`, a `neon.ts` and a short workflow.
+[trestle](https://github.com/open-lakehouse/trestle) deploys a release to a
+branch of your own Neon project from a repository of your own, with nothing to
+build ([#110](https://github.com/open-lakehouse/luminescent-lakehouse/issues/110)).
+The repository holds a `deploy.toml`, a `neon.ts`, a `package.json` pinning
+the Neon CLI, and a short workflow. Install trestle from Homebrew (`brew
+install open-lakehouse/tap/trestle`) or its release tarball
+(`trestle-<target>.tar.gz` on
+[trestle's releases](https://github.com/open-lakehouse/trestle/releases), with a
+`.sha256`).
 
 ```bash
-# The CLI: from a release's luminescent-<version>-<target>.tar.gz (or `cargo
-# run -p luminescent-migrate --bin luminescent --` in this repository).
-luminescent init --project-id <neon-project>   # deploy.toml, neon.ts, package.json, .gitignore, workflow
-npm install                                    # the Neon CLI and @neon/config it pins
-npx neon login                                 # or NEON_API_KEY
-luminescent deploy dev                         # creates `dev` if missing
-luminescent secrets check dev                  # then set what it lists
+trestle init --release 0.0.9 --repository open-lakehouse/luminescent-lakehouse \
+  --web-origin https://luminescent-lakehouse.vercel.app \
+  --project-id <neon-project>     # deploy.toml, neon.ts, package.json, .gitignore, workflow
+npm install                       # the Neon CLI and @neon/config it pins
+npx neon login                    # or NEON_API_KEY
+trestle deploy dev                # creates `dev` if missing
+trestle secrets check dev         # then set what it lists
 ```
 
 | Command | What |
 |---|---|
-| `luminescent init` | Writes `deploy.toml` (pinned to the CLI's release), a starter `neon.ts`, `package.json` (`neon`, `@neon/config`), `.gitignore` and `.github/workflows/deploy.yml`: the ones missing. It keeps an existing `deploy.toml` when it is valid (one trestle rendered, say), and the workflow then follows that file's release; an invalid one is an error. `--force` overwrites them all |
-| `luminescent fetch` | Downloads the pinned release's `manifest.json`, `SHA256SUMS` and function zips into `.luminescent/v<version>/` (gitignored). It checks each zip against `SHA256SUMS` and the manifest, unpacks it, and writes `.luminescent/lakehouse.ts`. A zip already unpacked isn't fetched again. `--assets <dir>` reads a release's assets from a directory (`just release-assets`), `--bundles <dir>` takes locally built `dist/`s (`<dir>/<fn>/index.mjs`) |
-| `luminescent migrate <branch>` | `authz`, then the schema of each deployed function that has one, over the branch's direct connection string, creating a function's database when missing |
-| `luminescent auth-setup <branch>` | The branch's Neon Auth: OAuth resources, trusted domains, the OAuth server with the web origin's pages, the CLI's client. A second run changes nothing |
-| `luminescent secrets check <branch>` | The manifest's secrets the deployed functions lack, with the command that sets each; exits 1 when a required one is missing |
-| `luminescent deploy <branch>` | `fetch`, the branch created when missing (from its rule's `parent`, `--parent`, or the default branch), Neon Auth enabled when the branch has none (before `migrate`, which grants the PDP read access to Neon Auth's users), `migrate`, `neon deploy --update-existing` (`--allow-protected` for a protected rule, or with `--allow-protected`), `auth-setup`, `secrets check` (a warning), and `GET /health` on each function |
-| `luminescent admin …` | The branch's `authz` data over `DATABASE_URL`; the same as `luminescent-admin` ([auth.md](auth.md)) |
-| `luminescent migrate-service <fn>` | One service's migrations over `DATABASE_URL`; the same as `luminescent-migrate <fn>` |
+| `trestle init` | Writes `deploy.toml`, a starter `neon.ts`, `package.json` (`neon`, `@neon/config`), `.gitignore` and `.github/workflows/deploy.yml`: the ones missing. A new `deploy.toml` needs `--release`, `--repository` and `--web-origin`; an existing valid one is kept. `--force` overwrites the other files |
+| `trestle deploy [<branch>]` | Deploys to `<branch>`, or to `@default`, the project's default branch whatever Neon named it. Fetches the pinned release into `.trestle/v<version>/` (gitignored), checks each asset against `SHA256SUMS` and the manifest, and writes `.trestle/release.ts`. Then the branch, created when missing (from its rule's `parent`, `--parent`, or the default branch), Neon Auth enabled when it has none, the functions' databases, the release's `migrate` steps from its CLI tarball, `neon deploy --update-existing` (`--allow-protected` for a protected rule, or with `--allow-protected` on the project's default branch), the release's `post-apply` steps, Neon Auth reconciled (OAuth resources, trusted domains, the OAuth server with the web origin's pages, the CLI's client), the secrets check (a warning), and `GET /health` on each function. A second run changes nothing |
+| `trestle secrets check [<branch>]` | The manifest's secrets the deployed functions lack, with the command that sets each, and the optional ones with what needs them; exits 1 when a required one is missing |
 
-`-C <dir>` runs any of them on another directory, and `--release <version>`
-(`fetch` and the branch commands) deploys another release than
-deploy.toml pins, e.g. one from `--assets`, as this repository's CI
-deploys the release built from its commit. The Neon project is
-`--project-id`, `neon.project_id` or `NEON_PROJECT_ID`, in that order. The CLI
-drives Neon through the repository's own `neon` (`node_modules/.bin/neon`), or
-the one on `PATH` or `NEON_CLI`.
+`-C <dir>` runs them on another directory, `--release <version>` deploys
+another release than deploy.toml pins, and `--assets <dir>` reads a release's
+assets from a directory (`just release-assets`) instead of its GitHub release,
+as this repository's CI deploys the release built from its commit. The Neon
+project is `--project-id`, `neon.project_id` or `NEON_PROJECT_ID`, in that
+order. trestle drives Neon through `NEON_CLI`, which the action points at the
+repository's own `node_modules/.bin/neon`.
 
-The CLI's migrations must be the ones the release's functions expect: a
-function refuses a schema with a migration it doesn't know. A release's CLI is
-built from the commit its `manifest.json` names, so `migrate` and `deploy`
-refuse a CLI built from another commit (a development build, or another
-release's). To deploy a release with a development build anyway, point
-`LUMINESCENT_MIGRATE` at the release's own `luminescent-migrate`, which then
-runs the migrations.
+The release's migrations run from its own CLI tarball (`cli` in the
+manifest, the one for the host's target), so they are always the ones the
+release's functions expect: a function refuses a schema with a migration it
+doesn't know.
 
-`.luminescent/lakehouse.ts` holds the release's functions (with `source`
-pointing at the unpacked `dist/`s), its triggers, the buckets its functions
-need (`buckets` in the manifest, from v0.0.7; Unity Catalog's managed storage
-is on `lakehouse`), and a `branch` hook built
-from `[[branches]]`. The starter `neon.ts` spreads it:
+`.trestle/release.ts` holds the release's functions (with `source` pointing at
+the unpacked `dist/`s), its triggers, the buckets its functions need (Unity
+Catalog's managed storage is on `lakehouse`), and a `branch` hook built from
+`[[branches]]`. The starter `neon.ts` spreads it:
 
 ```ts
 import { defineConfig } from "@neon/config/v1";
-import lakehouse from "./.luminescent/lakehouse.ts";
+import release from "./.trestle/release.ts";
 
-export default defineConfig({ auth: true, ...lakehouse });
+export default defineConfig({ auth: true, ...release });
 ```
 
 `@neon/config` loads `neon.ts` with jiti, which resolves the gitignored import
@@ -204,18 +221,17 @@ writes from a plan too. It is typed and strict: unknown keys are errors, and a
 `schema` other than `1` is refused before anything else. (It was
 `luminescent.toml` before; rename the file, and drop a `[[branches]]` rule's
 `authz_reset`, which is gone: reset a branch's `authz` by hand, see
-[auth.md](auth.md). Every command, `init` included, refuses a repository that
-has only a `luminescent.toml`.)
+[auth.md](auth.md).)
 
 ```toml
 schema = 1
 # The functions to deploy; all of the release's when absent. A function's
-# `requires` (the manifest's) must be in it too: unitycatalog needs authz.
+# `requires` (the manifest's) must be in it too: every function needs authz.
 functions = ["headwaters", "authz", "unitycatalog", "workgraph"]
 
 [release]
 version = "0.0.6"                                    # the env release (a leading `v` is fine)
-repository = "open-lakehouse/luminescent-lakehouse"  # whose GitHub releases; this one by default
+repository = "open-lakehouse/luminescent-lakehouse"  # whose GitHub releases (required without --assets)
 
 [neon]
 project_id = "cool-poetry-28343550"                  # else --project-id or NEON_PROJECT_ID
@@ -230,7 +246,7 @@ optional_secrets = ["NEON_API_KEY"]                  # `secrets check` notes the
 
 [auth]
 trusted_domains = ["http://localhost:4322"]          # besides web.origin
-cli_client = { name = "luminescent CLI", redirect_uris = ["http://127.0.0.1:8765/callback"] }
+cli_client = { name = "luminescent CLI", redirect_uris = ["http://127.0.0.1:8765/callback"] }  # over the release's
 
 # The branch policy, first match wins: `match` is a glob over the name (`*`
 # matches anything) or `@default`, the project's default branch.
@@ -246,7 +262,9 @@ compute = { min_cu = 0.25, max_cu = 1, suspend_timeout = "5m" }
 ```
 
 Every secret the manifest lists for a deployed function counts as required,
-unless `optional_secrets` names it. Secrets are set once per branch, as for
+unless the release marks it optional (`optionalSecrets`: unitycatalog's
+`NEON_API_KEY`, which only credential vending needs) or `optional_secrets`
+names it. `secrets check` notes an optional one with what needs it. Secrets are set once per branch, as for
 this repository's own ([Secrets](#secrets)): `neon deploy` leaves env it doesn't
 declare alone, and child branches inherit their parent's.
 
@@ -256,11 +274,10 @@ An env value, the release's or `[function.<slug>] env`'s, can refer to
 another deployed function's URL as `${<SLUG>_FUNCTION_URL}` (the slug in
 capitals, e.g. `${AUTHZ_FUNCTION_URL}`). That is the only substitution, and
 the function must be one this deployment ships. Neon only gives a function its
-URL when the function is first deployed on a branch, so `luminescent deploy`
+URL when the function is first deployed on a branch, so `trestle deploy`
 reads the URLs from the branch before `neon deploy`. On a branch that doesn't
 have the function yet, it leaves the variable out, deploys, and runs `neon
-deploy` again with it set. `luminescent fetch` renders `lakehouse.ts` without
-such variables, and says so.
+deploy` again with it set.
 
 The release's unitycatalog finds its policy decision point this way
 (`AUTHZ_URL = "${AUTHZ_FUNCTION_URL}"`), and trestle renders the same
@@ -273,41 +290,76 @@ release's `luminescent-web` tarball to avoid both
 
 ### Using the action
 
-`luminescent init` writes a workflow that runs the deploy action of the release
-it pins, by its commit:
+trestle's deploy action installs Node, bun, the repository's npm dependencies
+(`bun.lock`, `package-lock.json` or `package.json`) and trestle's release
+tarball (checked against its `.sha256`), then runs `trestle deploy`. Pin it by
+the commit of a trestle release:
 
 ```yaml
 - uses: actions/checkout@<sha>
   with: { persist-credentials: false }
-- uses: open-lakehouse/luminescent-lakehouse/deploy@<release commit> # v<version>
+- uses: open-lakehouse/trestle/deploy@074b3cd3e2c0f91a0751ec8906ba97aa2af284db # olai-trestle-v0.0.46
   with:
-    branch: main
+    trestle-version: "0.0.46"
+    # branch: preview/x   # the project's default branch (`@default`) when left out
   env:
     NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
     NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
 ```
 
-[`deploy/action.yml`](../deploy/action.yml) installs Node, bun and the
-repository's npm dependencies (`bun.lock`, `package-lock.json` or
-`package.json`, scripts off), downloads the release's
-`luminescent-<version>-<target>.tar.gz` and checks it against the release's
-`SHA256SUMS`, then runs `luminescent deploy`. NEON_API_KEY and NEON_PROJECT_ID
-are the secret and variable the Neon GitHub integration sets.
+NEON_API_KEY and NEON_PROJECT_ID are the secret and variable the Neon GitHub
+integration sets.
 
 | Input | |
 |---|---|
-| `branch` | The Neon branch, created when missing (required) |
+| `branch` | The Neon branch, created when missing; `@default`, the project's default branch whatever its name, when left out |
+| `trestle-version` | The trestle release to install (required unless `trestle-assets`) |
+| `release` | The release to deploy; deploy.toml's `release.version` by default |
+| `assets` | A release-assets directory in place of the GitHub release (zips, CLI tarball, manifest, `SHA256SUMS`), for testing a release before it is out |
 | `parent` | The branch a missing one is created from, over its rule's |
-| `allow-protected` | `--allow-protected` where no rule marks the branch `protected` (`false`) |
-| `version` | The release to install and deploy; deploy.toml's `release.version` by default |
+| `allow-protected` | `--allow-protected` on the project's default branch where no rule marks it `protected` (`false`) |
+| `project-id` | The Neon project, over deploy.toml's and NEON_PROJECT_ID |
 | `working-directory` | The deploy repository (`.`) |
-| `assets` | A release-assets directory in place of the GitHub release (CLI tarball, `SHA256SUMS`, zips, manifest), for testing a release before it is out |
 | `install` | Install the npm dependencies (`true`) |
-| `repository` | Whose releases carry the CLI; deploy.toml's `release.repository` by default, else `open-lakehouse/luminescent-lakehouse` |
+| `trestle-assets` | A directory holding a trestle build's `trestle-<target>.tar.gz` and `.sha256`, instead of a release |
 
-Its outputs are `version`, `log` (the deploy's output as a file, without
-masked values) and `luminescent` (the installed binary, for later steps such
-as `secrets check`).
+Its output is `trestle`, the installed binary, for later steps such as
+`"$TRESTLE" secrets check <branch>`.
+
+#### From luminescent's deploy action
+
+`open-lakehouse/luminescent-lakehouse/deploy` and the `luminescent init`,
+`fetch`, `migrate`, `auth-setup`, `secrets check` and `deploy` commands are
+gone: trestle deploys a release now, from the same `deploy.toml`. A deploy
+repository on them moves like this:
+
+1. Deploy v0.0.9 or later: trestle refuses an earlier release, whose functions
+   don't say how they authenticate their callers.
+2. In the workflow, replace
+   `open-lakehouse/luminescent-lakehouse/deploy@<commit>` with
+   `open-lakehouse/trestle/deploy@<commit> # olai-trestle-v<version>`, add
+   `trestle-version: "<version>"`, and rename `version` to `release`. The
+   `repository` input is gone (deploy.toml's `release.repository`), and so are
+   the `version`, `log` and `luminescent` outputs (`trestle` is the binary).
+   `trestle init` writes a workflow that installs trestle and runs it, if you
+   would rather not use the action.
+3. In `deploy.toml`, set `release.repository =
+   "open-lakehouse/luminescent-lakehouse"`: trestle has no default.
+   `[auth] cli_client` can go, since the release names its own.
+4. In `neon.ts`, import `./.trestle/release.ts` instead of
+   `./.luminescent/lakehouse.ts`, and read `TRESTLE_NEON_BRANCH` instead of
+   `LUMINESCENT_NEON_BRANCH`. In `.gitignore`, replace `.luminescent/` with
+   `.trestle/`, and delete the old directory.
+5. `luminescent deploy <branch>` and friends become `trestle deploy <branch>`
+   and `trestle secrets check <branch>`, with the same `-C`, `--release`,
+   `--assets`, `--parent`, `--allow-protected` and `--project-id`.
+   `--allow-protected` is now refused on any branch but the project's
+   default; a `protected = true` rule still deploys a protected branch.
+   `--bundles` and `LUMINESCENT_MIGRATE` are gone: the migrations always run
+   from the release's own CLI tarball.
+
+`luminescent-migrate` and `luminescent-admin` (`luminescent migrate-service`
+and `luminescent admin`) stay in the release's CLI tarball.
 
 ## Promoting to production by hand
 
@@ -341,7 +393,9 @@ A function's own secrets stay on Neon. `neon deploy` only writes the `env` keys
 `release.ts` declares and leaves the rest alone, so a secret is set once per
 branch, in the Neon Console or with
 `neon functions deploy <slug> --branch <branch> --src <dist> --no-bundle --env KEY=value`,
-and is never declared in `release.ts` or stored in GitHub. headwaters needs none.
+and is never declared in `release.ts` or stored in GitHub. headwaters needs
+none: it authenticates its callers with the branch's Neon Auth (tokens for its
+`headwaters` resource) and `authz`'s API keys, like unitycatalog.
 unitycatalog needs `UC_SERVER_KEK`, its key-encryption key, and
 `AUTHZ_TOKEN_UNITYCATALOG` (below); see
 [its README](../crates/unitycatalog-neon/README.md#secrets). Where it vends
@@ -488,19 +542,23 @@ bunx neon login
 just deploy <branch>        # e.g. a personal dev branch; asks before production
 ```
 
-`just deploy` is what CI runs: it builds every function and the CLI from the
-checkout, then `luminescent deploy <branch> --release <version> --assets
-target/release-assets`, then registers the branch's storage. For one step at a
-time, `cargo run -p luminescent-migrate --bin luminescent -- migrate <branch>`
-(or `auth-setup`, `secrets check`) after a `fetch --release <version> --assets
-target/release-assets`.
+`just deploy` is what CI runs: it builds every function and this host's CLI
+tarball from the checkout (`just cli-archive-dev`), then `trestle deploy
+<branch> --release <version> --assets target/release-assets` with the
+trestle on your `PATH` (`brew install open-lakehouse/tap/trestle`, at
+[`scripts/trestle.ts`](../scripts/trestle.ts)'s version), then registers the
+branch's storage. `trestle secrets check <branch> --release <version> --assets
+target/release-assets` reports a branch's missing secrets the same way.
 
 ## Adding a service
 
 Host it as a crate (see [AGENTS.md](../AGENTS.md)), make sure its handler
-serves `GET /health`, set its secrets on each branch, and add it to the
-`functions` of `release.ts`, with its OAuth resource in `TENANT.resources` (or in
-`INTERNAL_FUNCTIONS`, if only the other functions call it, like `authz`).
+serves `GET /health` and authenticates its callers, set its secrets on each
+branch, and add it to the `functions` of `release.ts`, with its OAuth resource
+in `TENANT.resources` (or in `INTERNAL_FUNCTIONS`, if only the other functions
+call it, like `authz`), how it authenticates its callers in `CALLERS`, and the
+schemas it reads in `READS` (with `authz` in its `REQUIRES` when it reads
+`authz`).
 The deploy workflows pick it up from there.
 
 ## One-time setup

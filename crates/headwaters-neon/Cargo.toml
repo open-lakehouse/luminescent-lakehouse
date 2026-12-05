@@ -18,7 +18,9 @@ test = false
 doctest = false
 
 [dependencies]
-headwaters = { workspace = true }
+# `olai-auth`: callers authenticate with the branch's Neon Auth or an `olk_`
+# API key (headwaters#96), set in release.ts; +0.8 MiB zipped.
+headwaters = { workspace = true, features = ["olai-auth"] }
 axum = { workspace = true }
 http-body-util = "0.1"
 # `async` runs `#[napi] async fn`s on napi's own tokio runtime, which is also

@@ -23,5 +23,5 @@ node_modules/
 
 .claude/worktrees/
 
-# `luminescent fetch`: the release neon.ts deploys.
-.luminescent/
+# `trestle deploy`: the release neon.ts deploys.
+.trestle/

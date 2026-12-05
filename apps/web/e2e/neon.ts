@@ -1,7 +1,7 @@
 // The end-to-end test's inputs and helpers: the preview branch's Neon Auth (via
 // the Neon CLI), PKCE, and the access token's checks. What the branch should
 // have (client, redirect URI, resource, web app origin) comes from the root
-// release.ts, the same `authSetup` that `luminescent auth-setup` applies
+// release.ts, the same `authSetup` that `trestle deploy` applies
 // (deploy.toml's web origin and CLI client agree with it; `just
 // tooling-test` checks that).
 

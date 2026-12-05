@@ -16,7 +16,10 @@ on:
       - release.ts
       - deploy.toml
       - scripts/**
-      - deploy/**
+      # The trestle pin, checked the same everywhere (scripts/contracts.test.ts).
+      - .github/workflows/neon-deploy.yml
+      - .github/workflows/preview.yml
+      - docs/deployment.md
       - package.json
       - bun.lock
       - bunfig.toml

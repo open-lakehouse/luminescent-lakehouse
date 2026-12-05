@@ -71,7 +71,7 @@ export async function standIns(decide) {
   const authUrl = `${origin}/neondb/auth`;
 
   // What Neon sets for the function, with a throwaway KEK in place of the
-  // branch secret, and the AUTHZ_URL `luminescent deploy` sets (the branch's
+  // branch secret, and the AUTHZ_URL `trestle deploy` sets (the branch's
   // authz function).
   process.env.NEON_AUTH_BASE_URL = authUrl;
   process.env.NEON_AUTH_JWKS_URL = `${authUrl}/.well-known/jwks.json`;

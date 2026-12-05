@@ -1,13 +1,15 @@
 // The release manifest and deploy.toml against the JSON Schemas trestle
-// publishes for them, at the pinned olai-stack-topology: `bun test ./scripts`
-// (`just tooling-test`).
+// publishes for them, at the trestle release this repository deploys with
+// (scripts/trestle.ts), and that release pinned the same everywhere: `bun test
+// ./scripts` (`just tooling-test`).
 
 import { beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import Ajv2020, { type ValidateFunction } from "ajv/dist/2020.js";
-import { NO_OAUTH_RESOURCE, release, REQUIRES, TENANT } from "../release.ts";
-import { type Asset, buildManifest, functionFacts, type ManifestInput } from "./manifest.ts";
+import { buildManifest } from "./manifest.ts";
+import { asset, thisReleaseInput } from "./this-release.ts";
+import { TRESTLE_COMMIT, TRESTLE_REPOSITORY, TRESTLE_VERSION } from "./trestle.ts";
 import { trestleSchema } from "./trestle-schema.ts";
 
 const ROOT = join(import.meta.dir, "..");
@@ -16,29 +18,12 @@ const ajv = new Ajv2020({ allErrors: true, strict: false, validateFormats: false
 const errors = (validate: ValidateFunction, value: unknown): string[] =>
   validate(value) ? [] : (validate.errors ?? []).map((e) => `${e.instancePath} ${e.message}`);
 
-const asset = (name: string): Asset => ({ name, sha256: "ab".repeat(32), size: 1 });
-
 /** This release's manifest, as scripts/manifest.ts builds it from release.ts and scripts/function.sh. */
 function thisRelease() {
-  process.chdir(ROOT);
-  const slugs = Object.keys(release.functions);
-  const input: ManifestInput = {
-    version: "1.2.3",
-    commit: "c0ffee",
-    functions: release.functions,
-    triggers: release.triggers,
-    buckets: release.buckets,
-    resources: TENANT.resources,
-    internal: NO_OAUTH_RESOURCE,
-    requires: REQUIRES,
-    facts: Object.fromEntries(slugs.map((s) => [s, functionFacts(s)])),
-    dependencies: {},
-    assets: [
-      ...slugs.map((s) => asset(`${s}-1.2.3-linux-arm64.zip`)),
-      asset("luminescent-1.2.3-aarch64-apple-darwin.tar.gz"),
-      asset("luminescent-web-1.2.3.tar.gz"),
-    ],
-  };
+  const input = thisReleaseInput("1.2.3", [
+    asset("luminescent-1.2.3-aarch64-apple-darwin.tar.gz"),
+    asset("luminescent-web-1.2.3.tar.gz"),
+  ]);
   // As written to disk.
   return JSON.parse(JSON.stringify(buildManifest(input))) as Record<string, unknown>;
 }
@@ -49,10 +34,11 @@ describe("manifest.json against trestle's distribution schema", () => {
     validate = ajv.compile(await trestleSchema("distribution.v1.schema.json"));
   });
 
-  test("this release's manifest is valid, steps and requires included", () => {
+  test("this release's manifest is valid, steps, requires, callers and auth included", () => {
     const m = thisRelease();
     expect(errors(validate, m)).toEqual([]);
     expect((m.steps as unknown[]).length).toBeGreaterThan(0);
+    expect(m.auth).toBeDefined();
   });
 
   test("the schema refuses what trestle's reader would", () => {
@@ -68,6 +54,12 @@ describe("manifest.json against trestle's distribution schema", () => {
     expect(bad((v) => (v.steps[0].argv = []))).toBe(true);
     expect(bad((v) => delete v.functions.authz.database)).toBe(true);
     expect(bad((v) => (v.functions.authz.asset.sha256 = "x"))).toBe(true);
+    expect(bad((v) => (v.functions.authz.callers = "anyone"))).toBe(true);
+    expect(bad((v) => (v.auth.pages.login = "sign-in"))).toBe(true);
+    // T1's fields (olai-trestle v0.0.46): schema names, and a reason per optional secret.
+    expect(bad((v) => (v.steps[0].schemas = ["Authz"]))).toBe(true);
+    expect(bad((v) => (v.functions.workgraph.schemas = ["1x"]))).toBe(true);
+    expect(bad((v) => (v.functions.unitycatalog.optionalSecrets = ["NEON_API_KEY"]))).toBe(true);
     // Unknown fields are additions within schema 1.
     expect(bad((v) => (v.later = true))).toBe(false);
   });
@@ -81,5 +73,38 @@ describe("deploy.toml against trestle's deploy config schema", () => {
     const reset = structuredClone(config);
     reset.branches[1].authz_reset = "legacy";
     expect(errors(validate, reset).length).toBeGreaterThan(0);
+  });
+});
+
+describe("the trestle release, pinned the same everywhere", () => {
+  const files = [
+    ...[...new Bun.Glob(".github/workflows/*.yml").scanSync(ROOT)],
+    "docs/deployment.md",
+    "AGENTS.md",
+  ];
+
+  test("every use of its deploy action is the pinned commit, labelled with its version", () => {
+    const uses = files.flatMap((f) =>
+      [...readFileSync(join(ROOT, f), "utf8").matchAll(/open-lakehouse\/trestle\/deploy@([0-9a-f]+)(?:\s+#\s+(\S+))?/g)].map(
+        (m) => ({ f, commit: m[1], label: m[2] }),
+      ),
+    );
+    expect(uses.length).toBeGreaterThan(0);
+    for (const u of uses) {
+      expect(u, u.f).toEqual({ f: u.f, commit: TRESTLE_COMMIT, label: `olai-trestle-v${TRESTLE_VERSION}` });
+    }
+  });
+
+  test("every trestle-version is the pinned release", () => {
+    const versions = files.flatMap((f) =>
+      [...readFileSync(join(ROOT, f), "utf8").matchAll(/trestle-version:\s*"?([0-9.]+)"?/g)].map((m) => ({ f, v: m[1] })),
+    );
+    expect(versions.length).toBeGreaterThan(0);
+    for (const { f, v } of versions) expect({ f, v }).toEqual({ f, v: TRESTLE_VERSION });
+  });
+
+  test("the pin is trestle's", () => {
+    expect(TRESTLE_REPOSITORY).toBe("open-lakehouse/trestle");
+    expect(TRESTLE_COMMIT).toMatch(/^[0-9a-f]{40}$/);
   });
 });

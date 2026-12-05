@@ -93,7 +93,8 @@ jobs:
 
   # The release's CLI (`just cli-archive`): luminescent and its aliases
   # luminescent-migrate and luminescent-admin, built from the released commit,
-  # for each target. The deploy action (deploy/action.yml) installs it.
+  # for each target. `trestle deploy` runs the release's migrate steps
+  # (`luminescent-migrate <fn>`) from the one for its host.
   cli:
     name: cli (${{ matrix.target }})
     needs: release

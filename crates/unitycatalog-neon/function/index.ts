@@ -58,12 +58,12 @@ function trustNodeRoots(): void {
 }
 
 // The branch's `authz` function, the policy decision point every request is
-// checked with: `luminescent deploy` sets AUTHZ_URL to its URL (release.ts:
+// checked with: `trestle deploy` sets AUTHZ_URL to its URL (release.ts:
 // `${AUTHZ_FUNCTION_URL}`, resolved from the branch), as trestle wires one.
 export class MissingAuthzUrl extends Error {
   constructor() {
     super(
-      "AUTHZ_URL is not set: it is the branch's authz function URL, which `luminescent deploy` sets (release.ts: ${AUTHZ_FUNCTION_URL})",
+      "AUTHZ_URL is not set: it is the branch's authz function URL, which `trestle deploy` sets (release.ts: ${AUTHZ_FUNCTION_URL})",
     );
     this.name = "MissingAuthzUrl";
   }

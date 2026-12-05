@@ -34,7 +34,7 @@ needed two build-time settings that tied one build to one project and region.
 | `/auth/consent` | The OAuth server's consent page. |
 
 Each branch's OAuth server is pointed at its own two `auth/` pages
-(`luminescent auth-setup`; see [auth.md](auth.md)). An authorization request
+(`trestle deploy`; see [auth.md](auth.md)). An authorization request
 (the CLI's, an MCP client's) goes like this:
 
 1. Neon Auth's `/oauth2/authorize` redirects to the login page when nobody is
@@ -149,7 +149,7 @@ changes only; any of them can be pointed at any branch through the path.
 
 The production origin, `https://luminescent-lakehouse.vercel.app`
 (`TENANT.webOrigin` in `release.ts`), is a trusted domain on every branch's Neon
-Auth (applied by `luminescent auth-setup`), and every branch's OAuth server points at its own
+Auth (applied by `trestle deploy`), and every branch's OAuth server points at its own
 `auth/` pages there ([auth.md](auth.md)). A Vercel preview URL is not trusted,
 so it can show the pages but can't complete a sign-in.
 

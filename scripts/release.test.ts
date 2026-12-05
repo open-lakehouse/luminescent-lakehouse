@@ -10,18 +10,19 @@ import {
   deployment,
   type Lakehouse,
   release,
+  releaseAuth,
   TENANT,
   type Tenant,
   unityCatalogConfig,
   vending,
 } from "../release.ts";
 
-/** A `.luminescent/lakehouse.ts` as `luminescent fetch` renders it. */
+/** A `.trestle/release.ts` as `trestle deploy` renders it. */
 const lakehouse = (): Lakehouse => ({
   functions: {
-    headwaters: { name: "headwaters (OpenLineage)", source: ".luminescent/v1.2.3/dist/headwaters", bundler: "none", env: {} },
+    headwaters: { name: "headwaters (OpenLineage)", source: ".trestle/v1.2.3/dist/headwaters", bundler: "none", env: {} },
     unitycatalog: {
-      source: ".luminescent/v1.2.3/dist/unitycatalog",
+      source: ".trestle/v1.2.3/dist/unitycatalog",
       bundler: "none",
       env: { EXTRA: "1", UC_SERVER_CONFIG_YAML: unityCatalogConfig(vending(undefined)) },
     },
@@ -100,7 +101,7 @@ describe("unitycatalog", () => {
   });
 
   test("gets the authz function's URL from the deploy", () => {
-    // `luminescent deploy` resolves it from the branch (crates/migrate/src/render.rs).
+    // `trestle deploy` resolves it from the branch (olai-stack-host's `deploy::render`).
     expect(release.functions.unitycatalog.env.AUTHZ_URL).toBe("${AUTHZ_FUNCTION_URL}");
   });
 
@@ -138,7 +139,7 @@ describe("vending", () => {
       const uc = deployment(lakehouse(), name).functions.unitycatalog;
       expect(uc?.env?.UC_SERVER_CONFIG_YAML).toBe(unityCatalogConfig(vending(name)));
       // The rest of the function, and its other env, is the release's.
-      expect(uc?.source).toBe(".luminescent/v1.2.3/dist/unitycatalog");
+      expect(uc?.source).toBe(".trestle/v1.2.3/dist/unitycatalog");
       expect(uc?.env?.EXTRA).toBe("1");
     }
   });
@@ -220,6 +221,8 @@ describe("deploy.toml", () => {
     neon?: { project_id?: string };
     web: { origin: string };
     auth?: { cli_client?: unknown };
+    release: { version: string; repository?: string };
+    branches: { match: string; protected?: boolean; parent?: string; ttl?: string; compute?: Record<string, unknown> }[];
   };
 
   test("deploys every function the release ships", () => {
@@ -231,8 +234,30 @@ describe("deploy.toml", () => {
     expect(toml.web.origin).toBe(TENANT.webOrigin);
   });
 
-  test("leaves the CLI client at the CLI's default, which is TENANT's", () => {
+  test("leaves the CLI client at the release's, which is TENANT's", () => {
     expect(toml.auth?.cli_client).toBeUndefined();
     expect(TENANT.cliClient).toEqual({ name: "luminescent CLI", redirectUris: ["http://127.0.0.1:8765/callback"] });
+    expect(releaseAuth().cli_client).toEqual({ name: "luminescent CLI", redirect_uris: ["http://127.0.0.1:8765/callback"] });
+  });
+
+  test("deploys this repository's releases", () => {
+    expect(toml.release.repository).toBe("open-lakehouse/luminescent-lakehouse");
+  });
+
+  // The branch policy (first match wins), as preview.yml, deploy.yml and
+  // production.yml rely on it.
+  test("production is protected; staging comes off it with Neon's defaults", () => {
+    expect(toml.branches[0]).toEqual({ match: "@default", protected: true });
+    expect(toml.branches[1]).toEqual({ match: "staging" });
+  });
+
+  test("previews come off staging, expire, and run on a small compute", () => {
+    expect(toml.branches[2]).toEqual({
+      match: "preview/*",
+      parent: "staging",
+      ttl: "7d",
+      compute: { min_cu: 0.25, max_cu: 1, suspend_timeout: "5m" },
+    });
+    expect(toml.branches).toHaveLength(3);
   });
 });
