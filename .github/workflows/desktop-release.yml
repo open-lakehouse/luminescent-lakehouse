@@ -33,7 +33,6 @@ on:
       - .github/actions/pinned-toolchain/**
       - release.rs
       - release-plz.toml
-      - release-plz-factory.toml
       - apps/desktop/src-tauri/tauri.conf.json
       - apps/desktop/crates/shell-core/build.rs
 
@@ -50,16 +49,12 @@ env:
 
 jobs:
   release-plz-check:
-    name: release-plz (${{ matrix.config }})
+    name: release-plz
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        config: [release-plz.toml, release-plz-factory.toml]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -77,13 +72,11 @@ jobs:
           tool: release-plz@0.4.3
 
       - name: release-plz update
-        env:
-          CONFIG: ${{ matrix.config }}
         run: |
           set -euo pipefail
           # release-plz compares against main's history; a PR checkout is detached.
           git switch -c release-plz-check
-          release-plz update --config "$CONFIG"
+          release-plz update
           git status --short
           git diff -- '*.toml' '*CHANGELOG.md'
 

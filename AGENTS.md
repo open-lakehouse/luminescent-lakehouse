@@ -82,8 +82,9 @@ this repository holds the Neon hosts and the shared harness:
   review as an MCP App, whose view `packages/factory-plan-review` builds into
   its committed `assets/plan-review.html`) at `/mcp`.
   The crates are unpublished. factory-client and factory-ui are released
-  together as tarballs on GitHub Releases (`factory-v*`: release-plz with
-  `release-plz-factory.toml` over the `packages/Cargo.toml` placeholder;
+  together as tarballs on GitHub Releases (`factory-v*`: the
+  `packages/Cargo.toml` placeholder, the second package `release-plz.toml`
+  releases, in the same release PR; deploy.yml tags it and
   `factory-release.yml` packs and uploads them), for hosts outside this
   repository to pin ([docs/factory/packages.md](docs/factory/packages.md)).
   [docs/factory/](docs/factory/README.md) covers it.

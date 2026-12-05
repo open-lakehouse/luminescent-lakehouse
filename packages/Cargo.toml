@@ -8,10 +8,11 @@
 # (factory-plan-review) ships inside workgraph-mcp instead, so it isn't here.
 #
 # Never published to crates.io (`publish = false`, `git_only` in
-# release-plz-factory.toml). Its `version` is both packages': release-plz bumps it
-# from conventional commits, writes packages/CHANGELOG.md and tags
+# release-plz.toml). Its `version` is both packages': release-plz bumps it from
+# conventional commits, writes packages/CHANGELOG.md and tags
 # `factory-v<version>`, and factory-release.yml packs that tag and uploads the
-# tarballs to its GitHub Release. The packages' own package.json stays at 0.0.0;
+# tarballs to its GitHub Release. Any edit to this file counts as a change to
+# the packages, a comment too; docs/factory/packages.md has the rest. The packages' own package.json stays at 0.0.0;
 # packages/scripts/pack.ts stamps the version at pack time.
 [package]
 name = "luminescent-factory-packages"
