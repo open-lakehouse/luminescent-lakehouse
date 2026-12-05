@@ -1,16 +1,18 @@
 # The release unit for the deployed environments. release-plz only understands
 # Cargo packages, and decides a package changed from the files `cargo package
 # --list` reports, so this placeholder at the root `include`s what a deploy ships
-# that no crate owns: release.ts, neon.ts, deploy.toml, the deploy action,
-# the harness scripts, the web app. Cargo leaves
-# nested packages (crates/*) out of it; `changelog_include` in release-plz.toml
-# stands in for them, so their commits release this too. apps/desktop is a
+# that no crate owns: release.ts, neon.ts, the harness scripts, the web app.
+# Not deploy.toml: it is this repository's deployment (production's pin), not
+# part of a release. Cargo leaves nested packages (crates/*) out of it;
+# `changelog_include` in release-plz.toml stands in for them, so their commits
+# release this too. apps/desktop is a
 # separate Cargo workspace with releases of its own and never counts here.
 #
 # Never published (`publish = false`, `git_only` in release-plz.toml). Its
 # `version` is the release's: release-plz bumps it from conventional commits,
-# writes CHANGELOG.md and tags `v<version>`, and deploy.yml then promotes that
-# commit to production (docs/deployment.md).
+# writes CHANGELOG.md and tags `v<version>`, and deploy.yml publishes the
+# release and opens the PR that pins it in deploy.toml, which deploys production
+# (docs/deployment.md).
 [package]
 name = "luminescent-lakehouse"
 version = "0.0.8"
@@ -32,7 +34,6 @@ include = [
   "release.rs",
   "neon.ts",
   "release.ts",
-  "deploy.toml",
   "justfile",
   "package.json",
   "bun.lock",

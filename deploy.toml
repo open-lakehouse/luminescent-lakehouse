@@ -2,12 +2,19 @@
 # file a deploy repository has (docs/deployment.md, "Deploying from your own
 # repository"). neon.ts spreads the `.trestle/release.ts` it renders.
 #
-# CI (neon-deploy.yml) and `just deploy` deploy the release built from the
-# checked-out commit: `--release <the root Cargo.toml's version> --assets
-# target/release-assets`. The pin below is a published release, which a bare
-# `trestle deploy <branch>` here would deploy, as a user's would. trestle
-# deploys only releases whose functions say how they authenticate their
-# callers, v0.0.9 and later, so bump it once v0.0.9 is out.
+# Production runs the release pinned below, from its GitHub release:
+# production.yml deploys it to the project's default branch whenever a push to
+# main changes `[release] version` (behind the `production` approval). After
+# each release, deploy.yml opens the PR that bumps it; a rollback is a PR to an
+# earlier version. trestle deploys only releases whose functions say how they
+# authenticate their callers, v0.0.9 and later.
+#
+# Staging and previews (neon-deploy.yml) and `just deploy` deploy the release
+# built from the checked-out commit instead: `--release <the root Cargo.toml's
+# version> --assets target/release-assets`.
+#
+# Not part of a release (the root placeholder doesn't `include` it): bumping
+# the pin releases nothing.
 schema = 1
 # Every function release.ts ships (`just tooling-test` checks it).
 functions = ["headwaters", "authz", "workgraph", "unitycatalog"]

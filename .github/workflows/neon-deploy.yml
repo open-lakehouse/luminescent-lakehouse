@@ -9,8 +9,9 @@ name: neon-deploy
 # Neon Auth, secrets check, /health), and, where Unity Catalog vends Neon
 # storage keys, register the branch's storage with it
 # (scripts/storage-seed.ts).
-# Called by preview.yml (PR branches), deploy.yml (staging) and production.yml;
-# see docs/deployment.md.
+# Called by preview.yml (PR branches) and deploy.yml (staging); production
+# deploys deploy.toml's pinned release instead (production.yml). See
+# docs/deployment.md.
 #
 # Only the deploy job sees NEON_API_KEY. The Neon GitHub integration manages
 # that key, and it is account-scoped, so every Neon call names the project.
@@ -23,9 +24,9 @@ on:
         type: string
         default: ""
       neon-branch:
-        description: Neon branch to deploy to; empty for the project's default (production) branch
+        description: Neon branch to deploy to (staging, preview/*)
         type: string
-        default: ""
+        required: true
       parent:
         description: Parent to create the Neon branch from if it doesn't exist yet
         type: string
@@ -34,10 +35,6 @@ on:
         description: GitHub environment the deploy job runs in
         type: string
         required: true
-      allow-protected:
-        description: Allow deploying to a protected Neon branch (production)
-        type: boolean
-        default: false
     secrets:
       NEON_API_KEY:
         description: The Neon API key the Neon GitHub integration sets
@@ -143,8 +140,8 @@ jobs:
         env:
           FUNCTION: ${{ matrix.function }}
 
-      # Named by environment: one deploy.yml run stages and promotes the same
-      # commit, and its release attaches the bundles that staged.
+      # Named by environment: deploy.yml's release attaches the bundles that
+      # staged in the same run.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-${{ inputs.environment }}-${{ matrix.function }}
@@ -165,7 +162,7 @@ jobs:
     # One deploy per Neon branch at a time; never cancel one halfway through a
     # migration.
     concurrency:
-      group: neon-deploy-${{ inputs.neon-branch || 'production' }}
+      group: neon-deploy-${{ inputs.neon-branch }}
       cancel-in-progress: false
     env:
       NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
@@ -237,35 +234,18 @@ jobs:
         env:
           VERSION: ${{ steps.cli.outputs.version }}
 
-      # Production is the project's default branch, whatever its name. trestle
-      # resolves `@default` itself, but the steps after it (the vending key,
-      # the function URLs, storage) name the branch to the Neon CLI.
-      - name: Resolve the Neon branch
-        id: branch
-        run: |
-          branch="$NEON_BRANCH"
-          if [ -z "$branch" ]; then
-            branch=$(bunx neon branches list --project-id "$NEON_PROJECT_ID" -o json |
-              jq -er '[.[] | select(.default)][0].name')
-          fi
-          echo "name=$branch" >> "$GITHUB_OUTPUT"
-        env:
-          NEON_BRANCH: ${{ inputs.neon-branch }}
-
       # trestle creates a missing branch from its deploy.toml rule's parent (or
       # `parent`), runs the release's migrate steps, and runs `neon deploy
-      # --update-existing` (with `--allow-protected` on the project's default
-      # branch: production), whose neon.ts reads TRESTLE_NEON_BRANCH, which it
+      # --update-existing`, whose neon.ts reads TRESTLE_NEON_BRANCH, which it
       # sets. The tooling installed above is the Neon CLI it runs.
       - name: Deploy
         uses: open-lakehouse/trestle/deploy@074b3cd3e2c0f91a0751ec8906ba97aa2af284db # olai-trestle-v0.0.46
         with:
           trestle-version: "0.0.46"
-          branch: ${{ steps.branch.outputs.name }}
+          branch: ${{ inputs.neon-branch }}
           release: ${{ steps.cli.outputs.version }}
           assets: target/release-assets
           parent: ${{ inputs.parent }}
-          allow-protected: ${{ inputs.allow-protected }}
           install: "false"
 
       # What the action test (preview.yml) deploys again.
@@ -284,7 +264,7 @@ jobs:
       # with the function, so it can be revoked on its own. Never the
       # integration's NEON_API_KEY, which reaches every project on the account.
       - name: Set the preview's vending key
-        if: startsWith(steps.branch.outputs.name, 'preview/')
+        if: startsWith(inputs.neon-branch, 'preview/')
         run: |
           if [ -z "$NEON_VENDING_API_KEY" ]; then
             echo "::warning::no NEON_VENDING_API_KEY secret; the preview keeps staging's key"
@@ -307,7 +287,7 @@ jobs:
             sleep 15
           done
         env:
-          BRANCH: ${{ steps.branch.outputs.name }}
+          BRANCH: ${{ inputs.neon-branch }}
           NEON_VENDING_API_KEY: ${{ secrets.NEON_VENDING_API_KEY }}
 
       # trestle checked each function's /health; this is the environment's URL.
@@ -323,7 +303,7 @@ jobs:
           done
           echo "url=$first" >> "$GITHUB_OUTPUT"
         env:
-          BRANCH: ${{ steps.branch.outputs.name }}
+          BRANCH: ${{ inputs.neon-branch }}
 
       # Unity Catalog's `neon` credential and `lakehouse` external location,
       # registered through its API as a service account with a key issued for
@@ -332,5 +312,5 @@ jobs:
       - name: Register storage
         run: bun scripts/storage-seed.ts "$BRANCH"
         env:
-          BRANCH: ${{ steps.branch.outputs.name }}
+          BRANCH: ${{ inputs.neon-branch }}
           LUMINESCENT_ADMIN: ${{ github.workspace }}/target/debug/luminescent-admin

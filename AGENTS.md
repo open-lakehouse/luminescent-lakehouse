@@ -118,10 +118,12 @@ this repository holds the Neon hosts and the shared harness:
   (`brew install open-lakehouse/tap/trestle`).
 - `release-plz.toml` + the root `Cargo.toml`'s `luminescent-lakehouse`
   placeholder package: releases of the deployed environments (`v<version>`,
-  `CHANGELOG.md`). Merging release-plz's release PR promotes the release to
-  production through `deploy.yml` (approval still required). Changes to files
-  the placeholder doesn't `include`, nor any crate, don't release; add such a
-  path to its `include` if a deploy ships it.
+  `CHANGELOG.md`). Merging release-plz's release PR publishes the release
+  through `deploy.yml`, which then opens the PR pinning it in `deploy.toml`;
+  merging that one deploys production (`production.yml`, approval still
+  required), from the published release's assets. A rollback is a PR to an
+  earlier pin. Changes to files the placeholder doesn't `include`, nor any
+  crate, don't release; add such a path to its `include` if a deploy ships it.
 - `trestle deploy` applies the branch's Neon Auth settings after each deploy,
   from deploy.toml and the manifest's `auth`; [docs/auth.md](docs/auth.md)
   covers authentication.
@@ -192,8 +194,8 @@ the addons share. Move it together with those pins, and check that
    `embed` API surface here as build errors. A change to an upstream's Cedar
    schema fragment surfaces in `just test authz`.
 4. After merge, `deploy.yml` migrates and deploys staging. The next release
-   (merging release-plz's release PR) promotes it to production, or run
-   `production.yml` by hand.
+   (merging release-plz's release PR) publishes it, and merging the promote
+   PR it opens (`deploy.toml`'s pin) deploys it to production.
 
 Each addon serves its upstream's router, so the workspace `axum` must stay the
 major the services build with (0.8 for all three). Bump it together with the pins.

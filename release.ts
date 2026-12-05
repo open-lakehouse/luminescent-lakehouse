@@ -458,19 +458,26 @@ export interface Lakehouse {
  * This repository's neon.ts: the release `trestle deploy` rendered, plus
  * the one thing deploy.toml can't say, Unity Catalog's credential
  * vending on the branch being deployed (`vending`).
+ *
+ * Only where vending is on (staging and previews, which deploy the release
+ * built from their own commit) is the catalog's config this checkout's.
+ * Elsewhere, production included, it stays the one the release shipped:
+ * production deploys deploy.toml's pinned release from a later main, and
+ * main's config may not be what that release's server reads.
  */
 export function deployment(lakehouse: Lakehouse, branchName: string | undefined) {
   const uc = lakehouse.functions.unitycatalog;
+  const v = vending(branchName);
   return {
     auth: true,
     ...lakehouse,
     functions: {
       ...lakehouse.functions,
-      ...(uc
+      ...(uc && v.enabled
         ? {
             unitycatalog: {
               ...uc,
-              env: { ...uc.env, UC_SERVER_CONFIG_YAML: unityCatalogConfig(vending(branchName)) },
+              env: { ...uc.env, UC_SERVER_CONFIG_YAML: unityCatalogConfig(v) },
             },
           }
         : {}),
