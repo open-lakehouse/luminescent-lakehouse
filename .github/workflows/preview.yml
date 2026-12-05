@@ -197,9 +197,9 @@ jobs:
       - id: release
         run: echo "version=$(jq -er .version target/release-assets/manifest.json)" >> "$GITHUB_OUTPUT"
 
-      - uses: open-lakehouse/trestle/deploy@c887db40bc63c55143b14eb0e9b649b3a2c54271 # olai-trestle-v0.0.45
+      - uses: open-lakehouse/trestle/deploy@074b3cd3e2c0f91a0751ec8906ba97aa2af284db # olai-trestle-v0.0.46
         with:
-          trestle-version: "0.0.45"
+          trestle-version: "0.0.46"
           branch: preview/pr-${{ github.event.number }}
           release: ${{ steps.release.outputs.version }}
           assets: target/release-assets

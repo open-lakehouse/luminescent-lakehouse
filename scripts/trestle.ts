@@ -8,7 +8,7 @@
 export const TRESTLE_REPOSITORY = "open-lakehouse/trestle";
 
 /** The `olai-trestle` release. */
-export const TRESTLE_VERSION = "0.0.45";
+export const TRESTLE_VERSION = "0.0.46";
 
 /** The commit its tag (`olai-trestle-v<version>`) points to. */
-export const TRESTLE_COMMIT = "c887db40bc63c55143b14eb0e9b649b3a2c54271";
+export const TRESTLE_COMMIT = "074b3cd3e2c0f91a0751ec8906ba97aa2af284db";

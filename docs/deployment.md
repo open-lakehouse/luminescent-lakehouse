@@ -180,8 +180,8 @@ trestle secrets check dev         # then set what it lists
 | Command | What |
 |---|---|
 | `trestle init` | Writes `deploy.toml`, a starter `neon.ts`, `package.json` (`neon`, `@neon/config`), `.gitignore` and `.github/workflows/deploy.yml`: the ones missing. A new `deploy.toml` needs `--release`, `--repository` and `--web-origin`; an existing valid one is kept. `--force` overwrites the other files |
-| `trestle deploy <branch>` | Fetches the pinned release into `.trestle/v<version>/` (gitignored), checks each asset against `SHA256SUMS` and the manifest, and writes `.trestle/release.ts`. Then the branch, created when missing (from its rule's `parent`, `--parent`, or the default branch), Neon Auth enabled when it has none, the functions' databases, the release's `migrate` steps from its CLI tarball, `neon deploy --update-existing` (`--allow-protected` for a protected rule, or with `--allow-protected` on the project's default branch), the release's `post-apply` steps, Neon Auth reconciled (OAuth resources, trusted domains, the OAuth server with the web origin's pages, the CLI's client), the secrets check (a warning), and `GET /health` on each function. A second run changes nothing |
-| `trestle secrets check <branch>` | The manifest's secrets the deployed functions lack, with the command that sets each; exits 1 when a required one is missing |
+| `trestle deploy [<branch>]` | Deploys to `<branch>`, or to `@default`, the project's default branch whatever Neon named it. Fetches the pinned release into `.trestle/v<version>/` (gitignored), checks each asset against `SHA256SUMS` and the manifest, and writes `.trestle/release.ts`. Then the branch, created when missing (from its rule's `parent`, `--parent`, or the default branch), Neon Auth enabled when it has none, the functions' databases, the release's `migrate` steps from its CLI tarball, `neon deploy --update-existing` (`--allow-protected` for a protected rule, or with `--allow-protected` on the project's default branch), the release's `post-apply` steps, Neon Auth reconciled (OAuth resources, trusted domains, the OAuth server with the web origin's pages, the CLI's client), the secrets check (a warning), and `GET /health` on each function. A second run changes nothing |
+| `trestle secrets check [<branch>]` | The manifest's secrets the deployed functions lack, with the command that sets each, and the optional ones with what needs them; exits 1 when a required one is missing |
 
 `-C <dir>` runs them on another directory, `--release <version>` deploys
 another release than deploy.toml pins, and `--assets <dir>` reads a release's
@@ -263,8 +263,8 @@ compute = { min_cu = 0.25, max_cu = 1, suspend_timeout = "5m" }
 
 Every secret the manifest lists for a deployed function counts as required,
 unless the release marks it optional (`optionalSecrets`: unitycatalog's
-`NEON_API_KEY`, which only credential vending needs; read from olai-trestle
-v0.0.46) or `optional_secrets` names it. Secrets are set once per branch, as for
+`NEON_API_KEY`, which only credential vending needs) or `optional_secrets`
+names it. `secrets check` notes an optional one with what needs it. Secrets are set once per branch, as for
 this repository's own ([Secrets](#secrets)): `neon deploy` leaves env it doesn't
 declare alone, and child branches inherit their parent's.
 
@@ -298,10 +298,10 @@ the commit of a trestle release:
 ```yaml
 - uses: actions/checkout@<sha>
   with: { persist-credentials: false }
-- uses: open-lakehouse/trestle/deploy@c887db40bc63c55143b14eb0e9b649b3a2c54271 # olai-trestle-v0.0.45
+- uses: open-lakehouse/trestle/deploy@074b3cd3e2c0f91a0751ec8906ba97aa2af284db # olai-trestle-v0.0.46
   with:
-    trestle-version: "0.0.45"
-    branch: main
+    trestle-version: "0.0.46"
+    # branch: preview/x   # the project's default branch (`@default`) when left out
   env:
     NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
     NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
@@ -312,7 +312,7 @@ integration sets.
 
 | Input | |
 |---|---|
-| `branch` | The Neon branch, created when missing (required) |
+| `branch` | The Neon branch, created when missing; `@default`, the project's default branch whatever its name, when left out |
 | `trestle-version` | The trestle release to install (required unless `trestle-assets`) |
 | `release` | The release to deploy; deploy.toml's `release.version` by default |
 | `assets` | A release-assets directory in place of the GitHub release (zips, CLI tarball, manifest, `SHA256SUMS`), for testing a release before it is out |

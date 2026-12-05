@@ -56,6 +56,10 @@ describe("manifest.json against trestle's distribution schema", () => {
     expect(bad((v) => (v.functions.authz.asset.sha256 = "x"))).toBe(true);
     expect(bad((v) => (v.functions.authz.callers = "anyone"))).toBe(true);
     expect(bad((v) => (v.auth.pages.login = "sign-in"))).toBe(true);
+    // T1's fields (olai-trestle v0.0.46): schema names, and a reason per optional secret.
+    expect(bad((v) => (v.steps[0].schemas = ["Authz"]))).toBe(true);
+    expect(bad((v) => (v.functions.workgraph.schemas = ["1x"]))).toBe(true);
+    expect(bad((v) => (v.functions.unitycatalog.optionalSecrets = ["NEON_API_KEY"]))).toBe(true);
     // Unknown fields are additions within schema 1.
     expect(bad((v) => (v.later = true))).toBe(false);
   });

@@ -24,11 +24,9 @@ project_id = "cool-poetry-28343550"
 # (`auth.cli_client` in its manifest: TENANT.cliClient), so there is no [auth].
 origin = "https://luminescent-lakehouse.vercel.app"
 
-[function.unitycatalog]
-# Its vending key: vending is on for staging and previews only (release.ts).
-# The release marks it optional too (`optionalSecrets`), which trestle reads
-# from olai-trestle v0.0.46; drop this once scripts/trestle.ts pins that.
-optional_secrets = ["NEON_API_KEY"]
+# unitycatalog's vending key (NEON_API_KEY) is optional: the release marks it
+# (`optionalSecrets`, release.ts's OPTIONAL_SECRETS), since vending is on for
+# staging and previews only.
 
 # The branch policy, first match wins.
 
