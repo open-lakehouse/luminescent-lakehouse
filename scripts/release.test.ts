@@ -135,12 +135,27 @@ describe("vending", () => {
 
   test("the release ships it off; the deployment turns it on per branch", () => {
     expect(release.functions.unitycatalog.env.UC_SERVER_CONFIG_YAML).toContain("enabled: false");
-    for (const name of ["staging", "preview/pr-1", "main", undefined]) {
+    for (const name of ["staging", "preview/pr-1"]) {
       const uc = deployment(lakehouse(), name).functions.unitycatalog;
       expect(uc?.env?.UC_SERVER_CONFIG_YAML).toBe(unityCatalogConfig(vending(name)));
+      expect(uc?.env?.UC_SERVER_CONFIG_YAML).toContain("enabled: true");
       // The rest of the function, and its other env, is the release's.
       expect(uc?.source).toBe(".trestle/v1.2.3/dist/unitycatalog");
       expect(uc?.env?.EXTRA).toBe("1");
+    }
+  });
+
+  test("where vending is off, the catalog's config is the release's own", () => {
+    // Production deploys deploy.toml's pinned release from a later main: a
+    // config the release didn't ship could be one its server can't read.
+    const shipped = "managed_storage_root: s3://from-the-release";
+    const pinned = lakehouse();
+    pinned.functions.unitycatalog = {
+      ...pinned.functions.unitycatalog,
+      env: { EXTRA: "1", UC_SERVER_CONFIG_YAML: shipped },
+    };
+    for (const name of ["main", "production", undefined]) {
+      expect(deployment(pinned, name).functions.unitycatalog).toEqual(pinned.functions.unitycatalog);
     }
   });
 
@@ -245,7 +260,8 @@ describe("deploy.toml", () => {
   });
 
   // The branch policy (first match wins), as preview.yml, deploy.yml and
-  // production.yml rely on it.
+  // production.yml rely on it: production.yml deploys `@default` without
+  // --allow-protected, so the rule must mark it protected.
   test("production is protected; staging comes off it with Neon's defaults", () => {
     expect(toml.branches[0]).toEqual({ match: "@default", protected: true });
     expect(toml.branches[1]).toEqual({ match: "staging" });

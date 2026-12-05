@@ -3,9 +3,10 @@
 # updates one release PR that bumps `luminescent-lakehouse` (the placeholder
 # package in the root Cargo.toml) and its CHANGELOG.md from the conventional
 # commits since the last release. Merging that PR makes deploy.yml stage the
-# commit, tag `v<version>`, create the GitHub Release and promote the commit to
-# production behind the `production` environment's approval
-# (docs/deployment.md).
+# commit, tag `v<version>` and create the GitHub Release with its assets. A
+# release doesn't deploy production: deploy.yml then opens the PR that pins it
+# in deploy.toml, and merging that one does (production.yml, behind the
+# `production` environment's approval; docs/deployment.md).
 #
 # Nothing here is published to crates.io. The desktop app is released on its
 # own, from release-plz-desktop.toml (docs/desktop-release.md); a package added

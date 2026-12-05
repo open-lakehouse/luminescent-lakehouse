@@ -3,11 +3,12 @@ name: deploy
 # Every commit on main goes to staging: a long-lived Neon branch off production
 # (created on the first run). Once it staged, release-plz (release-plz.toml)
 # tags a release if the commit carries an untagged version, which is what
-# merging its release PR does, and the release is promoted to production behind
-# the `production` environment's approval, while the release gets its assets
-# (the bundles that staged, the CLI, the web tarball, manifest.json). Then
-# release-plz opens or updates the release PR with the commits since.
-# docs/deployment.md has the flow.
+# merging its release PR does, and the release gets its assets (the bundles
+# that staged, the CLI, the web tarball, manifest.json). A release only
+# publishes: promote then opens the PR that pins it in deploy.toml, and
+# merging that PR is what deploys production (production.yml, behind the
+# `production` environment's approval). Then release-plz opens or updates the
+# release PR with the commits since. docs/deployment.md has the flow.
 
 on:
   push:
@@ -72,24 +73,9 @@ jobs:
           set -euo pipefail
           tag="$(jq -r '[.[]? | select(.package_name == "luminescent-lakehouse")][0].tag // empty' <<< "${RELEASES:-[]}")"
           if [ -n "$tag" ]; then
-            echo "::notice title=release::released $tag; promoting it to production"
+            echo "::notice title=release::released $tag"
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-
-  # The same workflow a manual promotion or rollback runs, so the staged check
-  # and the `production` environment's required approval apply unchanged.
-  production:
-    name: production
-    needs: release
-    if: needs.release.outputs.tag != ''
-    uses: $/.github/workflows/production.yml
-    permissions:
-      contents: read
-      deployments: read
-    with:
-      sha: ${{ github.sha }}
-    secrets:
-      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
 
   # The release's CLI (`just cli-archive`): luminescent and its aliases
   # luminescent-migrate and luminescent-admin, built from the released commit,
@@ -208,6 +194,68 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.release.outputs.tag }}
+
+  # The PR that promotes the release to production: deploy.toml's `[release]
+  # version`, which production.yml deploys once the PR is merged (and the run
+  # approved). Opened with GITHUB_TOKEN, as the release PR, so no checks run on
+  # it; the merge is a normal push. Nothing to do when deploy.toml already pins
+  # the release. A rollback is the same one-line change, written by hand.
+  promote:
+    name: promote PR
+    needs: [release, assets]
+    if: needs.release.outputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # the deploy-production branch
+      pull-requests: write # the promote PR
+    concurrency:
+      group: promote-pr
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Open or update the promote PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          pinned() { python3 -c 'import sys, tomllib; print(tomllib.load(sys.stdin.buffer)["release"]["version"])'; }
+          if [ "$(pinned < deploy.toml)" = "$version" ]; then
+            echo "deploy.toml already pins $version"
+            exit 0
+          fi
+          # The `version` line of the [release] table, and only that one.
+          python3 - "$version" <<'PY'
+          import re, sys, tomllib
+          text = open("deploy.toml").read()
+          section = re.search(r"(?ms)^\[release\]\n(.*?)(?=^\[|\Z)", text)
+          body, n = re.subn(r'(?m)^version = "[^"]*"$', f'version = "{sys.argv[1]}"', section.group(1), count=1)
+          assert n == 1, "no version in deploy.toml's [release]"
+          text = text[: section.start(1)] + body + text[section.end(1) :]
+          assert tomllib.loads(text)["release"]["version"] == sys.argv[1]
+          open("deploy.toml", "w").write(text)
+          PY
+          git diff
+          branch=deploy-production
+          title="chore: deploy $TAG to production"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -q -m "$title" -- deploy.toml
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$branch"
+          body="Pins $TAG in deploy.toml. Merging it deploys $TAG to production (production.yml), once a reviewer approves the run in the \`production\` environment. Close it to leave production where it is; the next release replaces it. Release: https://github.com/${GITHUB_REPOSITORY}/releases/tag/$TAG"
+          pr="$(gh pr list -R "$GITHUB_REPOSITORY" --head "$branch" --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$pr" ]; then
+            gh pr edit "$pr" -R "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          else
+            gh pr create -R "$GITHUB_REPOSITORY" --base main --head "$branch" --title "$title" --body "$body"
+          fi
 
   # After `release`, so the PR never proposes the version just tagged. Opened
   # with GITHUB_TOKEN, as in the other repositories: GitHub runs no workflows on

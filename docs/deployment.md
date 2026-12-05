@@ -8,7 +8,7 @@ deploy to one never touches another.
 |---|---|---|---|
 | Preview | `preview/pr-<n>`, off `staging` | [`preview.yml`](../.github/workflows/preview.yml) | every push to a same-repo PR, one run at a time per PR; deleted when the PR closes, after any deploy still running |
 | Staging | `staging`, off production | [`deploy.yml`](../.github/workflows/deploy.yml) | every push to `main` |
-| Production | the project's default branch (protected) | [`production.yml`](../.github/workflows/production.yml) | each release (merging the release PR), or a manual run on `main`; approved in the `production` environment either way |
+| Production | the project's default branch (protected) | [`production.yml`](../.github/workflows/production.yml) | a push to `main` that changes `deploy.toml`'s `[release] version` (merging the promote PR, or a rollback), or a manual run that redeploys the pin; approved in the `production` environment either way |
 
 This repository deploys itself the way any deploy repository does, with
 [trestle](https://github.com/open-lakehouse/trestle)'s `trestle deploy`
@@ -24,7 +24,9 @@ staging, with a 7 day TTL and a small compute).
 the release, plus the one thing deploy.toml can't say: Unity Catalog's
 credential vending on the branch being deployed (`deployment` in release.ts).
 
-All three workflows call
+Staging and previews deploy the release built from their commit. Production
+deploys a published release, the one `deploy.toml` pins
+([Promoting to production](#promoting-to-production)). Staging and previews call
 [`neon-deploy.yml`](../.github/workflows/neon-deploy.yml), which:
 
 1. builds the linux-arm64 bundle of every function in `release.ts`;
@@ -40,7 +42,7 @@ All three workflows call
    Neon Auth, creates the functions' databases, runs the release's `migrate`
    steps (`luminescent-migrate authz` first, over the branch's direct
    connection string, from the CLI tarball), runs `neon deploy
-   --update-existing` (with `--allow-protected` on production), reconciles
+   --update-existing`, reconciles
    Neon Auth (see [auth.md](auth.md)), reports missing secrets, and checks `GET
    /health` on each function. The handler starts the service, and checks its
    schema, before it answers, so a failed start fails the deploy;
@@ -77,17 +79,22 @@ On each push to `main`, [`deploy.yml`](../.github/workflows/deploy.yml) runs:
 2. **release**: if the commit's version has no `v<version>` tag yet, release-plz
    tags it and creates the GitHub Release from [`CHANGELOG.md`](../CHANGELOG.md).
    Otherwise this step does nothing. Only a commit that staged gets tagged;
-3. **production**, only for a release: [`production.yml`](../.github/workflows/production.yml)
-   with the released commit, waiting for a reviewer's approval in the
-   `production` environment;
-4. **release PR**: release-plz opens or updates the `chore: release v<next>` PR,
+3. **cli** and **release assets**, only for a release: the release's assets
+   ([Release assets](#release-assets));
+4. **promote PR**, only for a release: the `chore: deploy v<version> to
+   production` PR (branch `deploy-production`), which sets `deploy.toml`'s
+   `[release] version` to the new release
+   ([Promoting to production](#promoting-to-production)). Like the release PR,
+   it's opened with the default token, so no checks run on it;
+5. **release PR**: release-plz opens or updates the `chore: release v<next>` PR,
    which bumps the version and adds the commits since the last release to
    `CHANGELOG.md`. Review the changelog there. It's opened with the default
    token, so no checks run on it (GitHub runs no workflows for that token's PRs);
    push an empty commit to its branch if you want CI on it.
 
-So shipping to production means merging the release PR and approving the
-production run. The conventional commit types set the version bump, and release
+A release only publishes: it never deploys production. Shipping to production
+means merging the release PR, then the promote PR, and approving the production
+run. The conventional commit types set the version bump, and release
 notes skip `chore`, `ci` and `test` commits. Service releases are never marked as
 GitHub's "latest" release, which is kept for the desktop app's updater.
 
@@ -361,18 +368,43 @@ repository on them moves like this:
 `luminescent-migrate` and `luminescent-admin` (`luminescent migrate-service`
 and `luminescent admin`) stay in the release's CLI tarball.
 
-## Promoting to production by hand
+## Promoting to production
 
-Run **production** from the Actions tab on `main`. It deploys the head of
-`main`, or the commit you give it, but only if that commit has a successful
-staging deployment. A reviewer approves the run in the `production`
-environment. Use this to ship between releases, and to roll back.
+Production runs the release [`deploy.toml`](../deploy.toml) pins
+(`[release] version`), fetched from its GitHub release and checked against
+its `SHA256SUMS`, as any deploy repository runs one: nothing is rebuilt.
+[`production.yml`](../.github/workflows/production.yml) runs on a push to
+`main` that changes the pin. It checks that `v<version>` is a published
+release whose commit deployed cleanly to staging (every release did:
+release-plz only tags a commit that staged), then waits for a reviewer's
+approval in the `production` environment, and runs trestle's deploy action
+with no branch and no release: `trestle deploy @default` of the pin. The
+`@default` rule marks the branch protected, so no `--allow-protected` is
+needed. Vending is off on production, so the vending key and the storage
+registration don't apply; Unity Catalog's config is the one the release
+shipped (`deployment` in `release.ts` only replaces it where vending is on).
+A push that leaves the version alone (a comment, a branch rule) deploys
+nothing.
 
-To roll back, run it again with an earlier commit that staged cleanly. If the
-data is the problem, Neon can
-[restore the branch](https://neon.com/docs/postgres/backup-restore/branch-restore) to a
-point in time. Migrations only move forward, so redeploying code that predates
-a migration fails its schema check: restore the branch first.
+- **Promote**: after each release, `deploy.yml` opens the `chore: deploy
+  v<version> to production` PR. Merge it and approve the run. Leave it open, or
+  close it, to keep production where it is; the next release updates it.
+- **Roll back**: a PR that sets the pin to an earlier release (v0.0.9 or later:
+  trestle refuses releases whose functions don't say how they authenticate
+  their callers). If the data is the problem, Neon can
+  [restore the branch](https://neon.com/docs/postgres/backup-restore/branch-restore)
+  to a point in time. Migrations only move forward, so redeploying a release
+  that predates a migration fails its schema check: restore the branch first.
+- **Redeploy**: run **production** from the Actions tab on `main`. It deploys
+  the current pin again; a second deploy changes nothing.
+
+`deploy.toml` isn't part of a release (the placeholder doesn't `include` it),
+so a promote PR releases nothing. One file serves both paths, though: its
+`functions` are this commit's `release.ts` functions (`just tooling-test`
+checks it), which staging deploys, while production deploys them from the
+pinned release. After a change that adds a function, production can't be
+redeployed or rolled back to a release without it until the release that has
+it is pinned: trestle refuses a function the release doesn't ship.
 
 ## Secrets
 

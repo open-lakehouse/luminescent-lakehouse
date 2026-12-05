@@ -436,7 +436,7 @@ if (import.meta.main) {
   const functions = release.functions as Record<string, NeonFunction>;
   // The checked-out commit, which the CLI built from the same checkout records
   // (crates/migrate/build.rs). Not GITHUB_SHA first, which a run checking out
-  // another commit (production.yml promoting a staged one) doesn't move.
+  // another commit than the one that triggered it doesn't move.
   const commit = gitHead() ?? process.env.GITHUB_SHA;
   const assets = readAssets(dir, [MANIFEST, SUMS]);
   const facts = Object.fromEntries(Object.keys(functions).map((slug) => [slug, functionFacts(slug)]));
