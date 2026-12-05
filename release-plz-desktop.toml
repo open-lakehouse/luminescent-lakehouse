@@ -109,6 +109,16 @@ release = false
 name = "luminescent-factory-packages"
 release = false
 
+# The desktop shell's crates (apps/desktop), root workspace members since it
+# joined the root workspace.
+[[package]]
+name = "luminescent-desktop"
+release = false
+
+[[package]]
+name = "shell-core"
+release = false
+
 [changelog]
 protect_breaking_commits = true
 sort_commits = "newest"

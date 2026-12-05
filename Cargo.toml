@@ -49,7 +49,12 @@ path = "release.rs"
 [workspace]
 resolver = "2"
 # packages/ is the factory npm packages' release placeholder (packages/Cargo.toml).
-members = ["crates/*", "packages"]
+# The desktop shell's crates are members too (apps/desktop, docs/desktop.md),
+# so release-plz sees them, but nothing builds them unasked: `cargo build` here
+# builds the placeholder alone, the addons build with `-p`, and the workspace
+# checks leave them out (`--exclude luminescent-desktop --exclude shell-core`;
+# `just desktop-check` builds them, with Tauri's system libraries and the UI).
+members = ["crates/*", "packages", "apps/desktop/src-tauri", "apps/desktop/crates/shell-core"]
 
 [workspace.package]
 edition = "2024"
@@ -83,7 +88,7 @@ axum = "0.8"
 tracing = { version = "0.1", features = ["log"] }
 
 # omnigent-client (crates/omnigent-client): the Rust client of Omnigent's API,
-# shared by the desktop (by path, from its own workspace) and the factory. buffa
+# shared by the desktop and the factory. buffa
 # is the proto runtime of its generated models, on the version trestle generates for.
 buffa = "0.7"
 buffa-types = "0.7"
@@ -120,6 +125,54 @@ serde_norway = "0.9"
 sha2 = "0.10"
 thiserror = "2"
 uuid = { version = "1", features = ["v7"] }
+# The `authz` operations (crates/authz-admin), which the desktop provisions an
+# environment's agents through.
+luminescent-authz-admin = { path = "crates/authz-admin" }
+
+# The desktop shell (apps/desktop, docs/desktop.md): shell-core under the Tauri
+# crate. Nothing else here depends on what follows.
+shell-core = { path = "apps/desktop/crates/shell-core" }
+
+# trestle's environment runtime (WP1/WP2 of #14). Exact 0.x pins: these crates
+# break between patch releases. Keep olai-stack-state and olai-stack-topology on
+# the versions the olai-stack-runtime release depends on.
+#
+# olai-stack-state 0.0.21 migrates state.db to schema 4 on open (the release
+# manifest each revision plans from), one way: older desktops and `trestle` before
+# 0.0.45 refuse the file afterwards.
+#
+# A fresh release sits behind the local crates.io proxy for 7 days (CI resolves
+# from crates.io directly): build locally under trestle's crates-proxy patch and
+# restore the lock with its lock-registry.sh before committing (docs/desktop.md).
+# olai-stack-host, the environment host the runtime, state and topology serve:
+# the desktop fetches releases' distribution manifests through its deploy engine's
+# release source (docs/desktop.md, "Neon branch"). Same release as the three.
+olai-stack-host = "=0.0.1"
+olai-stack-runtime = { version = "=0.0.22", features = ["keychain", "neon"] }
+olai-stack-state = "=0.0.21"
+olai-stack-topology = { version = "=0.0.31", features = ["std-io", "catalog"] }
+
+# hydrofoil's DataFusion query engine (Unity Catalog + Delta), embedded in the host
+# for the Query app (docs/desktop.md, "Query"). Unpublished: pinned by rev, a full
+# SHA on hydrofoil's main. Its other open-lakehouse deps come from crates.io; its
+# one git pin, the roeap/delta-rs fork (deltalake-core), comes into this lock.
+hydrofoil = { git = "https://github.com/open-lakehouse/hydrofoil", rev = "03d8fdd5763d0a9262e517f682e9698c71c2a62f" }
+# The Unity Catalog factory hydrofoil reads through, on the version its pin uses.
+olai-uc-object-store = "0.0.9"
+
+# The OS CSPRNG, for keys the app mints (the Unity Catalog KEK).
+getrandom = "0.3"
+# The native folder picker, called from Rust so the webview needs no dialog capability.
+rfd = { version = "0.15", default-features = false, features = ["gtk3"] }
+specta = { version = "=2.0.0-rc.26", features = ["derive"] }
+specta-typescript = "=0.0.13"
+# `unstable`: child webviews (`Window::add_child`), for the embedded service UIs.
+tauri = { version = "2.12", features = ["unstable"] }
+tauri-build = { version = "2.7", features = [] }
+tauri-specta = { version = "=2.0.0-rc.26", features = ["derive", "typescript"] }
+tempfile = "3"
+# `ServiceExt::oneshot`: an in-process service's router, called by the proxy.
+tower = { version = "0.5", default-features = false, features = ["util"] }
 
 # Local dev/test builds: line tables for workspace crates, so panics and
 # backtraces keep file:line, and no debug info for dependencies, which is most of
