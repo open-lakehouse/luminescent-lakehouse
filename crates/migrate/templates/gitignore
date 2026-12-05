@@ -1,7 +1,0 @@
-# luminescent: the fetched release and lakehouse.ts (`luminescent fetch`).
-.luminescent/
-# `neon link` / `neon checkout` state.
-.neon
-node_modules/
-.env
-.env.local

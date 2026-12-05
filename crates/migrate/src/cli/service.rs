@@ -9,7 +9,9 @@
 //! string (the migrators hold a session advisory lock, which the pooled
 //! `DATABASE_URL` can't keep). It links the same pinned service crates as the
 //! function addons, so the schema it applies is the one they expect.
-//! `luminescent migrate <branch>` runs it once per service.
+//! A release's `migrate` steps run it once per deployed function that
+//! migrates, `authz` first, with `DATABASE_URL` set to the branch's direct
+//! connection string (`trestle deploy`; docs/deployment.md).
 
 use anyhow::{Context, bail};
 
@@ -34,7 +36,7 @@ pub async fn run(args: &[String]) -> anyhow::Result<()> {
     }
 }
 
-/// Over `DATABASE_URL`, which `luminescent migrate` points at the direct URL.
+/// Over `DATABASE_URL`, which the release's step sets to the direct URL.
 /// `reset` (`--reset`) drops the schema, and all its data, before migrating.
 async fn authz(reset: bool) -> anyhow::Result<()> {
     let url = std::env::var("DATABASE_URL")
@@ -99,7 +101,7 @@ async fn unitycatalog() -> anyhow::Result<()> {
 
 /// The work graph's olai-store schema, in the `workgraph` database (or
 /// `WORKGRAPH_NEON_DATABASE`, as the function reads it), over `DATABASE_URL`,
-/// which `luminescent migrate` points at the direct URL.
+/// which the release's step sets to the direct URL.
 async fn workgraph() -> anyhow::Result<()> {
     let url = std::env::var("DATABASE_URL")
         .context("set DATABASE_URL to the branch's direct connection string")?;
