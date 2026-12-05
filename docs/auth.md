@@ -6,13 +6,18 @@ tokens instead. The design and the remaining work are tracked in
 [#4](https://github.com/open-lakehouse/luminescent-lakehouse/issues/4); this
 page is the runbook for what is in place.
 
-Of the deployed functions, `unitycatalog` verifies its callers: OAuth access
-tokens for its resource, the web app's session tokens, and API keys
-([its README](../crates/unitycatalog-neon/README.md#runtime-configuration)).
-The `authz` function decides what each caller may do there
+Every deployed function verifies its callers, and says how in the release's
+manifest (`callers`, `CALLERS` in `release.ts`), since `trestle deploy` deploys
+no function that doesn't. `unitycatalog` takes OAuth access tokens for its
+resource, the web app's session tokens, and API keys
+([its README](../crates/unitycatalog-neon/README.md#runtime-configuration));
+`workgraph` and `headwaters` take OAuth access tokens for theirs and API keys;
+`authz` takes a token per calling service.
+The `authz` function decides what each caller may do in Unity Catalog
 ([Unity Catalog](#unity-catalog)), including who gets storage keys
-([Credential vending on Neon](#credential-vending-on-neon)). headwaters is
-still anonymous.
+([Credential vending on Neon](#credential-vending-on-neon)). headwaters
+authenticates its callers but doesn't ask `authz` yet: any authenticated
+caller may read and write its lineage.
 
 ## One identity provider per branch
 
@@ -62,7 +67,8 @@ remove them there as well.
 
 Everything else about who may do what lives in the `authz` schema, next to
 `neon_auth` in the branch's database. `luminescent-migrate authz` creates it,
-and `luminescent migrate` (`luminescent deploy`) runs that first on every deploy. Its tables are
+and every deploy runs that first (the release's first `migrate` step, which
+`trestle deploy` runs wherever a function reading it is deployed). Its tables are
 olai-auth's (`olai_auth::migrate`: service accounts, API keys, groups,
 memberships, grants), plus the lakehouse's own (GitHub trust, the reader
 role's access to Neon Auth). Each keeps its own migration ledger,
@@ -336,10 +342,11 @@ login role that joins `authz_reader` is a follow-up.
 ## Branch settings
 
 `neon.ts` can only switch Neon Auth on (`auth: true`). The rest is
-`luminescent auth-setup` (`crates/migrate/src/auth_setup.rs`), from
-deploy.toml's `[web]` and `[auth]` and the release manifest's OAuth
-resources, which `luminescent deploy` runs after every `neon deploy` (`just
-deploy`, and CI's [`neon-deploy.yml`](../.github/workflows/neon-deploy.yml)).
+`trestle deploy`'s (olai-stack-host's `deploy::auth_setup`), from deploy.toml's
+`[web]` and `[auth]` and the release manifest's OAuth resources and `auth`
+(the sign-in pages and the CLI client, `releaseAuth` in `release.ts`), after
+every `neon deploy` (`just deploy`, and CI's
+[`neon-deploy.yml`](../.github/workflows/neon-deploy.yml)).
 `authSetup` in [`release.ts`](../release.ts) states the same for the web
 end-to-end test:
 
@@ -347,10 +354,10 @@ end-to-end test:
 |---|---|
 | OAuth protected resources | Sets them to exactly one per function in `release.ts` |
 | Trusted domains | Adds the missing ones; reports, never removes, the others |
-| OAuth server | Enables it with the login and consent pages from `oauthServer`; leaves it alone while `oauthServer` is unset |
+| OAuth server | Enables it with the release's login and consent pages under the web origin; leaves it alone when the release names no pages |
 | CLI client | Once the server is on, creates the public client (PKCE, loopback redirect) or updates its redirect URIs and resources |
 
-Running it again changes nothing. By hand: `luminescent auth-setup <branch>` (after a `fetch`).
+Running it again changes nothing. By hand: `trestle deploy <branch>`, or `just deploy <branch>`.
 
 The OAuth server is on for every branch, pointed at that branch's own pages
 in the web app (see [web.md](web.md)):

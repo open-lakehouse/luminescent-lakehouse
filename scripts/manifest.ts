@@ -5,8 +5,11 @@
 // JSON Schema `bun test ./scripts` validates it against. Each fact has one
 // source:
 //
-// - release.ts: the functions, their `env` and triggers, the buckets, and
-//   `REQUIRES`, the functions each one needs deployed beside it;
+// - release.ts: the functions, their `env` and triggers, the buckets,
+//   `REQUIRES` (the functions each one needs deployed beside it), `CALLERS`
+//   (how each authenticates its callers), `READS` and `MIGRATES` (the schemas
+//   each reads, and those its step migrates), `OPTIONAL_SECRETS`, and
+//   `releaseAuth` (the sign-in pages and the CLI's client);
 // - `TENANT.resources` in release.ts: each function's OAuth resource, except
 //   for `NO_OAUTH_RESOURCE` (those only other functions call, and those on
 //   their own bearer tokens);
@@ -18,7 +21,8 @@
 //
 // Usage: bun scripts/manifest.ts <version> <assets-dir>
 // (`just release-assets`, deploy.yml's release job, and neon-deploy.yml's
-// deploy, which deploys the release built from its commit).
+// deploy, which deploys the release built from its commit with `trestle
+// deploy`).
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -48,7 +52,7 @@ export interface FunctionFacts {
   secrets: string[];
   /** The database it lives in on the branch; created when missing. */
   database: string;
-  /** Whether `luminescent-migrate <slug>` runs before every deploy. */
+  /** Whether `luminescent-migrate <slug>` runs before every deploy (its `migrate` step). */
   migrate: boolean;
 }
 
@@ -72,6 +76,25 @@ export interface ManifestFunction extends FunctionFacts {
    * a reader of an older manifest takes it as empty.
    */
   requires: string[];
+  /** How it authenticates its callers (release.ts's `CALLERS`). */
+  callers: Callers;
+  /** The schemas it reads, its own included (release.ts's `READS`), sorted. */
+  schemas: string[];
+  /** The secrets it runs without, each with what needs it (release.ts's `OPTIONAL_SECRETS`). */
+  optionalSecrets?: Record<string, string>;
+}
+
+/**
+ * How a function authenticates its callers: the branch's Neon Auth (tokens
+ * for its `oauthResource`, or `olk_` API keys), or a token per caller held as
+ * its secrets.
+ */
+export type Callers = "neon-auth" | "token";
+
+/** The manifest's `auth`: the sign-in pages under the web origin, and the CLI's client. */
+export interface ReleaseAuth {
+  pages: { login: string; consent: string };
+  cli_client: { name: string; redirect_uris: string[] };
 }
 
 /**
@@ -87,6 +110,8 @@ export interface Step {
   argv: string[];
   /** What the deploy sets each variable to: `direct-url`, the branch's direct connection string. */
   env: Record<string, "direct-url">;
+  /** The schemas it migrates, which its function owns (release.ts's `MIGRATES`). */
+  schemas?: string[];
 }
 
 /** The migrator in the CLI tarball: `luminescent-migrate <fn|authz>`. */
@@ -96,7 +121,7 @@ export const MIGRATOR = "luminescent-migrate";
  * The function whose schema (`authz`) the others' grants and keys live in:
  * migrated first.
  */
-export const SHARED_SCHEMA = "authz";
+export const SHARED_SCHEMA_OWNER = "authz";
 
 export interface Manifest {
   schema: number;
@@ -113,6 +138,7 @@ export interface Manifest {
   web?: Asset;
   /** The deploy steps, in order: each migrating function's migrations, `authz`'s first. */
   steps: Step[];
+  auth: ReleaseAuth;
 }
 
 interface NeonFunction {
@@ -135,6 +161,16 @@ export interface ManifestInput {
   internal: ReadonlySet<string>;
   /** release.ts's `REQUIRES`; none when absent. */
   requires?: Readonly<Record<string, readonly string[]>>;
+  /** release.ts's `CALLERS`: every function needs one. */
+  callers: Readonly<Record<string, Callers>>;
+  /** release.ts's `READS`; none when absent. */
+  reads?: Readonly<Record<string, readonly string[]>>;
+  /** release.ts's `MIGRATES`; none when absent. */
+  migrates?: Readonly<Record<string, readonly string[]>>;
+  /** release.ts's `OPTIONAL_SECRETS`; none when absent. */
+  optionalSecrets?: Readonly<Record<string, Readonly<Record<string, string>>>>;
+  /** release.ts's `releaseAuth()`. */
+  auth: ReleaseAuth;
   facts: Record<string, FunctionFacts>;
   /** The root Cargo.toml's `[workspace.dependencies]`. */
   dependencies: Record<string, unknown>;
@@ -161,18 +197,70 @@ export function functionUrlRefs(env: Record<string, string> | undefined): string
  * (the others' grants and keys are in its schema), then the rest in release
  * order.
  */
-export function migrateSteps(functions: Record<string, { migrate: boolean }>): Step[] {
+export function migrateSteps(
+  functions: Record<string, { migrate: boolean }>,
+  migrates: Readonly<Record<string, readonly string[]>> = {},
+): Step[] {
   const migrating = Object.keys(functions).filter((slug) => functions[slug]?.migrate);
   const ordered = [
-    ...migrating.filter((slug) => slug === SHARED_SCHEMA),
-    ...migrating.filter((slug) => slug !== SHARED_SCHEMA),
+    ...migrating.filter((slug) => slug === SHARED_SCHEMA_OWNER),
+    ...migrating.filter((slug) => slug !== SHARED_SCHEMA_OWNER),
   ];
-  return ordered.map((slug) => ({
-    phase: "migrate",
-    function: slug,
-    argv: [MIGRATOR, slug],
-    env: { DATABASE_URL: "direct-url" },
-  }));
+  return ordered.map((slug) => {
+    const schemas = [...(migrates[slug] ?? [])].toSorted();
+    return {
+      phase: "migrate",
+      function: slug,
+      argv: [MIGRATOR, slug],
+      env: { DATABASE_URL: "direct-url" },
+      ...(schemas.length ? { schemas } : {}),
+    };
+  });
+}
+
+/** The functions `slug` requires, directly or through another (itself excluded). */
+export function requiresClosure(slug: string, functions: Record<string, { requires: string[] }>): Set<string> {
+  const closure = new Set<string>();
+  const todo = [slug];
+  for (let next = todo.pop(); next !== undefined; next = todo.pop()) {
+    for (const r of functions[next]?.requires ?? []) {
+      if (r !== slug && !closure.has(r)) {
+        closure.add(r);
+        todo.push(r);
+      }
+    }
+  }
+  return closure;
+}
+
+/**
+ * Trestle's rule for the steps (olai-stack-topology's `check_schema_owners`):
+ * a step runs only when its own function is deployed, so each schema a step
+ * migrates has one owner, and a function that reads it is that owner or
+ * requires it.
+ */
+export function checkSchemaOwners(m: Pick<Manifest, "functions" | "steps">): void {
+  const owners = new Map<string, string>();
+  for (const step of m.steps) {
+    for (const schema of step.schemas ?? []) {
+      const owner = owners.get(schema);
+      if (owner !== undefined && owner !== step.function) {
+        throw new Error(`MIGRATES: schema '${schema}' is migrated by both '${owner}' and '${step.function}' (release.ts)`);
+      }
+      owners.set(schema, step.function);
+    }
+  }
+  for (const [slug, fn] of Object.entries(m.functions)) {
+    const required = requiresClosure(slug, m.functions);
+    for (const schema of fn.schemas) {
+      const owner = owners.get(schema);
+      if (owner !== undefined && owner !== slug && !required.has(owner)) {
+        throw new Error(
+          `'${slug}' reads schema '${schema}', which '${owner}''s step migrates, but REQUIRES doesn't list '${owner}' for it, so a deployment of '${slug}' alone would never migrate it (release.ts)`,
+        );
+      }
+    }
+  }
 }
 
 /** `slug`'s `requires`: sorted, each a function of the release, and covering its env's function URLs. */
@@ -209,18 +297,41 @@ export function buildManifest(input: ManifestInput): Manifest {
     if (!oauthResource && !input.internal.has(slug)) {
       throw new Error(`TENANT.resources has no OAuth resource for '${slug}' (release.ts)`);
     }
+    const callers = input.callers[slug];
+    if (!callers) throw new Error(`CALLERS says nothing about '${slug}' (release.ts)`);
+    if (callers === "neon-auth" && !oauthResource) {
+      throw new Error(`'${slug}' authenticates its callers with Neon Auth, but has no OAuth resource (release.ts)`);
+    }
+    const secrets = shippedSecrets(facts.secrets, input);
+    if (callers === "token" && secrets.length === 0) {
+      throw new Error(`'${slug}' authenticates its callers with a token each, but holds no secrets (scripts/function.sh)`);
+    }
+    const optionalSecrets = input.optionalSecrets?.[slug];
+    for (const name of Object.keys(optionalSecrets ?? {})) {
+      if (!secrets.includes(name)) {
+        throw new Error(`OPTIONAL_SECRETS: '${slug}' holds no secret '${name}' (release.ts, scripts/function.sh)`);
+      }
+    }
     functions[slug] = {
       ...(fn.name ? { name: fn.name } : {}),
       asset,
       env: fn.env ?? {},
       ...facts,
-      secrets: shippedSecrets(facts.secrets, input),
+      secrets,
       ...(oauthResource ? { oauthResource } : {}),
       triggers: Object.fromEntries(
         Object.entries(input.triggers).filter(([, t]) => t.function === slug),
       ),
       requires: requiresOf(slug, input),
+      callers,
+      schemas: [...new Set(input.reads?.[slug] ?? [])].toSorted(),
+      ...(optionalSecrets && Object.keys(optionalSecrets).length ? { optionalSecrets: { ...optionalSecrets } } : {}),
     };
+  }
+  for (const map of ["callers", "reads", "migrates", "optionalSecrets"] as const) {
+    for (const slug of Object.keys(input[map] ?? {})) {
+      if (!(slug in input.functions)) throw new Error(`${map} names '${slug}', which the release doesn't ship (release.ts)`);
+    }
   }
 
   const cli: Record<string, Asset> = {};
@@ -237,6 +348,8 @@ export function buildManifest(input: ManifestInput): Manifest {
   }
 
   const web = byName.get(webAsset(version));
+  const steps = migrateSteps(functions, input.migrates);
+  checkSchemaOwners({ functions, steps });
   return {
     schema: MANIFEST_SCHEMA,
     version,
@@ -246,7 +359,8 @@ export function buildManifest(input: ManifestInput): Manifest {
     buckets: input.buckets ?? {},
     cli,
     ...(web ? { web } : {}),
-    steps: migrateSteps(functions),
+    steps,
+    auth: input.auth,
   };
 }
 
@@ -314,15 +428,15 @@ if (import.meta.main) {
     process.exit(2);
   }
   process.chdir(join(import.meta.dir, ".."));
-  const { release, TENANT, NO_OAUTH_RESOURCE, REQUIRES } = await import("../release.ts");
+  const { release, TENANT, NO_OAUTH_RESOURCE, REQUIRES, CALLERS, READS, MIGRATES, OPTIONAL_SECRETS, releaseAuth } =
+    await import("../release.ts");
   const cargo = Bun.TOML.parse(readFileSync("Cargo.toml", "utf8")) as {
     workspace?: { dependencies?: Record<string, unknown> };
   };
   const functions = release.functions as Record<string, NeonFunction>;
-  // The checked-out commit: what the CLI built from the same checkout records
-  // (crates/migrate/build.rs), which `luminescent migrate` compares. Not
-  // GITHUB_SHA first, which a run checking out another commit (production.yml
-  // promoting a staged one) doesn't move.
+  // The checked-out commit, which the CLI built from the same checkout records
+  // (crates/migrate/build.rs). Not GITHUB_SHA first, which a run checking out
+  // another commit (production.yml promoting a staged one) doesn't move.
   const commit = gitHead() ?? process.env.GITHUB_SHA;
   const assets = readAssets(dir, [MANIFEST, SUMS]);
   const facts = Object.fromEntries(Object.keys(functions).map((slug) => [slug, functionFacts(slug)]));
@@ -339,6 +453,11 @@ if (import.meta.main) {
     resources: TENANT.resources,
     internal: NO_OAUTH_RESOURCE,
     requires: REQUIRES,
+    callers: CALLERS,
+    reads: READS,
+    migrates: MIGRATES,
+    optionalSecrets: OPTIONAL_SECRETS,
+    auth: releaseAuth(TENANT),
     facts,
     dependencies: cargo.workspace?.dependencies ?? {},
     assets,
