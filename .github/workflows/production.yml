@@ -69,9 +69,13 @@ jobs:
             exit 1
           fi
           sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)"
+          # Any status, not the newest: GitHub marks a deployment `inactive`
+          # once a newer one to the same environment succeeds, so a release's
+          # staging deployment ends `inactive` as soon as main stages a later
+          # commit (a redeploy, a rollback, a promote merged after other PRs).
           state=$(gh api "repos/$GITHUB_REPOSITORY/deployments?environment=staging&sha=$sha" \
             --jq '.[].id' | while read -r id; do
-              gh api "repos/$GITHUB_REPOSITORY/deployments/$id/statuses" --jq '.[0].state'
+              gh api --paginate "repos/$GITHUB_REPOSITORY/deployments/$id/statuses" --jq '.[].state'
             done | grep -m1 -x success || true)
           if [ "$state" != success ]; then
             echo "::error::$tag ($sha) has no successful staging deployment"
