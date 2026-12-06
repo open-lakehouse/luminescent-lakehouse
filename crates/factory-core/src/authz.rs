@@ -20,15 +20,32 @@
 //! An agent never holds `approve`: workgraph-mcp refuses a service account
 //! that would when its configuration loads.
 //!
+//! A host with a policy decision point asks it instead: the actions are
+//! Cedar's `Factory::Action`s ([`CEDAR_SCHEMA`], the `Factory` namespace a PDP
+//! such as olai-pdp composes), the principal is the caller's `Lakehouse::User`
+//! or `Lakehouse::ServiceAccount`, and the resource is the plan. Whoever
+//! decides, [`decide`] turns the answer into a result, so a PDP's refusal and
+//! the action set's are logged or enforced alike. workgraph-mcp asks the
+//! branch's `authz` function where one is configured, and keeps the action
+//! set as the fallback where none is.
+//!
 //! [`AuthzMode`] says what a refusal does. `log` (the default for one
 //! release) records it and lets the call through. `enforce` refuses it with
-//! [`Error::PermissionDenied`]. Cedar (olai-pdp's `Factory` namespace) is
-//! meant to replace this check's body later. Callers keep calling it the same way.
+//! [`Error::PermissionDenied`].
 
 use std::fmt;
 use std::str::FromStr;
 
 use crate::{Error, Result};
+
+/// The Cedar namespace of the factory's entities and actions.
+pub const NAMESPACE: &str = "Factory";
+
+/// The `Factory` namespace's Cedar schema fragment: its entities (`Factory`,
+/// `Plan`) and one action per [`Action`], over the host's `Lakehouse`
+/// principals. A PDP composes it with its own fragments; the lakehouse's
+/// `authz` function stages it from this crate's `cedar/Factory.cedarschema`.
+pub const CEDAR_SCHEMA: &str = include_str!("../cedar/Factory.cedarschema");
 
 /// What a call does, as authorization sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -60,6 +77,11 @@ impl Action {
             Self::Operate => "operate",
             Self::Administer => "administer",
         }
+    }
+
+    /// The id of the action's Cedar entity, `Factory::Action::"<id>"`.
+    pub fn cedar_id(self) -> &'static str {
+        self.as_str()
     }
 
     const fn bit(self) -> u8 {
@@ -222,7 +244,8 @@ impl fmt::Display for AuthzMode {
 }
 
 /// Whether `actor`, holding `actions`, may do `action` on `plan` (a root,
-/// when the call names one). This is the one seam: every RPC and tool calls it.
+/// when the call names one). This is the one seam: every RPC and tool calls it,
+/// or [`decide`] with a policy decision point's answer.
 pub fn authorize(
     actor: &str,
     actions: ActionSet,
@@ -230,7 +253,25 @@ pub fn authorize(
     plan: Option<&str>,
     mode: AuthzMode,
 ) -> Result<()> {
-    if mode == AuthzMode::Off || actions.contains(action) {
+    if mode == AuthzMode::Log && !actions.contains(action) {
+        let plan = plan.unwrap_or("");
+        tracing::warn!(actor, %action, plan, held = %actions, "would refuse (authz log mode)");
+        return Ok(());
+    }
+    decide(actor, action, plan, actions.contains(action), mode)
+}
+
+/// What `allowed`, the answer to whether `actor` may do `action` on `plan`,
+/// means under `mode`: an `Ok` when allowed or when `mode` only logs a
+/// refusal, a [`Error::PermissionDenied`] when it enforces one.
+pub fn decide(
+    actor: &str,
+    action: Action,
+    plan: Option<&str>,
+    allowed: bool,
+    mode: AuthzMode,
+) -> Result<()> {
+    if mode == AuthzMode::Off || allowed {
         return Ok(());
     }
     let plan = plan.unwrap_or("");
@@ -247,7 +288,7 @@ pub fn authorize(
             )))
         }
         _ => {
-            tracing::warn!(actor, %action, plan, held = %actions, "would refuse (authz log mode)");
+            tracing::warn!(actor, %action, plan, "would refuse (authz log mode)");
             Ok(())
         }
     }
@@ -281,5 +322,28 @@ mod tests {
         );
         assert!(authorize("a", agent, Action::Approve, Some("p"), AuthzMode::Log).is_ok());
         assert!(authorize("a", ActionSet::NONE, Action::Approve, None, AuthzMode::Off).is_ok());
+    }
+
+    #[test]
+    fn a_decision_is_logged_or_enforced_alike() {
+        assert!(decide("a", Action::Approve, Some("p"), true, AuthzMode::Enforce).is_ok());
+        let refused = decide("a", Action::Approve, Some("p"), false, AuthzMode::Enforce);
+        assert!(
+            matches!(refused, Err(Error::PermissionDenied(m)) if m == "a may not approve on p")
+        );
+        assert!(decide("a", Action::Approve, None, false, AuthzMode::Log).is_ok());
+        assert!(decide("a", Action::Approve, None, false, AuthzMode::Off).is_ok());
+    }
+
+    #[test]
+    fn the_cedar_schema_has_one_action_per_variant() {
+        assert!(CEDAR_SCHEMA.contains(&format!("namespace {NAMESPACE} {{")));
+        let declared: Vec<&str> = CEDAR_SCHEMA
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("action \""))
+            .filter_map(|rest| rest.split('"').next())
+            .collect();
+        let actions: Vec<&str> = Action::ALL.iter().map(|a| a.cedar_id()).collect();
+        assert_eq!(declared, actions);
     }
 }

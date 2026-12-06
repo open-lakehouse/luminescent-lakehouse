@@ -1,0 +1,78 @@
+// The factory's Cedar entities and actions, for a policy decision point to
+// compose with its own fragments. factory-core publishes it as
+// `authz::CEDAR_SCHEMA`; the actions are `authz::Action`'s, one per variant.
+//
+// Principals are the host's `Lakehouse::User` and `Lakehouse::ServiceAccount`,
+// declared in the `Lakehouse` fragment (olai-pdp's built-in one), with their
+// groups as `Lakehouse::Group` parents.
+//
+// Each request asks for one action on one resource: the plan the call names
+// (`Plan`, by its root), or the factory itself (`Factory::"factory"`) for a
+// call that names none. The caller sends the plan as an entity, with the
+// factory as its parent and `drafters`: the people who wrote its revisions,
+// which the four-eyes rule reads. The decision point's entity loader adds, for
+// the calling principal, `privileges` (what is granted on that entity itself)
+// and `inherited_privileges` (on it or an ancestor), and owns both: a request
+// that supplies them is refused.
+//
+// The context's `four_eyes`, when true, asks for the four-eyes rule: nobody
+// approves a plan they drafted. A deployment switches it on.
+namespace Factory {
+  entity Factory = {
+    privileges: Set<String>,
+    inherited_privileges: Set<String>,
+  };
+
+  entity Plan in [Factory] = {
+    drafters: Set<Lakehouse::User>,
+    privileges: Set<String>,
+    inherited_privileges: Set<String>,
+  };
+
+  type Context = {
+    four_eyes?: Bool,
+  };
+
+  // Reads, `WatchGraph`, `ExplainPlan`.
+  action "read" appliesTo {
+    principal: [Lakehouse::User, Lakehouse::ServiceAccount],
+    resource: [Factory, Plan],
+    context: Context,
+  };
+
+  // `CreatePlan`, node and edge writes on a draft, `annotate`, `propose`.
+  action "draft" appliesTo {
+    principal: [Lakehouse::User, Lakehouse::ServiceAccount],
+    resource: [Factory, Plan],
+    context: Context,
+  };
+
+  // `SubmitPlan`.
+  action "submit" appliesTo {
+    principal: [Lakehouse::User, Lakehouse::ServiceAccount],
+    resource: [Factory, Plan],
+    context: Context,
+  };
+
+  // `ApprovePlan`, `ReturnPlan`, accepting an `approval` item.
+  action "approve" appliesTo {
+    principal: [Lakehouse::User, Lakehouse::ServiceAccount],
+    resource: [Factory, Plan],
+    context: Context,
+  };
+
+  // Run control, resolving asks, gates, stalled runs and proposals,
+  // `StartExecution`, `ResumePlan`.
+  action "operate" appliesTo {
+    principal: [Lakehouse::User, Lakehouse::ServiceAccount],
+    resource: [Factory, Plan],
+    context: Context,
+  };
+
+  // `AbandonPlan`, raising a budget.
+  action "administer" appliesTo {
+    principal: [Lakehouse::User, Lakehouse::ServiceAccount],
+    resource: [Factory, Plan],
+    context: Context,
+  };
+}
