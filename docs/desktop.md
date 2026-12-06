@@ -1129,9 +1129,11 @@ Configure tab's **Work graph agents** section (shell-core's
 environment on Neon that runs Omnigent:
 
 - **Roles come from the function.** It reads the branch's role catalog
-  (`GET <function>/roles`, the roles `FACTORY_MCP_ROLES` names and the tools
-  each reaches), so the choice and each route's tool allowlist are what the
-  server enforces. A route the function has since changed shows as drift.
+  (`GET <function>/roles`, the roles the function ships, or the branch's
+  `FACTORY_MCP_ROLES` override, and the tools each reaches), so the choice
+  and each route's tool allowlist are what the server enforces. A route the
+  function has since changed shows as drift. Agents take `planner`,
+  `executor` or `reviewer`; `operator` is a person's role.
 - **A route per role.** `workgraph-<role>` to `function = "workgraph"`, path
   `/mcp`, consumed by `omnigent`, credential `bearer` from
   `WORKGRAPH_<ROLE>_API_KEY`, `mcp.tools` the catalog's. They go into the
@@ -1143,8 +1145,8 @@ environment on Neon that runs Omnigent:
 - **An identity per environment and role.** Turning a role on makes the
   service account `factory-<role>-<env>-<id>` on the branch (over a direct
   connection from the Neon CLI and `luminescent-authz-admin`), adds it to the
-  group `factory-<role>s` that the function's `FACTORY_MCP_PRINCIPALS` maps to
-  the role, and issues it a key. The key goes straight into the keychain under
+  group `factory-<role>s`, which the function grants the role (its deploy
+  creates the groups), and issues it a key. The key goes straight into the keychain under
   the CLI's key, with a reference in this machine's local vars, the way minted
   secrets go ([Minted secrets](#running-environments)); it is never returned or shown.
   The app's settings keep the account and the key's id. Turning a role off
@@ -1163,8 +1165,8 @@ environment on Neon that runs Omnigent:
 - **The environment's routes.** The section lists every egress route: name,
   upstream (a function or an origin), consumers, and whether its key is set.
 
-The branch needs the function deployed with `FACTORY_MCP_ROLES` and the
-groups mapped ([deployment](deployment.md#secrets)). A target that makes a
+The branch needs the function deployed: it ships the roles, and its deploy
+creates the groups ([its README](../crates/workgraph-neon/README.md#groups)). A target that makes a
 new branch per Start has no branch to make accounts on: pick an existing one.
 
 **Open session.** A run's session steps (the node inspector's Run section)

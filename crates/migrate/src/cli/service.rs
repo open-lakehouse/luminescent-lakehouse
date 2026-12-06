@@ -101,10 +101,18 @@ async fn unitycatalog() -> anyhow::Result<()> {
 
 /// The work graph's olai-store schema, in the `workgraph` database (or
 /// `WORKGRAPH_NEON_DATABASE`, as the function reads it), over `DATABASE_URL`,
-/// which the release's step sets to the direct URL.
+/// which the release's step sets to the direct URL. First, the `authz` groups
+/// the function's reference grants name (`WORKGRAPH_GROUPS`), in
+/// `DATABASE_URL`'s own database.
 async fn workgraph() -> anyhow::Result<()> {
     let url = std::env::var("DATABASE_URL")
         .context("set DATABASE_URL to the branch's direct connection string")?;
+    // The groups its reference grants name, in the branch's own `authz`
+    // (DATABASE_URL's database; the `authz` step runs first).
+    let main = crate::connect(&url).await?;
+    let ensured = crate::ensure_workgraph_groups(&main).await;
+    main.close().await;
+    ensured.context("creating the workgraph groups in authz (migrate authz first)")?;
     let database = std::env::var("WORKGRAPH_NEON_DATABASE")
         .ok()
         .filter(|d| !d.is_empty())

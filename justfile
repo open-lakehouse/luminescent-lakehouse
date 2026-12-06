@@ -91,6 +91,10 @@ test fn: (build-host fn)
     source scripts/function.sh {{ fn }}
     if [ "$NEEDS_PG" = 1 ]; then
         just PG_CONTAINER={{ PG_CONTAINER }} PG_PORT={{ PG_PORT }} pg-up
+        # `authz` first, as a deploy's steps run (workgraph's makes its groups there).
+        if [ -n "$SEED" ]; then
+            DATABASE_URL="{{ DATABASE_URL }}" cargo run -q -p luminescent-migrate --bin luminescent-migrate -- authz
+        fi
         DATABASE_URL="{{ DATABASE_URL }}" cargo run -q -p luminescent-migrate --bin luminescent-migrate -- {{ fn }}
         just PG_CONTAINER={{ PG_CONTAINER }} PG_PORT={{ PG_PORT }} _seed {{ fn }}
         export DATABASE_URL="{{ DATABASE_URL }}"
@@ -120,6 +124,10 @@ test-arm64 fn: (build fn)
     env=()
     if [ "$NEEDS_PG" = 1 ]; then
         just PG_CONTAINER={{ PG_CONTAINER }} PG_PORT={{ PG_PORT }} pg-up
+        # `authz` first, as a deploy's steps run (workgraph's makes its groups there).
+        if [ -n "$SEED" ]; then
+            DATABASE_URL="{{ DATABASE_URL }}" cargo run -q -p luminescent-migrate --bin luminescent-migrate -- authz
+        fi
         DATABASE_URL="{{ DATABASE_URL }}" cargo run -q -p luminescent-migrate --bin luminescent-migrate -- {{ fn }}
         just PG_CONTAINER={{ PG_CONTAINER }} PG_PORT={{ PG_PORT }} _seed {{ fn }}
         # No TEST_PSQL: the container has no psql, so tests that change data

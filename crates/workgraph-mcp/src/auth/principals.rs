@@ -12,8 +12,11 @@
 //! role is what the server enforces, so a gateway route or an agent's tool
 //! allowlist derived from the catalog can't ask for more than the server
 //! grants.
+//!
+//! A host may also ship [`Defaults`], the grants it has while its variables
+//! are unset ([`REFERENCE`], the reference composition's: a role per group).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::str::FromStr;
 
@@ -23,7 +26,7 @@ use factory_core::authz::{Action, ActionSet};
 use factory_core::tool::{ToolSpec, Visibility};
 use serde::Serialize;
 
-use super::{CallerAuth, Grant, Rejection, env_list, valid_role};
+use super::{CallerAuth, Grant, Rejection, env_list, split_list, valid_role};
 use crate::policy::ToolPolicy;
 
 /// What kind of caller a [`Principal`] is.
@@ -214,6 +217,24 @@ impl Roles {
             .map_err(|e| format!("{ROLE_ACTIONS_ENV}: {e}"))
     }
 
+    /// [`from_env`](Self::from_env), each variable that is unset (or empty)
+    /// read as `defaults`' list instead.
+    pub fn from_env_or(defaults: &Defaults) -> Result<Self, String> {
+        Self::from_vars_or(|name| std::env::var(name).ok(), defaults)
+    }
+
+    /// [`from_env_or`](Self::from_env_or) over `vars` instead of the
+    /// environment.
+    pub fn from_vars_or(
+        vars: impl Fn(&str) -> Option<String>,
+        defaults: &Defaults,
+    ) -> Result<Self, String> {
+        Self::from_config(&var_or(&vars, ROLES_ENV, defaults.roles))
+            .map_err(|e| format!("{ROLES_ENV}: {e}"))?
+            .with_actions(&var_or(&vars, ROLE_ACTIONS_ENV, defaults.role_actions))
+            .map_err(|e| format!("{ROLE_ACTIONS_ENV}: {e}"))
+    }
+
     /// What `role` may do: its configured actions, or an agent's.
     pub fn actions(&self, role: &str) -> ActionSet {
         self.actions
@@ -273,9 +294,81 @@ pub struct CatalogRole {
     pub tools: Vec<String>,
 }
 
+/// The grants a host has while its variables are unset, each list in its
+/// variable's form: [`Roles::from_env_or`] and [`Principals::from_env_or`]
+/// read a list instead of a variable that is unset or empty. A variable that
+/// is set replaces its list whole; the others keep theirs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Defaults {
+    /// `FACTORY_MCP_ROLES`' entries, `NAME=POLICY`.
+    pub roles: &'static [&'static str],
+    /// `FACTORY_ROLE_ACTIONS`' entries, `NAME=ACTIONS`.
+    pub role_actions: &'static [&'static str],
+    /// `FACTORY_MCP_PRINCIPALS`' entries, `SUBJECT=ROLE`.
+    pub principals: &'static [&'static str],
+    /// `FACTORY_MCP_APP_PRINCIPALS`' entries.
+    pub app_principals: &'static [&'static str],
+}
+
+/// The reference composition's grants: four roles, each granted to the
+/// members of a group (`factory-<role>s`), and MCP Apps (with `approve`) for
+/// the people in `factory-approvers` who also hold a role. Who holds what is
+/// then group membership in the host's identity provider (`authz` on a Neon
+/// branch: `luminescent-admin group add`).
+pub const REFERENCE: Defaults = Defaults {
+    roles: &[
+        // A person's role: every tool a model sees.
+        "operator=*",
+        "planner=@read,create_plan,add_item,update_item,add_edge,annotate,submit",
+        "executor=@read,add_item,add_edge,annotate,propose,report_change",
+        "reviewer=@read,annotate",
+    ],
+    role_actions: &[
+        "operator=*",
+        "planner=read,draft,submit",
+        // `report_change` operates the run.
+        "executor=read,draft,operate",
+        "reviewer=read,draft",
+    ],
+    principals: &[
+        "group:factory-operators=operator",
+        "group:factory-planners=planner",
+        "group:factory-executors=executor",
+        "group:factory-reviewers=reviewer",
+    ],
+    app_principals: &["group:factory-approvers"],
+};
+
+impl Defaults {
+    /// The groups the entries name (`group:<name>`), each once, in order: the
+    /// groups a host creates so that granting is adding a member.
+    pub fn groups(&self) -> Vec<&'static str> {
+        let mut out: Vec<&'static str> = Vec::new();
+        for spec in self.principals.iter().chain(self.app_principals) {
+            let subject = spec.split_once('=').map_or(*spec, |(s, _)| s).trim();
+            if let Some(group) = subject.strip_prefix("group:")
+                && !out.contains(&group)
+            {
+                out.push(group);
+            }
+        }
+        out
+    }
+}
+
+/// `name`'s entries from `vars`, or `default`'s when it is unset or empty.
+fn var_or(vars: &impl Fn(&str) -> Option<String>, name: &str, default: &[&str]) -> Vec<String> {
+    let set = vars(name).map(|v| split_list(&v)).unwrap_or_default();
+    if set.is_empty() {
+        default.iter().map(|s| (*s).to_owned()).collect()
+    } else {
+        set
+    }
+}
+
 /// The principals' variables, as [`Principals::from_env`] reads them.
 pub const PRINCIPALS_ENV: &str = "FACTORY_MCP_PRINCIPALS";
-/// The people who get the right to MCP Apps.
+/// The people, or the groups of people, who get the right to MCP Apps.
 pub const APP_PRINCIPALS_ENV: &str = "FACTORY_MCP_APP_PRINCIPALS";
 
 /// Who an entry is for: one principal, or every member of a group.
@@ -324,19 +417,31 @@ impl FromStr for Subject {
 ///
 /// A principal's own entry comes first; without one, its groups' entries
 /// decide, and they must agree on the grant. A principal with neither may do
-/// nothing (a 403). The app principals are people who also get
-/// [`Grant::apps`]: each needs an entry of its own, never only a group's, and
-/// a service account can never be one, so no agent can approve its own work.
+/// nothing (a 403).
+///
+/// The app principals are people who also get [`Grant::apps`] (and
+/// `approve`), on top of the grant they hold otherwise:
+///
+/// - `user:<id>` needs an entry of its own;
+/// - `group:<name>` gives it to the people among the group's members (directly
+///   or through other groups) who hold a grant some other way. Membership
+///   alone grants nothing.
+///
+/// A service account never gets them: one can't be an app principal, and
+/// one in an app group gets nothing from it, so no agent can approve its own
+/// work.
 #[derive(Debug, Clone, Default)]
 pub struct Principals {
     grants: HashMap<Principal, Grant>,
     groups: HashMap<String, Grant>,
+    app_groups: HashSet<String>,
     roles: Roles,
 }
 
 impl Principals {
     /// The map of a configuration without named roles: `principals` are
-    /// `SUBJECT=ROLE:POLICY`, `app_principals` are `user:<id>`.
+    /// `SUBJECT=ROLE:POLICY`, `app_principals` are `user:<id>` or
+    /// `group:<name>`.
     pub fn from_config(principals: &[String], app_principals: &[String]) -> Result<Self, String> {
         Self::with_roles(Roles::default(), principals, app_principals)
     }
@@ -349,6 +454,7 @@ impl Principals {
     ) -> Result<Self, String> {
         let mut grants = HashMap::new();
         let mut groups = HashMap::new();
+        let mut app_groups = HashSet::new();
         for spec in principals {
             let (subject, rest) = spec
                 .split_once('=')
@@ -419,7 +525,13 @@ impl Principals {
             }
         }
         for spec in app_principals {
-            let principal: Principal = spec.trim().parse()?;
+            let principal = match spec.trim().parse()? {
+                Subject::Group(group) => {
+                    app_groups.insert(group);
+                    continue;
+                }
+                Subject::Principal(principal) => principal,
+            };
             if principal.kind != PrincipalKind::User {
                 return Err(format!(
                     "{principal} can't get MCP Apps: only people (user:<id>) can"
@@ -437,6 +549,7 @@ impl Principals {
         Ok(Self {
             grants,
             groups,
+            app_groups,
             roles,
         })
     }
@@ -453,6 +566,27 @@ impl Principals {
         .map_err(|e| format!("{PRINCIPALS_ENV}/{APP_PRINCIPALS_ENV}: {e}"))
     }
 
+    /// [`from_env`](Self::from_env), each variable that is unset (or empty)
+    /// read as `defaults`' list instead ([`Roles::from_env_or`] for the
+    /// roles).
+    pub fn from_env_or(defaults: &Defaults) -> Result<Self, String> {
+        Self::from_vars_or(|name| std::env::var(name).ok(), defaults)
+    }
+
+    /// [`from_env_or`](Self::from_env_or) over `vars` instead of the
+    /// environment.
+    pub fn from_vars_or(
+        vars: impl Fn(&str) -> Option<String>,
+        defaults: &Defaults,
+    ) -> Result<Self, String> {
+        Self::with_roles(
+            Roles::from_vars_or(&vars, defaults)?,
+            &var_or(&vars, PRINCIPALS_ENV, defaults.principals),
+            &var_or(&vars, APP_PRINCIPALS_ENV, defaults.app_principals),
+        )
+        .map_err(|e| format!("{PRINCIPALS_ENV}/{APP_PRINCIPALS_ENV}: {e}"))
+    }
+
     /// `principal`'s grant, if it has an entry of its own. Only a person's
     /// carries [`Grant::apps`].
     pub fn lookup(&self, principal: &Principal) -> Option<Grant> {
@@ -463,8 +597,22 @@ impl Principals {
 
     /// The caller's grant: its own entry, or else its groups'. Groups whose
     /// entries disagree grant nothing, as no entry does: membership alone
-    /// mustn't decide between two roles.
+    /// mustn't decide between two roles. A person in an app group then also
+    /// gets [`Grant::apps`] and `approve`.
     pub fn resolve(&self, identity: &Identity) -> Option<Grant> {
+        let mut grant = self.base_grant(identity)?;
+        if identity.principal.kind == PrincipalKind::User
+            && identity.groups.iter().any(|g| self.app_groups.contains(g))
+        {
+            grant.apps = true;
+            grant.actions = grant.actions.with(Action::Approve);
+        }
+        Some(never_approves(&identity.principal, grant))
+    }
+
+    /// The caller's grant before the app groups: its own entry's, or its
+    /// groups'.
+    fn base_grant(&self, identity: &Identity) -> Option<Grant> {
         if let Some(grant) = self.lookup(&identity.principal) {
             return Some(grant);
         }
@@ -486,12 +634,13 @@ impl Principals {
         }
         let mut grant = found?.clone();
         grant.actor = identity.principal.to_string();
-        Some(never_approves(&identity.principal, grant))
+        Some(grant)
     }
 
-    /// Whether any entry is a group's, so a caller's groups are worth asking for.
+    /// Whether any entry is a group's (an app group's too), so a caller's
+    /// groups are worth asking for.
     pub fn has_groups(&self) -> bool {
-        !self.groups.is_empty()
+        !self.groups.is_empty() || !self.app_groups.is_empty()
     }
 
     /// The named roles the entries may refer to.
@@ -804,16 +953,241 @@ mod tests {
                 .unwrap()
                 .apps
         );
-        let group_app = Principals::with_roles(
+    }
+
+    #[test]
+    fn app_groups_add_apps_to_the_people_with_a_grant() {
+        let set = Principals::with_roles(
             Roles::default(),
             &own(&["group:operators=operator:*"]),
-            &own(&["group:operators"]),
+            &own(&["group:approvers"]),
         )
-        .unwrap_err();
+        .unwrap();
+        assert!(set.has_groups());
+        let approver = set
+            .resolve(&identity("user:u1", &["operators", "approvers"]))
+            .unwrap();
+        assert!(approver.apps && approver.actions.contains(Action::Approve));
+        assert_eq!(approver.actor, "user:u1");
+        // Membership alone grants nothing.
+        assert!(set.resolve(&identity("user:u2", &["approvers"])).is_none());
+        // Nor does it give a service account anything.
+        let agent = set
+            .resolve(&identity(
+                "service-account:bot",
+                &["operators", "approvers"],
+            ))
+            .unwrap();
+        assert!(!agent.apps && !agent.actions.contains(Action::Approve));
+        // Only app groups do: the operators' own grant has no apps.
+        let operator = set.resolve(&identity("user:u3", &["operators"])).unwrap();
+        assert!(!operator.apps);
+        // App groups alone are worth asking groups for.
+        let only_apps = Principals::with_roles(
+            Roles::default(),
+            &own(&["user:u1=operator:*"]),
+            &own(&["group:approvers"]),
+        )
+        .unwrap();
+        assert!(only_apps.has_groups());
         assert!(
-            group_app.contains("user:<id>") || group_app.contains("only people"),
-            "{group_app}"
+            only_apps
+                .resolve(&identity("user:u1", &["approvers"]))
+                .unwrap()
+                .apps
         );
+        assert!(cfg(&[], &["group:"]).is_err());
+    }
+
+    fn vars(set: &[(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
+        let set: HashMap<&str, &str> = set.iter().copied().collect();
+        move |name| set.get(name).map(|v| (*v).to_owned())
+    }
+
+    #[test]
+    fn the_reference_grants_load_and_name_their_groups() {
+        let set = Principals::from_vars_or(vars(&[]), &REFERENCE).unwrap();
+        assert_eq!(set.roles().len(), 4);
+        assert_eq!(
+            REFERENCE.groups(),
+            [
+                "factory-operators",
+                "factory-planners",
+                "factory-executors",
+                "factory-reviewers",
+                "factory-approvers",
+            ]
+        );
+        let all = |a: &[Action]| a.iter().fold(ActionSet::default(), |s, a| s.with(*a));
+        for (group, role, actions) in [
+            ("factory-operators", "operator", ActionSet::all()),
+            (
+                "factory-planners",
+                "planner",
+                all(&[Action::Read, Action::Draft, Action::Submit]),
+            ),
+            (
+                "factory-executors",
+                "executor",
+                all(&[Action::Read, Action::Draft, Action::Operate]),
+            ),
+            (
+                "factory-reviewers",
+                "reviewer",
+                all(&[Action::Read, Action::Draft]),
+            ),
+        ] {
+            let person = set.resolve(&identity("user:u1", &[group])).unwrap();
+            assert_eq!(person.role, role, "{group}");
+            assert_eq!(person.actions, actions, "{group}");
+            assert!(!person.apps, "{group}");
+            let agent = set
+                .resolve(&identity("service-account:a", &[group]))
+                .unwrap();
+            assert_eq!(agent.role, role, "{group}");
+            assert_eq!(agent.actions, actions.without(Action::Approve), "{group}");
+        }
+        // An approver who operates gets the apps; one in no group nothing.
+        let approver = set
+            .resolve(&identity(
+                "user:u1",
+                &["factory-operators", "factory-approvers"],
+            ))
+            .unwrap();
+        assert!(approver.apps && approver.actions.contains(Action::Approve));
+        let planner_approver = set
+            .resolve(&identity(
+                "user:u1",
+                &["factory-planners", "factory-approvers"],
+            ))
+            .unwrap();
+        assert!(planner_approver.apps && planner_approver.actions.contains(Action::Approve));
+        assert!(
+            set.resolve(&identity("user:u2", &["factory-approvers"]))
+                .is_none()
+        );
+        assert!(set.resolve(&identity("user:u2", &[])).is_none());
+        assert!(
+            set.resolve(&identity("service-account:s", &["unmapped"]))
+                .is_none()
+        );
+        let agent = set
+            .resolve(&identity(
+                "service-account:a",
+                &["factory-planners", "factory-approvers"],
+            ))
+            .unwrap();
+        assert!(!agent.apps && !agent.actions.contains(Action::Approve));
+    }
+
+    #[test]
+    fn the_reference_roles_reach_the_tools_their_agents_use() {
+        let catalog = Roles::from_vars_or(vars(&[]), &REFERENCE)
+            .unwrap()
+            .catalog(&crate::tools::builtin());
+        let tools_of = |name: &str| -> Vec<String> {
+            let mut t = catalog
+                .roles
+                .iter()
+                .find(|r| r.name == name)
+                .unwrap_or_else(|| panic!("no role {name}"))
+                .tools
+                .clone();
+            t.sort();
+            t
+        };
+        let read = [
+            "plan_read",
+            "item_read",
+            "ready",
+            "list_repos",
+            "list_profiles",
+            "open_plan_review",
+        ];
+        let expect = |extra: &[&str]| {
+            let mut t: Vec<String> = read.iter().chain(extra).map(|s| (*s).to_owned()).collect();
+            t.sort();
+            t
+        };
+        assert_eq!(
+            tools_of("planner"),
+            expect(&[
+                "create_plan",
+                "add_item",
+                "update_item",
+                "add_edge",
+                "annotate",
+                "submit"
+            ])
+        );
+        assert_eq!(
+            tools_of("executor"),
+            expect(&[
+                "add_item",
+                "add_edge",
+                "annotate",
+                "propose",
+                "report_change"
+            ])
+        );
+        assert_eq!(tools_of("reviewer"), expect(&["annotate"]));
+        // The operator reaches every tool a model sees, never an app-only one.
+        let mut every: Vec<String> = crate::tools::builtin()
+            .into_iter()
+            .filter(|t| t.visibility != Visibility::App)
+            .map(|t| t.name)
+            .collect();
+        every.sort();
+        assert_eq!(tools_of("operator"), every);
+        // Each role's tools need only actions the role holds.
+        let roles = Roles::from_vars_or(vars(&[]), &REFERENCE).unwrap();
+        for role in &catalog.roles {
+            for tool in crate::tools::builtin()
+                .iter()
+                .filter(|t| role.tools.contains(&t.name))
+            {
+                assert!(
+                    roles.actions(&role.name).contains(tool.action),
+                    "{} reaches {} without its action",
+                    role.name,
+                    tool.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_variable_replaces_its_default_whole() {
+        let set = Principals::from_vars_or(
+            vars(&[
+                (ROLES_ENV, "operator=*;planner=@read"),
+                (PRINCIPALS_ENV, "group:ops=operator;user:u9=planner"),
+                // Empty is unset: the default stays.
+                (APP_PRINCIPALS_ENV, " ; "),
+            ]),
+            &REFERENCE,
+        )
+        .unwrap();
+        assert_eq!(set.roles().len(), 2);
+        assert_eq!(set.roles().get("planner").unwrap().to_string(), "@read");
+        // The default's actions still apply to the roles it names.
+        assert_eq!(set.roles().actions("operator"), ActionSet::all());
+        assert!(
+            set.resolve(&identity("user:u1", &["factory-operators"]))
+                .is_none()
+        );
+        let ops = set.resolve(&identity("user:u1", &["ops"])).unwrap();
+        assert_eq!(ops.role, "operator");
+        assert!(
+            set.resolve(&identity("user:u1", &["ops", "factory-approvers"]))
+                .unwrap()
+                .apps
+        );
+        assert_eq!(set.lookup(&Principal::user("u9")).unwrap().role, "planner");
+        // A principals override naming a role the defaults lack is a config error.
+        let err = Principals::from_vars_or(vars(&[(PRINCIPALS_ENV, "group:x=admin")]), &REFERENCE)
+            .unwrap_err();
+        assert!(err.contains("doesn't define"), "{err}");
     }
 
     #[test]

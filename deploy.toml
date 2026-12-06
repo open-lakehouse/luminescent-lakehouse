@@ -33,7 +33,8 @@ origin = "https://luminescent-lakehouse.vercel.app"
 
 # unitycatalog's vending key (NEON_API_KEY) is optional: the release marks it
 # (`optionalSecrets`, release.ts's OPTIONAL_SECRETS), since vending is on for
-# staging and previews only.
+# staging and previews only. So is workgraph's interim apps token
+# (FACTORY_MCP_APP_TOKENS), until the desktop signs in to Neon Auth.
 
 # The branch policy, first match wins.
 

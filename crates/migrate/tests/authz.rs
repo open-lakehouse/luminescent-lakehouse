@@ -516,3 +516,54 @@ async fn ensuring_a_service_account_is_idempotent_but_respects_disabling() {
         .unwrap_err();
     assert!(err.to_string().contains("disabled"), "{err}");
 }
+
+#[tokio::test]
+async fn creates_the_workgraph_groups_once_and_keeps_their_members() {
+    let Some((url, pool)) = fresh_db().await else {
+        return;
+    };
+    migrate(&url).await.unwrap();
+    luminescent_migrate::ensure_workgraph_groups(&pool)
+        .await
+        .unwrap();
+    admin::ensure_service_account(&pool, "factory-planner-dev", None)
+        .await
+        .unwrap();
+    admin::add_member(
+        &pool,
+        "factory-planners",
+        &PrincipalRef::ServiceAccount("factory-planner-dev".into()),
+    )
+    .await
+    .unwrap();
+    // Again, as every deploy runs it: nothing changes.
+    luminescent_migrate::ensure_workgraph_groups(&pool)
+        .await
+        .unwrap();
+    let names: Vec<String> = sqlx::query_scalar("SELECT name FROM authz.groups ORDER BY name")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    let mut expected: Vec<String> = luminescent_migrate::WORKGRAPH_GROUPS
+        .iter()
+        .map(|(name, _)| (*name).to_owned())
+        .collect();
+    expected.sort();
+    assert_eq!(names, expected);
+    let members: i64 = scalar(
+        &pool,
+        "SELECT count(*) FROM authz.memberships m JOIN authz.groups g ON g.id = m.group_id \
+         WHERE g.name = 'factory-planners'",
+    )
+    .await;
+    assert_eq!(members, 1);
+}
+
+#[test]
+fn the_workgraph_groups_are_the_ones_its_grants_name() {
+    let ours: Vec<&str> = luminescent_migrate::WORKGRAPH_GROUPS
+        .iter()
+        .map(|(name, _)| *name)
+        .collect();
+    assert_eq!(ours, workgraph_mcp::auth::REFERENCE.groups());
+}

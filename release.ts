@@ -168,6 +168,9 @@ export const REQUIRES: Readonly<Record<string, readonly string[]>> = {
 export const OPTIONAL_SECRETS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   // Its vending key: vending is on for staging and previews only (`vending`).
   unitycatalog: { NEON_API_KEY: "credential vending" },
+  // Interim, until the desktop signs in to Neon Auth (#27); people and agents
+  // are granted through `authz` groups.
+  workgraph: { FACTORY_MCP_APP_TOKENS: "the desktop's apps token, until it signs in to Neon Auth (#27)" },
 };
 
 /** This repository's lakehouse. */
@@ -319,11 +322,13 @@ export const release = {
       // OAuth access token for the `workgraph` resource, or a web session
       // token) or a service account's `olk_` API key (the agents, through a
       // gateway). Users and keys are read from `neondb`. What each principal
-      // may do is FACTORY_MCP_PRINCIPALS, and the people who get MCP Apps are
-      // FACTORY_MCP_APP_PRINCIPALS: per branch, set on Neon, never here
-      // (docs/deployment.md, "Secrets"); without them, every caller is a
-      // 403. FACTORY_MCP_APP_TOKENS, the desktop's apps token, is interim,
-      // until the desktop signs in to Neon Auth.
+      // may do ships with the function, the same on every branch: a role per
+      // `authz` group (factory-operators, -planners, -executors, -reviewers),
+      // and MCP Apps for the people in factory-approvers, groups the `migrate`
+      // step creates. A grant is `luminescent-admin group add`; a caller in no
+      // group is a 403 (crates/workgraph-neon/README.md, "Groups").
+      // FACTORY_MCP_APP_TOKENS, the desktop's apps token, is interim and
+      // optional (OPTIONAL_SECRETS).
       name: "workgraph (factory MCP)",
       source: "crates/workgraph-neon/function/dist",
       bundler: "none",

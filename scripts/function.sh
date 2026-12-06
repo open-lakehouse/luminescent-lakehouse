@@ -99,11 +99,11 @@ workgraph)
     DATABASE=workgraph
     # Its callers (smoke.test.mjs): Neon Auth users and service accounts' API keys.
     SEED=crates/workgraph-neon/function/fixtures/identity.sql
-    # The named roles, what each principal or group may do, the people with
-    # MCP Apps, and the desktop's interim apps token, never on a route
-    # (docs/factory/workgraph-mcp.md, "Hosted"). The roles and principals
-    # aren't secret, but they're per branch.
-    SECRETS="FACTORY_MCP_ROLES FACTORY_MCP_PRINCIPALS FACTORY_MCP_APP_PRINCIPALS FACTORY_MCP_APP_TOKENS"
+    # The desktop's interim apps token, never on a route, until the desktop
+    # signs in to Neon Auth (optional: release.ts's OPTIONAL_SECRETS). The
+    # roles and who holds them ship with the function: groups in `authz`
+    # (docs/factory/workgraph-mcp.md, "Hosted").
+    SECRETS="FACTORY_MCP_APP_TOKENS"
     # Two isolates on one database, the callers, both protocol versions.
     TESTS='node --test smoke.test.mjs'
     ;;

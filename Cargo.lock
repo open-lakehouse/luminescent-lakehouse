@@ -5315,6 +5315,7 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "workgraph-mcp",
 ]
 
 [[package]]

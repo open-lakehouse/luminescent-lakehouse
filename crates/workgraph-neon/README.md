@@ -7,7 +7,7 @@ into the in-process router (`workgraph_mcp::http::hosted_router`) and streams
 tool calls' SSE responses back. Nothing lives in an isolate: MCP is served
 without sessions, the work graph is in the branch's Postgres, callers
 authenticate with the branch's Neon Auth or a service account's API key, and
-what each may do comes from function env.
+what each may do is the `authz` groups it is in.
 [docs/factory/workgraph-mcp.md](../../docs/factory/workgraph-mcp.md#hosted-the-workgraph-function)
 covers the design, and the gateway auth model with it.
 
@@ -47,10 +47,11 @@ the startup schema check) at it. `WORKGRAPH_NEON_DATABASE` names another one.
 | `DATABASE_URL`, `DATABASE_URL_UNPOOLED` | Set by Neon for the branch. The users and keys are read from `DATABASE_URL`'s own database (`neondb`) |
 | `NEON_AUTH_BASE_URL`, `NEON_AUTH_JWKS_URL` | Set by Neon for a branch with Neon Auth: the issuer of the tokens accepted |
 | `WORKGRAPH_RESOURCE` | `release.ts` (`TENANT.resources.workgraph`): the OAuth resource, the access tokens' audience |
-| `FACTORY_MCP_ROLES` | Per branch. The named roles, `NAME=POLICY;…`, which `GET /roles` publishes |
-| `FACTORY_MCP_PRINCIPALS` | Per branch. The role of each principal or group, `SUBJECT=ROLE;…` (or `SUBJECT=ROLE:POLICY`) |
-| `FACTORY_MCP_APP_PRINCIPALS` | Per branch. The people (`user:<id>;…`) who get MCP Apps |
-| `FACTORY_MCP_APP_TOKENS` | Secret, interim. The desktop's apps token, `[ROLE:]SECRET=POLICY`, until the desktop signs in to Neon Auth |
+| `FACTORY_MCP_ROLES` | Optional override of the [reference](#groups) roles, `NAME=POLICY;…`, which `GET /roles` publishes |
+| `FACTORY_ROLE_ACTIONS` | Optional override of the reference roles' actions, `NAME=ACTIONS;…` |
+| `FACTORY_MCP_PRINCIPALS` | Optional override of the reference map, `SUBJECT=ROLE;…` (or `SUBJECT=ROLE:POLICY`) |
+| `FACTORY_MCP_APP_PRINCIPALS` | Optional override of who gets MCP Apps, `user:<id>` or `group:<name>`, `;`-separated |
+| `FACTORY_MCP_APP_TOKENS` | Secret, optional and interim. The desktop's apps token, `[ROLE:]SECRET=POLICY`, until the desktop signs in to Neon Auth ([#27](https://github.com/open-lakehouse/luminescent-lakehouse/issues/27)) |
 | `FACTORY_CONTROL_ROOM_URL` | Optional. The control room that results link a plan to |
 | `FACTORY_REGISTRY_YAML` | Optional. The registry `list_repos` and `list_profiles` read (`factory-server --registry`'s YAML) |
 | `WORKGRAPH_NEON_POOL_SIZE` | Optional. Connections per isolate (default 5) |
@@ -65,30 +66,59 @@ A caller presents one of these as its bearer token
 - a service account's `olk_` API key (an agent, the key on its gateway
   route): `service-account:<name>`. A revoked or expired key is a 401.
 
-Then `FACTORY_MCP_PRINCIPALS` decides what the principal may do: its own
-entry, or else the entries of the `authz` groups it is in, directly or
-through other groups (they must agree). A principal with neither is a 403,
-as is a banned user. `FACTORY_MCP_TOKENS` is no longer read (the function
-logs that it ignores it).
+Then the `authz` groups it is in, directly or through other groups, decide
+what the principal may do ([Groups](#groups)): they must agree on one role.
+A principal in none is a 403, as is a banned user. `FACTORY_MCP_TOKENS` is
+no longer read (the function logs that it ignores it).
 
-`GET /roles` answers without a token: each role of `FACTORY_MCP_ROLES`, its
-policy, and the tools it reaches, expanded against the server's tool set
-(app-only tools never). It names no principal and no credential. The
-desktop builds an environment's egress routes from it, one per role, so a
-route's tool allowlist is what the function enforces.
+`GET /roles` answers without a token: each role, its policy, and the tools
+it reaches, expanded against the server's tool set (app-only tools never).
+It names no principal and no credential. The desktop builds an
+environment's egress routes from it, one per role, so a route's tool
+allowlist is what the function enforces.
 
-Agents get their roles through groups (one per role), and each environment's
-agents are accounts of their own, which the desktop creates in those groups
-([docs/deployment.md, "Secrets"](../../docs/deployment.md#secrets)):
+### Groups
+
+The function ships its grants, the same on every branch
+(`workgraph_mcp::auth::REFERENCE`): a role per group, and MCP Apps for
+approvers. `luminescent-migrate workgraph`, the release's deploy step,
+creates the groups in the branch's `authz` when they're missing, so granting
+is adding a member, and a child branch (a preview of staging) inherits the
+members.
+
+| Group | Role | Who |
+|---|---|---|
+| `factory-operators` | `operator`: every tool a model sees, every action | people |
+| `factory-planners` | `planner`: read, `create_plan`, `add_item`, `update_item`, `add_edge`, `annotate`, `submit` | agents (the desktop adds them) |
+| `factory-executors` | `executor`: read, `add_item`, `add_edge`, `annotate`, `propose`, `report_change` | agents |
+| `factory-reviewers` | `reviewer`: read, `annotate` | agents |
+| `factory-approvers` | no role of its own: MCP Apps (plan review) and `approve` for its people who hold one | people, with a role group too |
+
+A person needs a role group and, to approve, `factory-approvers`. Being only
+in `factory-approvers` grants nothing, and a service account in it gets
+nothing from it: agents never approve.
 
 ```bash
-just admin <branch> group create factory-planners   # and the executors', the reviewers'
-bunx neon functions deploy workgraph --branch <branch> \
-  --src crates/workgraph-neon/function/dist --no-bundle \
-  --env FACTORY_MCP_ROLES="planner=@read,add_item,update_item,add_edge,annotate,submit;reviewer=@read,annotate" \
-  --env FACTORY_MCP_PRINCIPALS="group:factory-planners=planner;group:factory-reviewers=reviewer;user:<your user id>=operator:*" \
-  --env FACTORY_MCP_APP_PRINCIPALS="user:<your user id>"
+# Their Neon Auth user id: `id` in neon_auth."user", e.g.
+#   psql "$(bunx neon connection-string <branch> --database-name neondb)" \
+#     -c "select id, email from neon_auth.\"user\""
+just admin <branch> group add factory-operators user:<user id>
+just admin <branch> group add factory-approvers user:<user id>
+just admin <branch> group members factory-operators   # who is in it
+just admin <branch> group remove factory-approvers user:<user id>
 ```
+
+Each environment's agents are service accounts of their own, which the
+desktop creates in the role's group when you turn on its work graph agents
+([docs/desktop.md](../../docs/desktop.md#work-graph-agents)). By hand:
+`just admin <branch> service-account create <name>`, `group add
+factory-planners service-account:<name>`, `api-key issue <name>`.
+
+A branch may still override the grants with the four variables above (set
+like secrets, `bunx neon functions deploy workgraph … --env NAME=…`). Each
+replaces its default whole: an override of `FACTORY_MCP_ROLES` keeps the
+role names the reference map names, or `FACTORY_MCP_PRINCIPALS` is replaced
+too.
 
 The apps token, while it lasts, belongs to the desktop's direct connection
 only. Never put it, or an app principal's credentials, on a gateway route:
