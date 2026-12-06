@@ -9,6 +9,8 @@ import { test } from "node:test";
 
 import fn from "./dist/index.mjs";
 
+const logs = consoleRecords();
+
 const BASE = "https://headwaters.example";
 const namespace = `neon-smoke-${randomUUID()}`;
 
@@ -17,6 +19,12 @@ const call = (path, init) => fn.fetch(new Request(BASE + path, init));
 test("health", async () => {
   const res = await call("/health");
   assert.equal(res.status, 200);
+});
+
+test("the addon's tracing is a structured record on the console, which Neon logs", async () => {
+  const record = await logs.find((r) => r.target === "headwaters_neon" && r.message === "headwaters started");
+  assert.equal(record.method, "info");
+  assert.equal(record.level, "INFO");
 });
 
 test("ingest, project, and read back over REST and ConnectRPC", async () => {
@@ -83,3 +91,37 @@ test("without the trigger header the path is not mounted", async () => {
   const res = await call("/internal/projection/run", { method: "POST" });
   assert.equal(res.status, 404);
 });
+
+/**
+ * Record the addon's tracing as the handler writes it to `console`, which is
+ * all Neon Functions log (crates/neon-log): one JSON object per event, with its
+ * `level`, `target`, `message` and fields, plus the console `method` it went
+ * to. `find(match)` waits for the first record `match` accepts: the addon's
+ * events reach JS through a threadsafe function, so on a later tick.
+ */
+function consoleRecords() {
+  const records = [];
+  for (const method of ["error", "warn", "info", "debug"]) {
+    const original = console[method];
+    console[method] = (line, ...rest) => {
+      try {
+        records.push({ method, ...JSON.parse(line) });
+      } catch {
+        // Not one of the addon's records.
+      }
+      return original.call(console, line, ...rest);
+    };
+  }
+  return {
+    records,
+    async find(match, timeoutMs = 5000) {
+      const deadline = Date.now() + timeoutMs;
+      for (;;) {
+        const record = records.find(match);
+        if (record) return record;
+        if (Date.now() > deadline) throw new Error(`no matching record among ${records.length}`);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    },
+  };
+}

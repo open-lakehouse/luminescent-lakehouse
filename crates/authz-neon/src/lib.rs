@@ -19,7 +19,7 @@
 //! router with `oneshot`. Nothing runs between requests.
 
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 use axum::Router;
 use axum::body::Body;
@@ -42,7 +42,16 @@ const CALLERS: &[(&str, &str)] = &[
 static ROUTER: Mutex<Option<Router>> = Mutex::new(None);
 /// The actions of the composed schema, set by [`start`].
 static ACTIONS: Mutex<Vec<ActionRef>> = Mutex::new(Vec::new());
-static TRACING: OnceLock<()> = OnceLock::new();
+/// The tracing filter unless `RUST_LOG` sets one (`neon-log`).
+const LOG_FILTER: &str = "authz_neon=info,olai_pdp=info,olai_auth=info";
+
+/// Write the addon's tracing to `sink`, `(level, line) => void`, which the
+/// handler points at `console` (Neon Functions log nothing else). Called once
+/// at load, before [`start`]; until then events go to stderr.
+#[napi]
+pub fn log_to(sink: neon_log::Sink) {
+    neon_log::init(Some(sink), LOG_FILTER);
+}
 
 #[napi(object)]
 pub struct Header {
@@ -99,11 +108,7 @@ fn config(policies_dir: String) -> Result<Config, olai_pdp::Error> {
 /// validate, so a bad policy never serves. Idempotent.
 #[napi]
 pub async fn start(policies_dir: String) -> napi::Result<()> {
-    TRACING.get_or_init(|| {
-        let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-            .unwrap_or_else(|_| "authz_neon=info,olai_pdp=info,olai_auth=info".into());
-        let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
-    });
+    neon_log::init(None, LOG_FILTER);
     if ROUTER.lock().map_err(to_napi)?.is_some() {
         return Ok(());
     }

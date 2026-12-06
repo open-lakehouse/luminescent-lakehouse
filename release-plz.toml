@@ -74,6 +74,8 @@ changelog_include = [
   "unitycatalog-neon",
   "authz-neon",
   "workgraph-neon",
+  # The addons' tracing, which their functions log.
+  "neon-log",
   "luminescent-migrate",
   # luminescent-admin's operations (a release's CLI tarball builds them).
   "luminescent-authz-admin",
@@ -117,6 +119,11 @@ git_only = true
 # `git_only = true` once the next `v*` release is out, like the others.
 [[package]]
 name = "workgraph-neon"
+release = false
+
+# Not `git_only` until a release tag contains the crate, like workgraph-neon.
+[[package]]
+name = "neon-log"
 release = false
 
 [[package]]

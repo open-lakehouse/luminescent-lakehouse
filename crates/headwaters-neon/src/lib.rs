@@ -6,7 +6,7 @@
 //! axum router with `oneshot`. Projection runs on demand: the handler calls
 //! [`settle`] after ingest and from a cron trigger (headwaters ADR 0016).
 
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use axum::Router;
@@ -28,7 +28,16 @@ static SERVICE: Mutex<Option<Service>> = Mutex::new(None);
 static ROUTER: Mutex<Option<Router>> = Mutex::new(None);
 /// The settler, cloned out of [`SERVICE`] for the same reason.
 static SETTLER: Mutex<Option<Settler>> = Mutex::new(None);
-static TRACING: OnceLock<()> = OnceLock::new();
+/// The tracing filter unless `RUST_LOG` sets one (`neon-log`).
+const LOG_FILTER: &str = "headwaters=info";
+
+/// Write the addon's tracing to `sink`, `(level, line) => void`, which the
+/// handler points at `console` (Neon Functions log nothing else). Called once
+/// at load, before [`start`]; until then events go to stderr.
+#[napi]
+pub fn log_to(sink: neon_log::Sink) {
+    neon_log::init(Some(sink), LOG_FILTER);
+}
 
 #[napi(object)]
 pub struct Header {
@@ -74,11 +83,7 @@ fn to_napi(e: impl std::fmt::Display) -> napi::Error {
 /// is a no-op.
 #[napi]
 pub async fn start() -> napi::Result<()> {
-    TRACING.get_or_init(|| {
-        let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-            .unwrap_or_else(|_| "headwaters=info".into());
-        let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
-    });
+    neon_log::init(None, LOG_FILTER);
     if ROUTER.lock().map_err(to_napi)?.is_some() {
         return Ok(());
     }

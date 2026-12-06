@@ -36,7 +36,8 @@ napi-derive = "3.5"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres"] }
 tower = { version = "0.5", features = ["util"] }
 tracing = { workspace = true }
-tracing-subscriber = { workspace = true }
+# Its tracing, written to the function's console (crates/neon-log).
+neon-log = { path = "../neon-log" }
 url = "2.5"
 
 [build-dependencies]

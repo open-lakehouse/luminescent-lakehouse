@@ -10,7 +10,18 @@
 
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { API, client, configYaml, READER, readJson, serve, standIns, USER, unique } from "./fixtures/harness.mjs";
+import {
+  API,
+  client,
+  configYaml,
+  consoleRecords,
+  READER,
+  readJson,
+  serve,
+  standIns,
+  USER,
+  unique,
+} from "./fixtures/harness.mjs";
 
 const PROJECT = "proj-smoke-12345678";
 const BRANCH = "br-smoke-a1b2c3d4";
@@ -66,6 +77,7 @@ process.env.UC_SERVER_CONFIG_YAML = configYaml({
   ],
 });
 
+const logs = consoleRecords();
 const { default: fn } = await import("./dist/index.mjs");
 const call = client(fn, () => accessToken());
 const must = async (method, path, body) => {
@@ -142,6 +154,24 @@ test("a caller without EXTERNAL USE is refused, and nothing is minted", async ()
   const res = await vend("READ", accessToken({ sub: READER }));
   assert.equal(res.status, 403, res.text);
   assert.equal(minted.length, before);
+});
+
+test("every vend is an audit record on the console, which Neon logs", async () => {
+  const res = await vend("READ");
+  assert.equal(res.status, 200, res.text);
+  const ok = await logs.find((r) => r.target === "unitycatalog::audit" && r.outcome === "ok");
+  assert.equal(ok.method, "info");
+  assert.equal(ok.event, "credential_vend");
+  assert.equal(ok.surface, "uc_rest");
+  assert.equal(ok.access, "read");
+  assert.ok(ok.credential_id.length <= 8, ok.credential_id);
+
+  // Refused for want of EXTERNAL USE before any vend: no audit event of its own.
+  const audits = () => logs.records.filter((r) => r.target === "unitycatalog::audit").length;
+  const before = audits();
+  assert.equal((await vend("READ", accessToken({ sub: READER }))).status, 403);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(audits(), before);
 });
 
 test("no token is a 401", async () => {

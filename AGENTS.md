@@ -32,6 +32,10 @@ this repository holds the Neon hosts and the shared harness:
   desktop's interim apps token never goes on a route).
   Its SSE responses stream through the addon. [docs/factory/workgraph-mcp.md](docs/factory/workgraph-mcp.md#hosted-the-workgraph-function)
   covers it.
+- `crates/neon-log`: the addons' tracing subscriber. Neon Functions log only
+  `console.*`, so each addon's `logTo` hands every event to its handler's
+  `console`, as one JSON line (`RUST_LOG`, `LOG_FORMAT`)
+  ([docs/deployment.md](docs/deployment.md#logs)).
 - `crates/migrate`: the `luminescent` CLI, the programs a release's deploy
   steps run on a branch. Deploying is trestle's: `trestle deploy` (the
   `open-lakehouse/trestle/deploy` action) runs the manifest's `migrate` steps

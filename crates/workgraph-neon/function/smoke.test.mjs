@@ -45,32 +45,68 @@ const APP_ONLY = ["approve_revision", "return_plan"];
 async function isolate(seed, env = {}) {
   const child = spawn(process.execPath, ["fixtures/isolate.mjs"], {
     env: { ...ENV, ...env, SEED: seed ? "1" : "0" },
-    stdio: ["ignore", "pipe", "inherit"],
+    stdio: ["ignore", "pipe", "pipe"],
   });
   const exited = new Promise((_, reject) => child.once("exit", (code) => reject(new Error(`isolate exited: ${code}`))));
   const lines = createInterface({ input: child.stdout });
+  // The addon's tracing, which the handler writes to the console (stdout, and
+  // stderr for warnings and errors): one JSON object per event (crates/neon-log).
+  const records = [];
+  createInterface({ input: child.stderr }).on("line", (line) => {
+    process.stderr.write(`${line}\n`);
+    try {
+      records.push(JSON.parse(line));
+    } catch {
+      // Not one of the addon's records.
+    }
+  });
   const ready = new Promise((resolve) => {
     lines.on("line", (line) => {
-      if (line.startsWith("isolate ")) resolve(JSON.parse(line.slice("isolate ".length)));
-      else process.stderr.write(`${line}\n`);
+      if (line.startsWith("isolate ")) return resolve(JSON.parse(line.slice("isolate ".length)));
+      process.stderr.write(`${line}\n`);
+      try {
+        records.push(JSON.parse(line));
+      } catch {
+        // Not one of the addon's records.
+      }
     });
   });
   const { port, root } = await Promise.race([ready, exited]);
-  return { url: `http://127.0.0.1:${port}/mcp`, base: `http://127.0.0.1:${port}`, root, child };
+  return { url: `http://127.0.0.1:${port}/mcp`, base: `http://127.0.0.1:${port}`, root, child, records };
+}
+
+/** Wait for the first of `records` that `match` accepts. */
+async function logged(records, match, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const record = records.find(match);
+    if (record) return record;
+    if (Date.now() > deadline) throw new Error(`no matching record among ${records.length}`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
 }
 
 // C's roles are a branch's override: every reference role, each read-only.
 const OVERRIDE = "operator=@read;planner=@read;executor=@read;reviewer=@read";
+// D's planners hold only `read` (FACTORY_ROLE_ACTIONS), in the default log mode.
+const READ_ONLY_PLANNERS = "operator=*;planner=read;executor=read,draft,operate;reviewer=read,draft";
 let A;
 let B;
 let C;
+let D;
 before(async () => {
-  [A, B, C] = await Promise.all([isolate(true), isolate(false), isolate(false, { FACTORY_MCP_ROLES: OVERRIDE })]);
+  [A, B, C, D] = await Promise.all([
+    isolate(true),
+    isolate(false),
+    isolate(false, { FACTORY_MCP_ROLES: OVERRIDE }),
+    isolate(false, { FACTORY_ROLE_ACTIONS: READ_ONLY_PLANNERS, FACTORY_AUTHZ: "log" }),
+  ]);
 });
 after(() => {
   A?.child.kill();
   B?.child.kill();
   C?.child.kill();
+  D?.child.kill();
 });
 
 let nextId = 1;
@@ -285,6 +321,16 @@ test("a group's member gets the group's role, as itself", async () => {
   assert.ok(!note.isError, JSON.stringify(note));
   const read = await (await connected(B.url, PLANNER)).call("item_read", { ref });
   assert.match(read.content.map((c) => c.text ?? "").join("\n"), /by service-account:wg-member/);
+});
+
+test("log mode lets a call through and logs what enforcing would refuse", async () => {
+  const added = await (await connected(D.url, PLANNER)).call("add_item", { parent: A.root, kind: "Task", title: "Logged" });
+  assert.ok(!added.isError, JSON.stringify(added));
+  const record = await logged(D.records, (r) => r.message === "would refuse (authz log mode)");
+  assert.equal(record.target, "factory_core::authz");
+  assert.equal(record.level, "WARN");
+  assert.equal(record.actor, "service-account:wg-planner");
+  assert.equal(record.action, "draft");
 });
 
 test("the role catalog needs no token and lists each role's tools", async () => {

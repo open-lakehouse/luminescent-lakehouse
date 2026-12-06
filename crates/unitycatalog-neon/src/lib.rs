@@ -8,7 +8,7 @@
 //! The catalog is pure request/response: nothing runs between requests, so an
 //! isolate can be evicted at any time.
 
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 use axum::Router;
 use axum::body::Body;
@@ -27,7 +27,16 @@ const DEFAULT_DATABASE: &str = "unitycatalog";
 
 /// The router, `None` before [`start`] and after [`shutdown`].
 static ROUTER: Mutex<Option<Router>> = Mutex::new(None);
-static TRACING: OnceLock<()> = OnceLock::new();
+/// The tracing filter unless `RUST_LOG` sets one (`neon-log`).
+const LOG_FILTER: &str = "unitycatalog=info,unitycatalog_neon=info";
+
+/// Write the addon's tracing to `sink`, `(level, line) => void`, which the
+/// handler points at `console` (Neon Functions log nothing else). Called once
+/// at load, before [`start`]; until then events go to stderr.
+#[napi]
+pub fn log_to(sink: neon_log::Sink) {
+    neon_log::init(Some(sink), LOG_FILTER);
+}
 
 #[napi(object)]
 pub struct Header {
@@ -93,11 +102,7 @@ fn use_database(config: &mut Config, database: &str) -> Result<(), String> {
 /// Migrations are never applied here. Idempotent.
 #[napi]
 pub async fn start() -> napi::Result<()> {
-    TRACING.get_or_init(|| {
-        let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-            .unwrap_or_else(|_| "unitycatalog=info,unitycatalog_neon=info".into());
-        let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
-    });
+    neon_log::init(None, LOG_FILTER);
     if ROUTER.lock().map_err(to_napi)?.is_some() {
         return Ok(());
     }

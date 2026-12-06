@@ -8,8 +8,9 @@ import assert from "node:assert/strict";
 import { execSync } from "node:child_process";
 import { test } from "node:test";
 
-import { BASE, TOKENS, factory, load, post, ucTable, user } from "./support.mjs";
+import { BASE, TOKENS, consoleRecords, factory, load, post, ucTable, user } from "./support.mjs";
 
+const logs = consoleRecords();
 const { default: fn } = await load();
 
 const ADMIN = user(1);
@@ -30,6 +31,21 @@ test("an admin may read a table, a user without a grant may not", async () => {
   const denied = await post(fn, "/v1/authorize", ucTable(PLAIN, "GetTable"));
   assert.equal(denied.status, 200, denied.text);
   assert.deepEqual(denied.json, { decision: "deny", policies: [], errors: [] });
+});
+
+test("every decision is a structured record on the console, which Neon logs", async () => {
+  const principal = user(1);
+  const allowed = await post(fn, "/v1/authorize", ucTable(principal, "GetTable", "main.sales.logged"));
+  assert.equal(allowed.status, 200, allowed.text);
+  const record = await logs.find((r) => r.target === "olai_pdp::decision" && r.resource?.includes("main.sales.logged"));
+  assert.equal(record.method, "info");
+  assert.equal(record.level, "INFO");
+  assert.equal(record.message, "decision");
+  assert.equal(record.caller, "UNITYCATALOG");
+  assert.equal(record.decision, "Allow");
+  assert.match(record.principal, /^Lakehouse::User::"aaaaaaaa-/);
+  assert.equal(record.action, 'UnityCatalog::Action::"GetTable"');
+  assert.ok(logs.records.some((r) => r.target === "authz_neon" && r.message === "authz started"));
 });
 
 test("no secret or a wrong one is a 401", async () => {
