@@ -1,5 +1,5 @@
-// The doctor: which Docker, Compose, daemon and Neon CLI the shell would use,
-// and what to do about whatever is missing.
+// The doctor: which Docker, Compose, daemon, Neon and Databricks CLIs and
+// Kubernetes tools the shell would use, and what to do about whatever is missing.
 
 import {
   Badge,
@@ -18,6 +18,7 @@ import {
   type DaemonFlavour,
   type DoctorReport,
   isReady,
+  type Support,
   type Tool,
   useShellHost,
 } from "./shell-host";
@@ -91,6 +92,27 @@ function daemonRow(daemon: Daemon): Row {
   }
 }
 
+// Whether the Databricks CLI deploys bundles: no row when there's no CLI to ask.
+function bundlesRow(support: Support): Row[] {
+  const base = { id: "databricks-bundles", name: "Databricks bundles" };
+  switch (support.status) {
+    case "supported":
+      return [{ ...base, level: "ok", status: "supported" }];
+    case "unsupported":
+      return [
+        {
+          ...base,
+          level: "warn",
+          status: "not supported",
+          detail: support.message,
+          hint: "Optional, for Databricks sites: replace the legacy Python databricks-cli with brew install databricks/tap/databricks.",
+        },
+      ];
+    case "unknown":
+      return [];
+  }
+}
+
 export function doctorRows(report: DoctorReport): Row[] {
   return [
     toolRow("docker", "docker CLI", report.docker, {
@@ -110,6 +132,7 @@ export function doctorRows(report: DoctorReport): Row[] {
       level: "warn",
       hint: "Optional, for models from a Databricks workspace: brew install databricks/tap/databricks.",
     }),
+    ...bundlesRow(report.databricksBundles),
     // A running environment whose profile can't mint tokens.
     ...report.databricksProblems.map(
       (p): Row => ({
@@ -120,6 +143,18 @@ export function doctorRows(report: DoctorReport): Row[] {
         hint: `Its environment's models fail until you ${p.message}.`,
       }),
     ),
+    toolRow("kubectl", "kubectl", report.kubectl, {
+      level: "warn",
+      hint: "Optional, for Kubernetes sites: brew install kubectl.",
+    }),
+    toolRow("helm", "Helm", report.helm, {
+      level: "warn",
+      hint: "Optional, for Kubernetes sites: brew install helm.",
+    }),
+    toolRow("kind", "kind", report.kind, {
+      level: "warn",
+      hint: "Optional, for a local Kubernetes cluster: brew install kind.",
+    }),
   ];
 }
 

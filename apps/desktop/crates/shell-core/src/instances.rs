@@ -402,6 +402,12 @@ impl From<InstanceError> for RunError {
     }
 }
 
+impl From<databricks::Error> for RunError {
+    fn from(e: databricks::Error) -> Self {
+        RunError::Databricks { message: e.message }
+    }
+}
+
 impl From<olai_stack_state::Error> for RunError {
     fn from(e: olai_stack_state::Error) -> Self {
         RunError::Other {
@@ -1572,6 +1578,17 @@ mod tests {
     use super::*;
     use crate::state::SharedState;
 
+    #[test]
+    fn a_databricks_cli_failure_reaches_the_ui_as_a_databricks_error() {
+        let cli = olai_stack_host::testing::FakeCli::default();
+        let err = RunError::from(databricks::list_profiles(&cli).unwrap_err());
+        let RunError::Databricks { message } = &err else {
+            panic!("expected a Databricks error: {err:?}");
+        };
+        assert!(message.contains("isn't installed"), "{message}");
+        assert_eq!(serde_json::to_value(&err).unwrap()["kind"], "databricks");
+    }
+
     struct Fixture {
         _dir: tempfile::TempDir,
         state: SharedState,
@@ -2182,7 +2199,7 @@ mod tests {
     #[tokio::test]
     async fn a_databricks_profile_gets_a_token_endpoint_for_the_launch_only() {
         let (f, _keychain) = keychain_fixture();
-        let cli = crate::databricks::tests::FakeCli::new();
+        let cli = olai_stack_host::testing::FakeCli::new();
         cli.token("work", "dapi-secret", "2026-11-18T18:00:26+01:00");
         let endpoints =
             TokenEndpoints::with_reach(Arc::new(cli), crate::token_endpoint::Reach::loopback());
@@ -2253,7 +2270,7 @@ mod tests {
     async fn without_a_profile_there_is_no_endpoint() {
         let (f, _keychain) = keychain_fixture();
         let endpoints = TokenEndpoints::with_reach(
-            Arc::new(crate::databricks::tests::FakeCli::new()),
+            Arc::new(olai_stack_host::testing::FakeCli::new()),
             crate::token_endpoint::Reach::loopback(),
         );
         let f = Fixture {

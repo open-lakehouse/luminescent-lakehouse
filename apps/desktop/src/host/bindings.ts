@@ -649,10 +649,10 @@ export type DatabricksProfile_Serialize = {
 	authType: string | null,
 };
 
-/**  Everything the doctor screen shows. */
+/**  Everything the doctor reports. */
 export type DoctorReport = DoctorReport_Serialize | DoctorReport_Deserialize;
 
-/**  Everything the doctor screen shows. */
+/**  Everything the doctor reports. */
 export type DoctorReport_Deserialize = {
 	docker: Tool,
 	compose: Tool,
@@ -664,15 +664,26 @@ export type DoctorReport_Deserialize = {
 	 */
 	databricks: Tool,
 	/**
-	 *  Running instances whose profile can't mint tokens ([`crate::token_endpoint`]);
-	 *  the app fills it in.
+	 *  Whether that CLI deploys asset bundles (`databricks bundle`), which a Databricks
+	 *  site's deploy needs.
+	 */
+	databricksBundles: Support,
+	/**
+	 *  Running instances whose profile can't mint tokens (the token endpoint);
+	 *  [`Host::doctor`](crate::Host::doctor) fills it in.
 	 */
 	databricksProblems: ProfileProblem[],
+	/**  `kubectl`, for Kubernetes sites (optional). */
+	kubectl: Tool,
+	/**  `helm`, which installs a Kubernetes site's charts (optional). */
+	helm: Tool,
+	/**  `kind`, which runs a local Kubernetes cluster (optional). */
+	kind: Tool,
 	/**  The `PATH` the probes ran with, one entry per item. */
 	path: string[],
 };
 
-/**  Everything the doctor screen shows. */
+/**  Everything the doctor reports. */
 export type DoctorReport_Serialize = {
 	docker: Tool,
 	compose: Tool,
@@ -684,10 +695,21 @@ export type DoctorReport_Serialize = {
 	 */
 	databricks: Tool,
 	/**
-	 *  Running instances whose profile can't mint tokens ([`crate::token_endpoint`]);
-	 *  the app fills it in.
+	 *  Whether that CLI deploys asset bundles (`databricks bundle`), which a Databricks
+	 *  site's deploy needs.
+	 */
+	databricksBundles: Support,
+	/**
+	 *  Running instances whose profile can't mint tokens (the token endpoint);
+	 *  [`Host::doctor`](crate::Host::doctor) fills it in.
 	 */
 	databricksProblems: ProfileProblem[],
+	/**  `kubectl`, for Kubernetes sites (optional). */
+	kubectl: Tool,
+	/**  `helm`, which installs a Kubernetes site's charts (optional). */
+	helm: Tool,
+	/**  `kind`, which runs a local Kubernetes cluster (optional). */
+	kind: Tool,
 	/**  The `PATH` the probes ran with, one entry per item. */
 	path: string[],
 };
@@ -1318,7 +1340,7 @@ export type PlanError = { kind: "input"; message: string } | { kind: "plan"; mes
 /**  The release an environment on Neon plans from couldn't be fetched. */
 { kind: "release"; message: string };
 
-/**  An instance whose profile can't mint tokens, as the Doctor lists it. */
+/**  An instance whose profile can't mint tokens, as the doctor lists it. */
 export type ProfileProblem = {
 	instance: string,
 	profile: string,
@@ -1855,10 +1877,19 @@ export type StateError = { kind: "notFound"; message: string } | { kind: "duplic
 /**  The release an environment on Neon plans from couldn't be fetched. */
 { kind: "release"; message: string };
 
+/**  Whether a tool supports a feature the host needs. */
+export type Support = 
+/**  No tool to ask. */
+{ status: "unknown" } | 
+/**  It supports it. */
+{ status: "supported" } | 
+/**  It doesn't, and why (e.g. the legacy Python `databricks-cli`, which has no bundles). */
+{ status: "unsupported"; message: string };
+
 /**  Whether a text part is complete (the AI SDK's text `state`). */
 export type TextState = "streaming" | "done";
 
-/**  A CLI the shell needs, and whether it was found. */
+/**  A CLI a host needs, and whether it was found. */
 export type Tool = 
 /**  Not on the `PATH` (nor, for Neon, in its usual places). */
 { status: "missing" } | 
