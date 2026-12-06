@@ -132,6 +132,18 @@ securable and on each of its ancestors: `privileges` (granted on that one) and
 table from one on its schema. Admin and ban come from `neon_auth."user"` on
 every request.
 
+**The decision log.** Every decision is one event at target
+`olai_pdp::decision` in `authz`'s log: the `caller` (the service that asked,
+e.g. `UNITYCATALOG`), the `principal`, `action` and `resource` as Cedar uids,
+the `decision` (`Allow` or `Deny`), the `policies` that decided it, and any
+`errors`. Like every function's log, it is one JSON object per line
+([deployment.md](deployment.md#logs)).
+
+```bash
+bunx neon logs query --branch staging --source function --since 1h \
+  --service-name neon-function/authz --body-contains olai_pdp::decision
+```
+
 ### Unity Catalog
 
 Unity Catalog asks about every request: one Cedar action, the operation
@@ -204,7 +216,15 @@ the factory that the groups don't grant. With `FACTORY_FOUR_EYES` set on
 
 In this release a refusal is logged, not enforced (`FACTORY_AUTHZ=log`, the
 `workgraph` function's default). Without `AUTHZ_TOKEN_WORKGRAPH`, the
-groups' roles decide, as they did before.
+groups' roles decide, as they did before. Each call that enforcing would
+refuse is a `WARN` event at target `factory_core::authz`, with the `actor`,
+the `action` and the `plan` (and `held`, the actions it holds, when the
+roles decide):
+
+```bash
+bunx neon logs query --branch staging --source function --since 1h \
+  --service-name neon-function/workgraph --body-contains "would refuse (authz log mode)"
+```
 
 ### Credential vending on Neon
 

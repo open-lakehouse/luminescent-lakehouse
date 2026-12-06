@@ -603,6 +603,43 @@ trestle on your `PATH` (`brew install open-lakehouse/tap/trestle`, at
 branch's storage. `trestle secrets check <branch> --release <version> --assets
 target/release-assets` reports a branch's missing secrets the same way.
 
+## Logs
+
+Neon Functions log what a handler writes through `console.*`, at the
+method's severity (`debug` → `DEBUG`, `log` and `info` → `INFO`, `warn` →
+`WARN`, `error` → `ERROR`), plus the platform's `invoke begin` and `invoke
+end` (scope `neon.function.request`). They drop whatever is written straight
+to stdout or stderr, which is where native code's output goes. So each addon
+writes its tracing through [`crates/neon-log`](../crates/neon-log/src/lib.rs):
+the handler calls the addon's `logTo` at load, and every event comes back to
+the `console` method of its level, under scope `neon.function.app`, as one
+JSON object:
+
+```json
+{"level":"INFO","message":"decision","caller":"UNITYCATALOG","principal":"Lakehouse::User::\"…\"","action":"UnityCatalog::Action::\"GetTable\"","resource":"UnityCatalog::Table::\"main.sales.orders\"","decision":"Allow","policies":"[\"admin\"]","errors":"[]","target":"olai_pdp::decision"}
+```
+
+Neon stamps the time. The same two variables drive every addon, set like
+any function's env (`[function.<slug>].env` in `deploy.toml`, or `neon
+functions deploy <slug> --env KEY=VALUE` for a one-off):
+
+- `RUST_LOG`: the filter (an `EnvFilter` directive); without it, each addon's
+  own `info` defaults (workgraph's include `factory_core`, for log mode);
+- `LOG_FORMAT`: `json` (the default) or `text`.
+
+A target, a message or a field value is a substring of the record, so
+`--body-contains` finds it. A function's service name is
+`neon-function/<slug>`. To filter on a level, use `--severity-text WARN`; Neon's
+backend doesn't support `--minimum-severity` for functions yet.
+
+```bash
+bunx neon logs query --branch staging --source function --since 1h \
+  --service-name neon-function/unitycatalog --severity-text WARN
+```
+
+[auth.md](auth.md) has the PDP's decision log, Unity Catalog's audit log and
+the factory's log mode.
+
 ## Adding a service
 
 Host it as a crate (see [AGENTS.md](../AGENTS.md)), make sure its handler
