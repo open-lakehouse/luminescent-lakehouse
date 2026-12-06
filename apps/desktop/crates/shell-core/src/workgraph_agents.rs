@@ -12,8 +12,8 @@
 //!   trestle renders them into the egress gateway and Omnigent's MCP registry. A session
 //!   selects its route by name (`mcp_registry_services`) and holds no token.
 //! - **Identities** ([`provision`]): per role, a service account `factory-<role>-<env>` on
-//!   the branch, in the group `factory-<role>s` that the function's
-//!   `FACTORY_MCP_PRINCIPALS` maps to the role. Its key goes straight into the keychain and
+//!   the branch, in the group `factory-<role>s` that the function's reference grants map
+//!   to the role (its deploy creates the groups). Its key goes straight into the keychain and
 //!   the environment's local vars, as the minted secrets do ([`crate::secrets`]). It is
 //!   never returned or shown.
 //! - **Rotation** ([`rotate`]): a new key into the keychain, the running instance's
@@ -98,7 +98,7 @@ pub async fn fetch_roles(
         .map_err(|e| format!("asking {url} for its roles: {e}"))?;
     if !response.status().is_success() {
         return Err(format!(
-            "{url} answered {}: deploy the workgraph function with FACTORY_MCP_ROLES",
+            "{url} answered {}: deploy the workgraph function (it publishes its roles there)",
             response.status()
         ));
     }
@@ -487,7 +487,8 @@ pub trait AuthzAdmin: Send + Sync {
         name: &str,
         description: &str,
     ) -> std::result::Result<(), String>;
-    /// Put the account in the group (which the function's deploy created).
+    /// Put the account in the group (which the function's deploy created:
+    /// `luminescent-migrate workgraph`).
     async fn add_to_group(&self, group: &str, account: &str) -> std::result::Result<(), String>;
     /// Take the account out of the group.
     async fn remove_from_group(
@@ -549,8 +550,8 @@ impl AuthzAdmin for PgAuthzAdmin {
             .await
             .map_err(|e| {
                 format!(
-                    "{}: create the group on the branch (`just admin <branch> group create {group}`) \
-                     and map it in the function's FACTORY_MCP_PRINCIPALS",
+                    "{}: the workgraph function's deploy creates the group; deploy it to the \
+                     branch again (or `just admin <branch> group create {group}`)",
                     admin_err(e)
                 )
             })

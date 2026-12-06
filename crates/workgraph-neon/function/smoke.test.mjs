@@ -9,46 +9,42 @@
 // Callers authenticate as on a branch: service accounts' API keys (as a
 // gateway route would carry them), Neon Auth users' OAuth and session tokens
 // (a stand-in Neon Auth, fixtures/auth.mjs), and the desktop's interim apps
-// token. What each may do is FACTORY_MCP_PRINCIPALS', over the named roles of
-// FACTORY_MCP_ROLES, for a principal or for every member of a group.
+// token. What each may do is the function's reference grants, with none of
+// their variables set: the role of the `authz` group a caller is in
+// (fixtures/identity.sql), and MCP Apps for the people in factory-approvers.
+// One isolate overrides the roles, as a branch's env may.
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 import { after, before, test } from "node:test";
-import { BANNED, KEYS, neonAuth, OPERATOR, WATCHER } from "./fixtures/auth.mjs";
+import { APPROVER_ONLY, BANNED, KEYS, NOBODY, neonAuth, OPERATOR, WATCHER } from "./fixtures/auth.mjs";
 
 const APPS = `wg_desk_${randomBytes(16).toString("hex")}`;
-const PLANNER_POLICY = "@read,add_item,add_edge,annotate,propose,submit";
 const { env: AUTH_ENV, accessToken, sessionToken } = await neonAuth();
 const ENV = {
   ...process.env,
   ...AUTH_ENV,
-  FACTORY_MCP_ROLES: [`planner=${PLANNER_POLICY}`, "reviewer=@read,annotate"].join(";"),
-  FACTORY_MCP_PRINCIPALS: [
-    "service-account:wg-planner=planner",
-    "service-account:wg-reviewer=reviewer",
-    "group:wg-planners=planner",
-    `user:${OPERATOR}=operator:*`,
-    `user:${WATCHER}=watcher:*`,
-    `user:${BANNED}=operator:*`,
-  ].join(";"),
-  FACTORY_MCP_APP_PRINCIPALS: `user:${OPERATOR}`,
   FACTORY_MCP_APP_TOKENS: `${APPS}=*`,
   // A stale secret from before principals: ignored.
   FACTORY_MCP_TOKENS: "planner:wg_stale=*",
 };
+// The reference grants' variables, unset whatever the caller's shell has.
+for (const name of ["FACTORY_MCP_ROLES", "FACTORY_ROLE_ACTIONS", "FACTORY_MCP_PRINCIPALS", "FACTORY_MCP_APP_PRINCIPALS"]) {
+  delete ENV[name];
+}
 const PLANNER = KEYS.planner;
 const REVIEWER = KEYS.reviewer;
+const EXECUTOR = KEYS.executor;
 
 const UI = { "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] } };
 const APP_ONLY = ["approve_revision", "return_plan"];
 
 /** Start an isolate; resolves to `{ url, root, child }` once it serves. */
-async function isolate(seed) {
+async function isolate(seed, env = {}) {
   const child = spawn(process.execPath, ["fixtures/isolate.mjs"], {
-    env: { ...ENV, SEED: seed ? "1" : "0" },
+    env: { ...ENV, ...env, SEED: seed ? "1" : "0" },
     stdio: ["ignore", "pipe", "inherit"],
   });
   const exited = new Promise((_, reject) => child.once("exit", (code) => reject(new Error(`isolate exited: ${code}`))));
@@ -63,14 +59,18 @@ async function isolate(seed) {
   return { url: `http://127.0.0.1:${port}/mcp`, base: `http://127.0.0.1:${port}`, root, child };
 }
 
+// C's roles are a branch's override: every reference role, each read-only.
+const OVERRIDE = "operator=@read;planner=@read;executor=@read;reviewer=@read";
 let A;
 let B;
+let C;
 before(async () => {
-  [A, B] = await Promise.all([isolate(true), isolate(false)]);
+  [A, B, C] = await Promise.all([isolate(true), isolate(false), isolate(false, { FACTORY_MCP_ROLES: OVERRIDE })]);
 });
 after(() => {
   A?.child.kill();
   B?.child.kill();
+  C?.child.kill();
 });
 
 let nextId = 1;
@@ -193,10 +193,12 @@ test("the protected-resource metadata needs no token and names the resource", as
   assert.deepEqual(doc.authorization_servers, [AUTH_ENV.NEON_AUTH_BASE_URL]);
 });
 
-test("a known caller without an entry, or banned, is a 403", async () => {
+test("a known caller in no group, only an approver, or banned, is a 403", async () => {
   for (const [name, bearer] of Object.entries({
-    "an unknown service account": KEYS.stranger,
-    "a banned user": accessToken({ sub: BANNED }),
+    "a service account in no group": KEYS.stranger,
+    "a user in no group": accessToken({ sub: NOBODY }),
+    "a user only in factory-approvers": accessToken({ sub: APPROVER_ONLY }),
+    "a banned operator": accessToken({ sub: BANNED }),
   })) {
     for (const isolate of [A, B]) {
       const { res } = await client(isolate.url, bearer).raw("tools/list");
@@ -214,8 +216,8 @@ test("two isolates serve one plan from the database", async () => {
   assert.ok(plan.items.length > 1, JSON.stringify(plan));
   const item = plan.items.find((i) => i.ref !== A.root);
 
-  // A proposal raised on B is on the item when A reads it.
-  const proposed = await b.call("propose", { node: item.ref, summary: "split it in two" });
+  // A proposal raised on B (by the executor) is on the item when A reads it.
+  const proposed = await (await connected(B.url, EXECUTOR)).call("propose", { node: item.ref, summary: "split it in two" });
   assert.ok(!proposed.isError, JSON.stringify(proposed));
   assert.equal(proposed.structuredContent.status, "proposed");
   const read = (await a.call("item_read", { ref: item.ref })).structuredContent;
@@ -247,10 +249,16 @@ test("writes are attributed to the principal", async () => {
   assert.match(text, /by service-account:wg-reviewer/);
 });
 
-test("an API key reaches only its role's tools", async () => {
+test("an API key reaches only its group's role's tools", async () => {
   const planner = await (await connected(A.url, PLANNER)).tools();
-  for (const name of ["plan_read", "item_read", "add_item", "propose", "submit"]) assert.ok(planner.includes(name), name);
-  assert.ok(!planner.includes("report_change"));
+  for (const name of ["plan_read", "item_read", "create_plan", "add_item", "update_item", "submit"]) {
+    assert.ok(planner.includes(name), name);
+  }
+  assert.ok(!planner.includes("report_change") && !planner.includes("propose"));
+
+  const executor = await (await connected(A.url, EXECUTOR)).tools();
+  for (const name of ["plan_read", "add_item", "propose", "report_change"]) assert.ok(executor.includes(name), name);
+  assert.ok(!executor.includes("submit") && !executor.includes("create_plan"));
 
   const reviewer = await connected(B.url, REVIEWER);
   const names = await reviewer.tools();
@@ -285,8 +293,9 @@ test("the role catalog needs no token and lists each role's tools", async () => 
   const { roles } = await res.json();
   assert.deepEqual(
     roles.map((r) => r.name),
-    ["planner", "reviewer"],
+    ["executor", "operator", "planner", "reviewer"],
   );
+  assert.equal(roles.find((r) => r.name === "operator").policy, "*");
   const reviewer = roles.find((r) => r.name === "reviewer");
   assert.equal(reviewer.policy, "@read,annotate");
   assert.ok(reviewer.tools.includes("plan_read") && reviewer.tools.includes("annotate"));
@@ -297,10 +306,23 @@ test("the role catalog needs no token and lists each role's tools", async () => 
   assert.deepEqual([...listed].sort(), [...reviewer.tools].sort());
 });
 
-test("users sign in with an OAuth token or a session token", async () => {
+test("a branch's FACTORY_MCP_ROLES replaces the reference roles", async () => {
+  const { roles } = await (await fetch(`${C.base}/roles`)).json();
+  for (const r of roles) assert.equal(r.policy, "@read", r.name);
+  const planner = await (await connected(C.url, PLANNER)).tools();
+  assert.ok(planner.includes("plan_read") && !planner.includes("add_item"));
+  // The groups still decide who holds which role.
+  assert.equal((await client(C.url, KEYS.stranger).raw("tools/list")).res.status, 403);
+});
+
+test("users in factory-operators sign in with an OAuth token or a session token", async () => {
   for (const bearer of [accessToken({ sub: WATCHER }), sessionToken({ sub: WATCHER })]) {
     const c = await connected(A.url, bearer);
-    assert.ok((await c.tools()).includes("plan_read"));
+    const tools = await c.tools();
+    // The operator's role: every tool a model sees.
+    for (const name of ["plan_read", "create_plan", "add_item", "propose", "report_change", "submit"]) {
+      assert.ok(tools.includes(name), name);
+    }
   }
 });
 
@@ -312,15 +334,21 @@ test("app-only tools and views need an app principal or the apps token", async (
   assert.match((await agent.call("approve_revision", { root: A.root, revision: "x" })).error?.message ?? "", /unknown tool/);
   assert.ok((await agent.read("ui://factory/plan")).error);
 
-  // Nor does a user without an apps entry, whose policy is `*`.
+  // Nor does an agent in factory-approvers.
+  const sly = await connected(A.url, KEYS.sly, { capabilities: { extensions: UI } });
+  const slyTools = await sly.tools();
+  assert.ok(slyTools.includes("submit"));
+  for (const name of APP_ONLY) assert.ok(!slyTools.includes(name), name);
+
+  // Nor does an operator outside factory-approvers, whose policy is `*`.
   const watcher = await connected(A.url, accessToken({ sub: WATCHER }), { capabilities: { extensions: UI } });
   const seen = await watcher.tools();
   assert.ok(seen.includes("add_item"));
   for (const name of APP_ONLY) assert.ok(!seen.includes(name), name);
   assert.ok((await watcher.read("ui://factory/plan")).error);
 
-  // The app principal, and the interim apps token, with the extension
-  // declared, get both.
+  // An operator in factory-approvers, and the interim apps token, with the
+  // extension declared, get both.
   for (const bearer of [accessToken({ sub: OPERATOR }), APPS]) {
     const desk = await connected(B.url, bearer, { capabilities: { extensions: UI } });
     const all = await desk.tools();

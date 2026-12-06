@@ -138,6 +138,44 @@ pub const UNITYCATALOG_DATABASE: &str = "unitycatalog";
 /// so they get a database of their own too.
 pub const WORKGRAPH_DATABASE: &str = "workgraph";
 
+/// The `authz` groups the `workgraph` function's reference grants name
+/// (`workgraph_mcp::auth::REFERENCE`), with what each grants: granting a
+/// principal a role is adding it to the group (`luminescent-admin group
+/// add`). `luminescent-migrate workgraph` creates them on every branch it
+/// deploys to; a child branch inherits them, and their members.
+pub const WORKGRAPH_GROUPS: &[(&str, &str)] = &[
+    (
+        "factory-operators",
+        "workgraph: the operator role, every tool a model sees",
+    ),
+    (
+        "factory-planners",
+        "workgraph: the planner role (agents: the desktop adds them)",
+    ),
+    (
+        "factory-executors",
+        "workgraph: the executor role (agents: the desktop adds them)",
+    ),
+    (
+        "factory-reviewers",
+        "workgraph: the reviewer role (agents: the desktop adds them)",
+    ),
+    (
+        "factory-approvers",
+        "workgraph: MCP Apps and approve, for the people holding a role",
+    ),
+];
+
+/// Create the [`WORKGRAPH_GROUPS`] that are missing, through `pool` on the
+/// branch's main database (where `authz` is, migrated first). Idempotent:
+/// an existing group, and its members, are left alone.
+pub async fn ensure_workgraph_groups(pool: &PgPool) -> anyhow::Result<()> {
+    for (name, description) in WORKGRAPH_GROUPS {
+        admin::ensure_group(pool, name, Some(description)).await?;
+    }
+    Ok(())
+}
+
 /// Apply the factory store's olai-store schema (the work graph's, as
 /// [`WORKGRAPH_DATABASE`] holds it on a Neon branch) to the Postgres `db`
 /// names, in factory-server's `FACTORY_DB` forms: a `postgres://` URL, or

@@ -16,10 +16,14 @@
 //! - Callers authenticate with the branch's Neon Auth (an OAuth access token
 //!   for the `workgraph` resource, or a web session token) or a service
 //!   account's `olk_` API key (`workgraph_mcp::auth::olai`), and what each may
-//!   do is configuration (`FACTORY_MCP_ROLES`, `FACTORY_MCP_PRINCIPALS`,
-//!   `FACTORY_MCP_APP_PRINCIPALS`): a principal's own entry, or its groups'
-//!   in `authz`. `GET /roles` publishes the roles without a token, so a host
-//!   builds a gateway route per role from what the server enforces.
+//!   do is group membership in `authz`: the function ships the reference
+//!   grants (`workgraph_mcp::auth::REFERENCE`, a role per `factory-<role>s`
+//!   group, MCP Apps for the people in `factory-approvers`), the same on every
+//!   branch, and `luminescent-migrate workgraph` creates the groups. Each of
+//!   `FACTORY_MCP_ROLES`, `FACTORY_ROLE_ACTIONS`, `FACTORY_MCP_PRINCIPALS` and
+//!   `FACTORY_MCP_APP_PRINCIPALS`, when set, replaces its default. `GET /roles`
+//!   publishes the roles without a token, so a host builds a gateway route per
+//!   role from what the server enforces.
 //!   Nothing is minted here. The desktop's apps token (`FACTORY_MCP_APP_TOKENS`)
 //!   is still accepted, until the desktop signs in to Neon Auth.
 //!
@@ -43,7 +47,10 @@ use napi::bindgen_prelude::Buffer;
 use napi_derive::napi;
 use tower::ServiceExt;
 use workgraph_mcp::auth::olai::{OlaiAuth, OlaiConfig, identity_pool, metadata_router};
-use workgraph_mcp::auth::{AnyOf, PrincipalAuth};
+use workgraph_mcp::auth::{
+    APP_PRINCIPALS_ENV, AnyOf, PRINCIPALS_ENV, PrincipalAuth, REFERENCE, ROLE_ACTIONS_ENV,
+    ROLES_ENV,
+};
 use workgraph_mcp::{Principals, Tokens, WorkgraphMcp, http};
 
 /// The database on the branch the work graph lives in, unless
@@ -128,12 +135,13 @@ fn env(name: &str) -> Option<String> {
 ///   branch with Neon Auth, and `WORKGRAPH_RESOURCE` (`neon.ts`): the tokens
 ///   accepted. Neon Auth's users and `authz`'s API keys are read from
 ///   `DATABASE_URL`'s own database (`neondb`), not `workgraph`.
-/// - `FACTORY_MCP_ROLES`: named tool policies (`planner=@read,add_item`),
-///   which `GET /roles` publishes with the tools each reaches.
-/// - `FACTORY_MCP_PRINCIPALS` / `FACTORY_MCP_APP_PRINCIPALS`: what each
-///   principal, or each member of a group, may do
-///   (`workgraph_mcp::Principals::from_env`). Without any, every
-///   authenticated caller is a 403.
+/// - What each caller may do: the reference grants
+///   (`workgraph_mcp::auth::REFERENCE`), the roles of the `authz` groups the
+///   caller is in. A caller in none is a 403. Optional overrides, each
+///   replacing its default whole: `FACTORY_MCP_ROLES` (the named tool
+///   policies `GET /roles` publishes), `FACTORY_ROLE_ACTIONS`,
+///   `FACTORY_MCP_PRINCIPALS` and `FACTORY_MCP_APP_PRINCIPALS`
+///   (`workgraph_mcp::Principals::from_env_or`).
 /// - `FACTORY_MCP_APP_TOKENS`, interim: the desktop's apps token, until it
 ///   signs in to Neon Auth. `FACTORY_MCP_TOKENS` is no longer read.
 /// - `FACTORY_CONTROL_ROOM_URL`, optional: where results link a plan for
@@ -162,7 +170,17 @@ pub async fn start() -> napi::Result<()> {
         None => pooled.clone(),
     };
     let app_tokens = Tokens::app_tokens_from_env().map_err(to_napi)?;
-    let principals = Principals::from_env().map_err(to_napi)?;
+    let principals = Principals::from_env_or(&REFERENCE).map_err(to_napi)?;
+    // The variables that replace a reference default, for the log.
+    let overrides: Vec<&str> = [
+        ROLES_ENV,
+        ROLE_ACTIONS_ENV,
+        PRINCIPALS_ENV,
+        APP_PRINCIPALS_ENV,
+    ]
+    .into_iter()
+    .filter(|name| env(name).is_some_and(|v| v.split(';').any(|e| !e.trim().is_empty())))
+    .collect();
     let need = |name: &str| {
         env(name).ok_or_else(|| {
             to_napi(format!(
@@ -214,11 +232,12 @@ pub async fn start() -> napi::Result<()> {
             "FACTORY_MCP_TOKENS is ignored: callers are principals now (FACTORY_MCP_PRINCIPALS)"
         );
     }
-    if principals.is_empty() {
-        tracing::warn!("no FACTORY_MCP_PRINCIPALS: every authenticated caller is a 403");
+    if principals.is_empty() && !principals.has_groups() {
+        tracing::warn!("no grants (FACTORY_MCP_PRINCIPALS): every authenticated caller is a 403");
     }
     tracing::info!(
         database,
+        overrides = ?overrides,
         roles = principals.roles().len(),
         principals = principals.len(),
         app_tokens = app_tokens.len(),

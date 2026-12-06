@@ -120,7 +120,9 @@ A role is what the server enforces, so it is declared once, on the server,
 and everything else derives from it. `Roles::from_config(roles)`, or
 `Roles::from_env()` over `FACTORY_MCP_ROLES` (`;`-separated), names tool
 policies: `NAME=POLICY`, with `POLICY` a [tool policy](#policies-not-roles).
-The framework still has no roles of its own; the composition names them.
+The framework applies no roles of its own; the composition names them.
+`auth::REFERENCE` is the reference composition's set, which a host may ship
+as its defaults ([below](#the-reference-grants)).
 
 `Principals::with_roles(roles, principals, app_principals)`, or
 `Principals::from_env()` over `FACTORY_MCP_ROLES`, `FACTORY_MCP_PRINCIPALS`
@@ -199,9 +201,13 @@ caller but its operator, and checks nothing. Cedar (olai-pdp's `Factory`
 namespace) later replaces the check behind the same seam.
 
 `FACTORY_MCP_APP_PRINCIPALS` names the people who get the right to MCP Apps
-([below](#mcp-apps-and-the-side-channel)). Each needs an entry of its own
-(a group's is never enough), and a service account is refused: no agent can
-approve its own work. The map
+([below](#mcp-apps-and-the-side-channel)), and with it `approve`, on top of
+the grant they hold otherwise. An entry is `user:<id>`, which needs an entry
+of its own in `FACTORY_MCP_PRINCIPALS`, or `group:<name>`, which gives it to
+the people among the group's members who hold a grant some other way: being
+in the group alone grants nothing. A service account never gets it: one as
+an app principal is refused, and one in an app group gets nothing from it,
+so no agent can approve its own work. The map
 knows nothing about the host, so the same configuration grammar serves any
 `Authenticate`:
 
@@ -216,6 +222,28 @@ knows nothing about the host, so the same configuration grammar serves any
 - `auth::AppsProxy`, factory-server's in Apps mode
   ([below](#a-databricks-apps-proxy-identity)): the caller the Databricks Apps
   proxy forwards, with its groups from the workspace's SCIM API.
+
+#### The reference grants
+
+`auth::REFERENCE` (a `Defaults`) is the reference composition's map, a role
+per group, so a deployment grants by group membership rather than by
+configuration. `Roles::from_env_or(&REFERENCE)` and
+`Principals::from_env_or(&REFERENCE)` read it in place of each variable that
+is unset or empty. A variable that is set replaces its list whole (keep the
+role names the other lists name, or replace those too). The hosted function
+ships it; factory-server reads only its variables.
+
+| Group | Role | Tools (`FACTORY_MCP_ROLES`) | Actions (`FACTORY_ROLE_ACTIONS`) |
+|---|---|---|---|
+| `factory-operators` | `operator` | `*`: every tool a model sees | `*` |
+| `factory-planners` | `planner` | `@read,create_plan,add_item,update_item,add_edge,annotate,submit` | `read,draft,submit` |
+| `factory-executors` | `executor` | `@read,add_item,add_edge,annotate,propose,report_change` | `read,draft,operate` |
+| `factory-reviewers` | `reviewer` | `@read,annotate` | `read,draft` |
+| `factory-approvers` | (app principals) | the app-only tools, for its people who hold a role | adds `approve` |
+
+`Defaults::groups()` lists the groups, which a host creates so that a grant
+is adding a member. The agents' groups are `factory-<role>s`, which the
+desktop puts each environment's accounts in; `operator` is a person's role.
 
 ### Agents never hold a credential: the gateway injects it
 
@@ -238,7 +266,7 @@ server adds it to each request:
 
 Each route carries the API key of a service account made for that
 environment and role. The account is in the role's group, and
-`FACTORY_MCP_PRINCIPALS` maps the group to the role
+the [reference grants](#the-reference-grants) map the group to the role
 ([above](#principals-from-configuration)), so writes are attributed to the
 account and revoking one environment touches no other. The routes come from
 the [role catalog](#principals-from-configuration), so a route asks for the
@@ -285,9 +313,12 @@ side by side, so nothing lives in one:
 - **Callers are principals** ([above](#principals-from-configuration)):
   `OlaiAuth` over the branch's Neon Auth (`NEON_AUTH_BASE_URL`,
   `NEON_AUTH_JWKS_URL`, the `workgraph` resource of `TENANT.resources` as
-  `WORKGRAPH_RESOURCE`) and `authz`'s API keys, both read from `neondb`;
-  `FACTORY_MCP_PRINCIPALS` and `FACTORY_MCP_APP_PRINCIPALS` per branch.
-  Nothing is minted, and `FACTORY_MCP_TOKENS` isn't read. The interim apps
+  `WORKGRAPH_RESOURCE`) and `authz`'s API keys, both read from `neondb`.
+  What each may do is [the reference grants](#the-reference-grants), the same
+  on every branch: `luminescent-migrate workgraph` creates their groups in
+  the branch's `authz` before each deploy, so a grant is `luminescent-admin
+  group add`, and a child branch inherits it. The four variables still
+  override per branch. Nothing is minted, and `FACTORY_MCP_TOKENS` isn't read. The interim apps
   token (`FACTORY_MCP_APP_TOKENS`) goes first. Every isolate reads the same
   configuration, so they all map a caller the same way.
 - `GET /.well-known/oauth-protected-resource` (RFC 9728) names the resource

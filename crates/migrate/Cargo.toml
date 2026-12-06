@@ -58,3 +58,7 @@ uuid = "1"
 
 [build-dependencies]
 toml = { version = "1", default-features = false, features = ["parse", "display", "serde", "std"] }
+
+[dev-dependencies]
+# `WORKGRAPH_GROUPS` is checked against the function's reference grants.
+workgraph-mcp = { workspace = true }

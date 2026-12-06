@@ -35,8 +35,9 @@ mod principals;
 pub use apps::{AppsProxy, GroupSource};
 
 pub use principals::{
-    APP_PRINCIPALS_ENV, Authenticate, CatalogRole, Identity, PRINCIPALS_ENV, Principal,
-    PrincipalAuth, PrincipalKind, Principals, ROLE_ACTIONS_ENV, ROLES_ENV, RoleCatalog, Roles,
+    APP_PRINCIPALS_ENV, Authenticate, CatalogRole, Defaults, Identity, PRINCIPALS_ENV, Principal,
+    PrincipalAuth, PrincipalKind, Principals, REFERENCE, ROLE_ACTIONS_ENV, ROLES_ENV, RoleCatalog,
+    Roles,
 };
 
 use std::collections::HashMap;
@@ -260,8 +261,12 @@ impl Tokens {
 
 /// A `;`-separated list from the environment; unset is empty.
 pub(crate) fn env_list(name: &str) -> Vec<String> {
-    std::env::var(name)
-        .unwrap_or_default()
+    split_list(&std::env::var(name).unwrap_or_default())
+}
+
+/// The entries of a `;`-separated list, trimmed, without empty ones.
+pub(crate) fn split_list(value: &str) -> Vec<String> {
+    value
         .split(';')
         .map(str::trim)
         .filter(|s| !s.is_empty())

@@ -11,6 +11,8 @@ export const RESOURCE = "https://workgraph.luminescent-lakehouse.dev";
 export const OPERATOR = "3c0f0000-0000-4000-8000-000000000001";
 export const WATCHER = "3c0f0000-0000-4000-8000-000000000002";
 export const BANNED = "3c0f0000-0000-4000-8000-000000000003";
+export const NOBODY = "3c0f0000-0000-4000-8000-000000000004";
+export const APPROVER_ONLY = "3c0f0000-0000-4000-8000-000000000005";
 const key = (n) => `olk_3c0f00000000a00${n}_${"3c".repeat(32)}`;
 export const KEYS = {
   planner: key(1),
@@ -19,6 +21,8 @@ export const KEYS = {
   revoked: key(4),
   expired: key(5),
   member: key(6),
+  executor: key(7),
+  sly: key(8),
 };
 const KID = "smoke";
 

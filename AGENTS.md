@@ -26,8 +26,10 @@ this repository holds the Neon hosts and the shared harness:
   `workgraph`): stateless MCP (POST only, no sessions) over the work graph in
   its own `workgraph` database. Callers authenticate with the branch's Neon
   Auth or a service account's `olk_` key (olai-auth, like `unitycatalog`), and
-  `FACTORY_MCP_PRINCIPALS` maps each principal to its grant (a gateway injects
-  the agents' keys; the desktop's interim apps token never goes on a route).
+  the function ships its grants: a role per `authz` group (`factory-<role>s`,
+  MCP Apps for `factory-approvers`), which its deploy step creates, so a grant
+  is `luminescent-admin group add` (a gateway injects the agents' keys; the
+  desktop's interim apps token never goes on a route).
   Its SSE responses stream through the addon. [docs/factory/workgraph-mcp.md](docs/factory/workgraph-mcp.md#hosted-the-workgraph-function)
   covers it.
 - `crates/migrate`: the `luminescent` CLI, the programs a release's deploy

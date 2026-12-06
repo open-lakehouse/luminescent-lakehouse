@@ -391,6 +391,24 @@ pub async fn create_group(
         .with_context(|| format!("could not create group '{name}'"))
 }
 
+/// Create the group unless it exists (its description is then left as it is).
+pub async fn ensure_group(
+    pool: &PgPool,
+    name: &str,
+    description: Option<&str>,
+) -> anyhow::Result<Uuid> {
+    sqlx::query(
+        "INSERT INTO authz.groups (name, description) VALUES ($1, $2)
+         ON CONFLICT (name) DO NOTHING",
+    )
+    .bind(name)
+    .bind(description)
+    .execute(pool)
+    .await
+    .with_context(|| format!("could not create group '{name}'"))?;
+    group_id(pool, name).await
+}
+
 /// Delete a group, its memberships, and every membership and grant naming it.
 pub async fn delete_group(pool: &PgPool, name: &str) -> anyhow::Result<()> {
     let id = group_id(pool, name).await?.to_string();

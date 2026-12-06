@@ -2,7 +2,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { CALLERS, READS, release, REQUIRES, releaseAuth, TENANT } from "../release.ts";
+import { CALLERS, OPTIONAL_SECRETS, READS, release, REQUIRES, releaseAuth, TENANT } from "../release.ts";
 import {
   buildManifest,
   functionFacts,
@@ -152,7 +152,7 @@ describe("buildManifest", () => {
     const slugs = Object.keys(release.functions);
     const assets = slugs.map((s) => asset(`${s}-1.2.3-linux-arm64.zip`));
     const facts = Object.fromEntries(
-      slugs.map((s) => [s, { secrets: s === "unitycatalog" ? ["NEON_API_KEY"] : [], database: "neondb", migrate: false }]),
+      slugs.map((s) => [s, { secrets: [...Object.keys(OPTIONAL_SECRETS[s] ?? {})], database: "neondb", migrate: false }]),
     );
     const m = buildManifest({ ...thisReleaseInput(), facts: { ...facts, authz: { ...facts.authz!, secrets: ["X"] } }, assets });
     expect(Object.keys(m.functions)).toEqual(slugs);
@@ -352,6 +352,10 @@ describe("buildManifest", () => {
     }
     expect(m.functions.unitycatalog?.optionalSecrets).toEqual({ NEON_API_KEY: "credential vending" });
     expect(REQUIRES.unitycatalog).toEqual(["authz"]);
+    // workgraph's grants ship with it (authz groups): only the interim apps
+    // token is a secret, and it's optional.
+    expect(m.functions.workgraph?.secrets).toEqual(["FACTORY_MCP_APP_TOKENS"]);
+    expect(Object.keys(m.functions.workgraph?.optionalSecrets ?? {})).toEqual(["FACTORY_MCP_APP_TOKENS"]);
   });
 
   test("no buckets is an empty map", () => {
