@@ -3,7 +3,8 @@
 //!
 //! - [`agent`]: agent sessions on an instance's Omnigent, folded into chat messages.
 //! - [`state`]: trestle's shared state store, as the environment editor sees it.
-//! - [`instances`]: running environments, as `trestle up` / `down` run them.
+//! - [`instances`]: running environments, on `olai-stack-host`'s runner, as `trestle up` /
+//!   `down` run them.
 //! - [`neon`]: a Neon branch's functions as the current environment.
 //! - [`planner`]: the editor's planner, on the native `olai-stack-topology`.
 //! - [`query`]: what the query engine and the UI exchange, and where it finds Unity Catalog.
@@ -11,8 +12,8 @@
 //!   Compose, the daemon, the Neon and Databricks CLIs, `kubectl`, `helm`, `kind`, `PATH`),
 //!   the Databricks CLI's profiles and the tokens it mints, and those tokens for an
 //!   instance's containers as the Databricks SDK's metadata service.
-//! - [`secrets`]: the secrets modules declare as minted (Unity Catalog's key, MLflow's
-//!   passphrase), minted per environment into the keychain.
+//! - [`secrets`]: `olai-stack-host`'s minted secrets and keyrings, which a start makes per
+//!   environment in the keychain.
 //! - [`models`]: an environment's Models choice (provider keys, a Databricks profile, the
 //!   Neon AI Gateway of its branch).
 //! - [`gateway`]: a branch's Neon AI Gateway: its plan, region and credit problems, its models.
@@ -36,7 +37,6 @@ pub mod neon;
 pub mod planner;
 pub mod query;
 pub mod release;
-pub mod secrets;
 pub mod services;
 pub mod settings;
 pub mod state;
@@ -44,4 +44,5 @@ pub mod vars;
 pub mod workgraph_agents;
 
 pub use json::Json;
+pub use olai_stack_host::run::secrets;
 pub use olai_stack_host::{databricks, token_endpoint, toolchain};
