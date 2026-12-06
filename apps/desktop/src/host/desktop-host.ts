@@ -69,10 +69,7 @@ function serviceDirectory(): ServiceDirectory & { refresh(): Promise<void> } {
     async refresh() {
       const services = await commands.listServices();
       bindings = new Map(
-        services.map((s) => [
-          s.moduleId,
-          { fetch: serviceFetch(s.moduleId), placement: s.placement },
-        ]),
+        services.map((s) => [s.key, { fetch: serviceFetch(s.key), placement: s.placement }]),
       );
     },
   };

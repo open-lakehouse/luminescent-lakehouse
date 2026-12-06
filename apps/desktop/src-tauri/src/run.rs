@@ -16,7 +16,6 @@ use olai_stack_runtime::KeychainProvider;
 use olai_stack_runtime::neon::NeonCli;
 use serde::{Deserialize, Serialize};
 use shell_core::databricks::{self, DatabricksProfile};
-use shell_core::directory::CurrentDirectory;
 use shell_core::gateway::{HttpModels, NeonGateway};
 use shell_core::instances::{
     AgentConnect, CurrentEnvironment, InstanceChange, InstanceStatus, KEYCHAIN_SERVICE, LogEntry,
@@ -26,6 +25,7 @@ use shell_core::neon::{
     BranchChoice, NeonBranch, NeonBranches, NeonEnvironments, NeonNeeds, NeonProject, NeonTarget,
     list_projects, project_defaults,
 };
+use shell_core::services::CurrentDirectory;
 use shell_core::settings::{QuitPolicy, Settings, SettingsFile};
 use shell_core::state::SharedState;
 use shell_core::toolchain::HostSystem;
@@ -153,7 +153,9 @@ async fn use_instance(
     let described = runner.describe(instance_id)?;
     directory
         .set_instance(&roots, &functions)
-        .map_err(|message| RunError::Other { message })?;
+        .map_err(|e| RunError::Other {
+            message: e.to_string(),
+        })?;
     *current.lock().expect("current lock") = Some(described.clone());
     remember(app, Some(instance_id.to_owned()));
     announce(app, Some(described.clone()));

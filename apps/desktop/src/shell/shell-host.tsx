@@ -138,6 +138,15 @@ export function runFailure(error: RunError): RunFailure {
       );
     case "databricks":
       return new RunFailure(`Databricks: ${error.message}`);
+    // The app doesn't bind kube contexts yet: `trestle up --kube-context` does.
+    case "needsKubeContext":
+      return new RunFailure(
+        `${error.env} runs on Kubernetes: start it with \`trestle up --kube-context <context>\`.`,
+      );
+    case "toolchain":
+      return new RunFailure(`Kubernetes tools: ${error.problems.join("; ")} (see Doctor).`);
+    case "kubernetes":
+      return new RunFailure(`Kubernetes: ${error.message}`);
     case "missingSecrets":
       return new RunFailure(
         `Required secrets are not set: ${error.names.join(", ")}. Set them as variables, or in the environment the app starts from.`,

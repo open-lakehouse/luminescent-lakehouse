@@ -1313,11 +1313,14 @@ export type NeonTarget_Serialize = {
 	branch: BranchChoice_Serialize,
 };
 
-/**  Where a bound service runs (mirrors `@open-lakehouse/host`'s `Placement`). */
+/**
+ *  Where a bound service runs, as far as a UI needs to know (`@open-lakehouse/host`'s
+ *  `Placement`).
+ */
 export type Placement = 
-/**  A compose module of a local instance. */
+/**  A module of a local instance, or a service the front end runs in-process. */
 "local" | 
-/**  A Neon Function on a branch. */
+/**  A function on a site outside the machine (a Neon branch). */
 "remote";
 
 /**
@@ -1349,33 +1352,41 @@ export type ProjectSource =
 /**  Why a proxied request failed before (or while) a response arrived. */
 export type ProxyError = 
 /**
- *  The current environment binds no such module. The UI turns this into
- *  `ServiceUnavailableError`.
+ *  The current environment binds no such service. A UI turns this into
+ *  `@open-lakehouse/host`'s `ServiceUnavailableError`.
  */
-{ kind: "unbound"; moduleId: string } | 
+{ kind: "unbound"; key: string } | 
 /**  The UI sent something the proxy won't forward. */
 { kind: "invalidRequest"; message: string } | 
 /**  The upstream couldn't be reached, or the body broke off. */
 { kind: "upstream"; message: string };
 
-/**  A request from the UI: a module and a path under it, never a URL. */
+/**  A request from a UI: a service and a path under it, never a URL. */
 export type ProxyRequest = ProxyRequest_Serialize | ProxyRequest_Deserialize;
 
-/**  A request from the UI: a module and a path under it, never a URL. */
+/**  A request from a UI: a service and a path under it, never a URL. */
 export type ProxyRequest_Deserialize = {
-	moduleId: string,
+	/**  The service key: the API its module serves, else its module id (`ServiceKeys`). */
+	key: string,
 	method: string,
-	/**  Absolute path under the module, with the query: `/api/2.1/unity-catalog/catalogs?max_results=10`. */
+	/**
+	 *  Absolute path under the service, with the query:
+	 *  `/api/2.1/unity-catalog/catalogs?max_results=10`.
+	 */
 	path: string,
 	headers: ([string, string])[],
 	body?: number[] | null,
 };
 
-/**  A request from the UI: a module and a path under it, never a URL. */
+/**  A request from a UI: a service and a path under it, never a URL. */
 export type ProxyRequest_Serialize = {
-	moduleId: string,
+	/**  The service key: the API its module serves, else its module id (`ServiceKeys`). */
+	key: string,
 	method: string,
-	/**  Absolute path under the module, with the query: `/api/2.1/unity-catalog/catalogs?max_results=10`. */
+	/**
+	 *  Absolute path under the service, with the query:
+	 *  `/api/2.1/unity-catalog/catalogs?max_results=10`.
+	 */
 	path: string,
 	headers: ([string, string])[],
 	body: number[] | null,
@@ -1604,6 +1615,18 @@ export type RunError =
  *  environment), so the stack wouldn't start.
  */
 { kind: "missingSecrets"; names: string[] } | 
+/**
+ *  The revision runs on the Kubernetes target and the instance is bound to no kube
+ *  context.
+ */
+{ kind: "needsKubeContext"; env: string } | 
+/**
+ *  What a start on a kube context needs isn't there: the doctor's `kubectl`, `helm` or
+ *  `kind`, or the context itself.
+ */
+{ kind: "toolchain"; problems: string[] } | 
+/**  A kube binding doesn't fit the revision. */
+{ kind: "kubernetes"; message: string } | 
 /**  The Databricks CLI isn't there, or a call failed. */
 { kind: "databricks"; message: string } | { kind: "other"; message: string };
 
@@ -1660,9 +1683,10 @@ export type ServiceEmbed = {
 	bounds: EmbedBounds,
 };
 
-/**  A bound service, as the UI may see it: no URL, no credential. */
+/**  A bound service, as a UI may see it: no URL, no credential. */
 export type ServiceInfo = {
-	moduleId: string,
+	/**  Its service key: the API its module serves, else its module id (`ServiceKeys`). */
+	key: string,
 	placement: Placement,
 };
 
@@ -1673,8 +1697,8 @@ export type ServiceRow = ServiceRow_Serialize | ServiceRow_Deserialize;
 export type ServiceRow_Deserialize = {
 	service: string,
 	/**
-	 *  The key the views address the service's module by ([`ModuleKeys`]), from the
-	 *  revision's plan. A service's name needn't be its module's. `None` for a container the
+	 *  The service key of the service's module (the API it serves, else its id; see
+	 *  `services::ServiceKeys`), from the revision's plan. A service's name needn't be its module's. `None` for a container the
 	 *  plan doesn't list, such as a module's one-shot helper.
 	 */
 	module?: string | null,
@@ -1699,8 +1723,8 @@ export type ServiceRow_Deserialize = {
 export type ServiceRow_Serialize = {
 	service: string,
 	/**
-	 *  The key the views address the service's module by ([`ModuleKeys`]), from the
-	 *  revision's plan. A service's name needn't be its module's. `None` for a container the
+	 *  The service key of the service's module (the API it serves, else its id; see
+	 *  `services::ServiceKeys`), from the revision's plan. A service's name needn't be its module's. `None` for a container the
 	 *  plan doesn't list, such as a module's one-shot helper.
 	 */
 	module: string | null,

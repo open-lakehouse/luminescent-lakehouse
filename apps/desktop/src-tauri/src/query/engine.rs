@@ -317,7 +317,9 @@ async fn instance_catalog(state: &AppState, id: &str) -> Result<Upstream, QueryE
     state
         .directory
         .resolve_instance(&local, &remote, UNITY_CATALOG)
-        .map_err(|message| QueryError::Failed { message })?
+        .map_err(|e| QueryError::Failed {
+            message: e.to_string(),
+        })?
         .ok_or(QueryError::NoCatalog)
 }
 

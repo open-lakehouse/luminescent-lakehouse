@@ -217,13 +217,14 @@ export function installIpcMock() {
         case "list_services":
           // The in-process factory, and a current instance's Unity Catalog (which lists
           // nothing), Omnigent and uc-mcp.
-          return [FACTORY, ...(current ? [UNITY_CATALOG, UC_MCP, OMNIGENT] : [])].map(
-            (moduleId) => ({ moduleId, placement: "local" }),
-          );
+          return [FACTORY, ...(current ? [UNITY_CATALOG, UC_MCP, OMNIGENT] : [])].map((key) => ({
+            key,
+            placement: "local",
+          }));
         case "service_fetch": {
           const { request, onBody } = a as {
             request: {
-              moduleId: string;
+              key: string;
               method: string;
               path: string;
               headers: [string, string][];
@@ -244,13 +245,13 @@ export function installIpcMock() {
               headers: response.headers,
             };
           };
-          if (request.moduleId === FACTORY && isWorkgraphMcp(request.path)) {
+          if (request.key === FACTORY && isWorkgraphMcp(request.path)) {
             return respond(fakeWorkgraphMcp(workgraphMcp, request));
           }
-          if (request.moduleId === FACTORY) return forwardTo(factory.fetch, request, onBody);
-          if (current && request.moduleId === UC_MCP) return respond(fakeUcMcp(ucMcp, request));
-          if (!current || request.moduleId !== UNITY_CATALOG) {
-            const error: ProxyError = { kind: "unbound", moduleId: request.moduleId };
+          if (request.key === FACTORY) return forwardTo(factory.fetch, request, onBody);
+          if (current && request.key === UC_MCP) return respond(fakeUcMcp(ucMcp, request));
+          if (!current || request.key !== UNITY_CATALOG) {
+            const error: ProxyError = { kind: "unbound", key: request.key };
             throw error;
           }
           return emptyCatalog(request.path, (messages) => sendOn(onBody, messages));

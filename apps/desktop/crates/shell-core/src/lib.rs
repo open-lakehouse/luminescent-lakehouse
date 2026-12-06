@@ -18,20 +18,19 @@
 //!   Neon AI Gateway of its branch), `olai-stack-host`'s, answering with the app's revisions.
 //! - [`gateway`]: a branch's Neon AI Gateway: its plan, region and credit problems, its models.
 //! - [`factory`]: the reference factory, an in-process service.
-//! - [`keys`]: the keys the views address services by (an API, else a module id).
-//! - [`services`]: the service directory and the proxy behind the UI's `fetch`.
+//! - [`services`]: `olai-stack-host`'s service directory and the proxy behind the UI's
+//!   `fetch`: the keys the views address services by (an API, else a module id), the current
+//!   environment's services, and the app's variables that bind them by hand.
 //! - [`settings`]: the app's own settings (quit policy, switch mode).
 //! - [`vars`]: the variable editors' writes (workspace, environment, draft, this machine's,
 //!   an instance's), and an instance's effective environment as the view shows it.
 
 pub mod agent;
-pub mod directory;
 pub mod external;
 pub mod factory;
 pub mod gateway;
 pub mod instances;
 mod json;
-pub mod keys;
 pub mod models;
 pub mod neon;
 pub mod planner;

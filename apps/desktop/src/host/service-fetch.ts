@@ -23,19 +23,19 @@ const NULL_BODY = new Set([101, 103, 204, 205, 304]);
 let nextRequestId = 1;
 
 /** The error `fetch` would raise for `error`. */
-export function toFetchError(moduleId: string, error: ProxyError): Error {
+export function toFetchError(key: string, error: ProxyError): Error {
   switch (error.kind) {
     case "unbound":
-      return new ServiceUnavailableError(moduleId, "the current environment doesn't bind it");
+      return new ServiceUnavailableError(key, "the current environment doesn't bind it");
     case "invalidRequest":
-      return new TypeError(`${moduleId}: ${error.message}`);
+      return new TypeError(`${key}: ${error.message}`);
     case "upstream":
-      return new TypeError(`${moduleId}: ${error.message}`);
+      return new TypeError(`${key}: ${error.message}`);
   }
 }
 
-/** A `fetch` for `moduleId` through the Rust proxy. */
-export function serviceFetch(moduleId: string): typeof globalThis.fetch {
+/** A `fetch` for `key` through the Rust proxy. */
+export function serviceFetch(key: string): typeof globalThis.fetch {
   const fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const request = new Request(
       typeof input === "string" ? new URL(input, PLACEHOLDER_ORIGIN) : input,
@@ -82,14 +82,14 @@ export function serviceFetch(moduleId: string): typeof globalThis.fetch {
         signal.removeEventListener("abort", onAbort);
         controller.close();
       } else {
-        finish(toFetchError(moduleId, message.error));
+        finish(toFetchError(key, message.error));
       }
     };
 
     const sent = commands.serviceFetch(
       id,
       {
-        moduleId,
+        key,
         method: request.method,
         path: url.pathname + url.search,
         headers: [...request.headers.entries()],
@@ -116,7 +116,7 @@ export function serviceFetch(moduleId: string): typeof globalThis.fetch {
     const result = await Promise.race([sent, aborted]);
     if (result.status === "error") {
       finish();
-      throw toFetchError(moduleId, result.error);
+      throw toFetchError(key, result.error);
     }
     const head = result.data;
     const nullBody = NULL_BODY.has(head.status) || request.method === "HEAD";

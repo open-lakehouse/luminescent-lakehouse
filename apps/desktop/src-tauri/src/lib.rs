@@ -14,8 +14,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Serialize;
-use shell_core::directory::CurrentDirectory;
 use shell_core::factory;
+use shell_core::services::CurrentDirectory;
 use shell_core::services::{Proxy, SERVICES_VAR, ServiceTokens, StaticDirectory, TOKENS_VAR};
 use shell_core::settings::SettingsFile;
 use shell_core::toolchain;
