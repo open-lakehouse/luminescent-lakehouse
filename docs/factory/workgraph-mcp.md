@@ -197,8 +197,31 @@ call outside its caller's actions does: `log` (the default, for one
 release) records it and lets it through, and `enforce` refuses it (a
 JSON-RPC error on `/mcp`, `permission_denied` on factory.v1). It applies to
 `/mcp` and, in Apps mode, to factory.v1. Without Apps mode factory.v1 has no
-caller but its operator, and checks nothing. Cedar (olai-pdp's `Factory`
-namespace) later replaces the check behind the same seam.
+caller but its operator, and checks nothing.
+
+**Cedar behind the seam.** Where the host has a policy decision point
+(`WorkgraphMcp::with_pdp`, a `workgraph_mcp::authz::Decide`), it decides for
+the callers it knows instead of their actions: a caller authenticated by
+olai-auth carries its PDP principal (`Lakehouse::User` by its id,
+`Lakehouse::ServiceAccount` by its account's id) on its grant, and the server
+asks `Factory::Action::"<action>"` on `Factory::Plan::"<root>"` (or on
+`Factory::Factory::"factory"` for a call that names no plan). factory-core
+owns the namespace's schema (`cedar/Factory.cedarschema`), and the lakehouse's
+`authz` function its policies
+([`factory.cedar`](../../crates/authz-neon/function/policies/factory.cedar)),
+the reference grants as Cedar over the same groups. The PDP's answer goes
+through the same log or enforce mode, and a PDP that fails to answer is a
+deny. A token's grant (the apps token, a session's) has no PDP principal and
+keeps its actions, as does every caller of a host without a PDP
+(factory-server on its own). The tool policies stay the grant map's either
+way: what a client sees, and `GET /roles`.
+
+**Four eyes** is a policy too: with it on (`with_pdp(pdp, true)`, the hosted
+function's `FACTORY_FOUR_EYES`), an `approve` carries the plan's drafters,
+the people among its revisions' authors, and `factory.cedar` refuses one of
+them. Revisions don't record which writes were drafting, so a person who
+approved an earlier revision (which marks its proposed items approved) counts
+as a drafter of the plan too: the rule errs toward refusing.
 
 `FACTORY_MCP_APP_PRINCIPALS` names the people who get the right to MCP Apps
 ([below](#mcp-apps-and-the-side-channel)), and with it `approve`, on top of
@@ -318,7 +341,10 @@ side by side, so nothing lives in one:
   on every branch: `luminescent-migrate workgraph` creates their groups in
   the branch's `authz` before each deploy, so a grant is `luminescent-admin
   group add`, and a child branch inherits it. The four variables still
-  override per branch. Nothing is minted, and `FACTORY_MCP_TOKENS` isn't read. The interim apps
+  override per branch. With `AUTHZ_URL` and `AUTHZ_TOKEN_WORKGRAPH` set, the
+  branch's `authz` function decides instead of the grants' actions
+  ([Cedar behind the seam](#principals-from-configuration)), in `FACTORY_AUTHZ`'s mode (`log` by default), with
+  four eyes where `FACTORY_FOUR_EYES` is set. Nothing is minted, and `FACTORY_MCP_TOKENS` isn't read. The interim apps
   token (`FACTORY_MCP_APP_TOKENS`) goes first. Every isolate reads the same
   configuration, so they all map a caller the same way.
 - `GET /.well-known/oauth-protected-resource` (RFC 9728) names the resource

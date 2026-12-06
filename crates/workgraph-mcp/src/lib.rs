@@ -11,6 +11,9 @@
 //!   Per-session bearer tokens ([`Tokens`]), or principals of the host's
 //!   identity provider mapped to grants by configuration ([`Principals`];
 //!   olai-auth's with the `olai-auth` feature).
+//! - [`authz`]: asking a policy decision point what the caller may do
+//!   ([`Decide`](authz::Decide)), with the grant map's actions as the
+//!   fallback where there is none.
 //! - [`policy`]: which tools a token may use. There are no built-in roles:
 //!   the composition decides who may do what.
 //! - [`tools`]: the built-in tools. Extensions add theirs as
@@ -26,6 +29,7 @@
 //! `docs/factory/workgraph-mcp.md` has the whole picture.
 
 pub mod auth;
+pub mod authz;
 pub mod http;
 pub mod policy;
 pub mod render;

@@ -20,9 +20,9 @@ factory-proto.workspace = true
 # Token bytes.
 getrandom = "0.3"
 hex.workspace = true
-# `auth::olai`: Neon Auth's users and service accounts' API keys (feature
-# `olai-auth`).
-olai-auth = { workspace = true, optional = true, features = ["http", "postgres"] }
+# `auth::olai`: Neon Auth's users and service accounts' API keys, and
+# `authz::PdpDecider`, the PDP client (feature `olai-auth`).
+olai-auth = { workspace = true, optional = true, features = ["http", "pdp-client", "postgres"] }
 plan-tree.workspace = true
 # The official Rust MCP SDK, server role. Tool input schemas are written by
 # hand, so no macros. The same line as mangrove's `uc mcp serve`.

@@ -27,6 +27,7 @@ use factory_core::tool::{ToolSpec, Visibility};
 use serde::Serialize;
 
 use super::{CallerAuth, Grant, Rejection, env_list, split_list, valid_role};
+use crate::authz::EntityRef;
 use crate::policy::ToolPolicy;
 
 /// What kind of caller a [`Principal`] is.
@@ -109,6 +110,11 @@ impl FromStr for Principal {
 pub struct Identity {
     pub principal: Principal,
     pub groups: Vec<String>,
+    /// The principal as a policy decision point knows it
+    /// (`Lakehouse::User` by its id, `Lakehouse::ServiceAccount` by its
+    /// account's id, not its name), where the identity provider is the PDP's:
+    /// olai-auth's. `None` decides by the grant map ([`crate::authz`]).
+    pub entity: Option<EntityRef>,
 }
 
 impl From<Principal> for Identity {
@@ -116,6 +122,7 @@ impl From<Principal> for Identity {
         Self {
             principal,
             groups: Vec::new(),
+            entity: None,
         }
     }
 }
@@ -601,6 +608,7 @@ impl Principals {
     /// gets [`Grant::apps`] and `approve`.
     pub fn resolve(&self, identity: &Identity) -> Option<Grant> {
         let mut grant = self.base_grant(identity)?;
+        grant.entity.clone_from(&identity.entity);
         if identity.principal.kind == PrincipalKind::User
             && identity.groups.iter().any(|g| self.app_groups.contains(g))
         {
@@ -795,6 +803,7 @@ mod tests {
         Identity {
             principal: principal.parse().unwrap(),
             groups: own(groups),
+            entity: None,
         }
     }
 
@@ -1289,7 +1298,11 @@ mod tests {
                 (PrincipalKind::ServiceAccount, true) => vec![format!("in-{}", principal.name)],
                 _ => Vec::new(),
             };
-            Ok(Identity { principal, groups })
+            Ok(Identity {
+                principal,
+                groups,
+                entity: None,
+            })
         }
     }
 
