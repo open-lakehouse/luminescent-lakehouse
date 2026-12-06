@@ -434,14 +434,35 @@ seam, `authorize(caller, action, plan)`:
 
 - **A grant map now, Cedar later.** The first implementation reuses
   workgraph-mcp's principals grammar (`Roles`, `Principals`, groups through
-  `authz` or SCIM) and maps each principal to actions instead of tools. In
-  M2, the seam's implementation becomes olai-pdp's `Factory` namespace (the
-  `approve`, `dispatch`, `amend`, `create_plan` actions plan.md names), with
-  the plan, its envelope and its usage in the context.
+  `authz` or SCIM) and maps each principal to actions instead of tools. The
+  hosted `workgraph` function ships the reference map (`auth::REFERENCE`: a
+  role per `factory-<role>s` group, MCP Apps and `approve` for the people in
+  `factory-approvers`), so who holds what is already `authz` membership, not
+  configuration.
+- **Cedar in two steps.** K1 puts olai-pdp's `Factory` namespace behind the
+  seam, with only what the grant map decides today: the principal (and its
+  groups), the action, and the plan as the resource. Its policies are
+  `crates/authz-neon/function/policies/factory.cedar`, next to
+  `unitycatalog.cedar`, and the reference map becomes policies over the
+  same `authz` groups. workgraph asks the branch's `authz` function the way
+  unitycatalog does: `AUTHZ_URL` (`${AUTHZ_FUNCTION_URL}`, which `trestle
+  deploy` fills in) and its own `AUTHZ_TOKEN_WORKGRAPH`. A host without a
+  reachable PDP (factory-server on its own) keeps the grant map. Once N1
+  lands, K4 adds the plan's envelope and usage to the request's context, so
+  the `dispatch` and `amend` actions plan.md names (M2) can be decided
+  against them; `approve` and `create_plan` need neither.
+- **Four eyes is a policy.** Whether a person may approve a plan they
+  drafted is a Cedar policy, not a seam change: the plan's resource carries
+  its drafters (the principals of its draft revisions' provenance), and
+  `factory.cedar` holds a `forbid` on `approve` when the principal is among
+  them, off by default and switched on per deployment. The grant map can't
+  express it, so it starts with K1.
 - **Agents never approve.** A `service-account:` principal holding `approve`
   is refused when the config loads, as an apps principal that's a service
-  account is today. On hosted, every agent arrives as the App's service
-  principal, so this holds whatever the map says about groups.
+  account is today, and a service account in an app group gets nothing from
+  it. On hosted, every agent arrives as the App's service principal, so this
+  holds whatever the map says about groups. Under Cedar it is a `forbid` in
+  `factory.cedar`, beside olai-pdp's baseline.
 - **Local development** keeps today's behavior: without an authenticator, on
   localhost, the caller is `operator` with every action.
 - `x-factory-actor` is ignored once a caller is authenticated, as Apps mode
@@ -651,12 +672,14 @@ where it says so.
 | X3 | OA | The planner's agent: `create_plan` and `submit`, what to do with returned notes, when to propose, when to amend under the envelope, and when a gap is a `Goal` rather than tasks it details itself; a goal planner profile for `detail` (extends C7) | A3, A4, W4 |
 | X4 | OA | The hosted fallback: an `AskPolicy` for `factory_pushes` that accepts pushes to in-scope branches, an envelope in the registry's workflows, and the grant map for the App's principals (operators approve, the App's principal drafts and submits) | N1, A1 |
 | X5 | OA | The Factory pages on V1's release (approve, return, plan phases), with the pin | V1 |
-| K1 | LL | Cedar behind the seam: olai-pdp's `Factory` namespace (approve, dispatch, amend, create_plan) with the plan, envelope and usage in the context, replacing the grant map where a PDP is reachable | A1, N1 |
-| K2 | OA | M2's shim in shadow mode against K1, on hosts the deployment controls (tier 1) | K1 |
+| K1 | LL | Cedar behind the seam: olai-pdp's `Factory` namespace in `factory.cedar` over the principal, its groups and the action, the plan as the resource; the four-eyes `forbid` (off by default); workgraph asks `AUTHZ_URL`; the grant map stays where no PDP is reachable | A1 |
+| K4 | LL | The plan's envelope and usage in K1's context, for `dispatch` and `amend` | K1, N1 |
+| K2 | OA | M2's shim in shadow mode against K1, on hosts the deployment controls (tier 1): it asks about pushes and writes against the envelope | K4 |
 | K3 | LL | Tier 2: envelope policies on session create, if Omnigent takes them (open question 1) | N1 |
 
-A1, W0 and W1 can start at once. A2–A4 and W1–W3 are two lines that meet at
-W3 and N1, and W4 comes after both. The prototype's epics (E1 in prototype.md) don't wait on any of
+A1, W0 and W1 can start at once, and so can K1, since A1 is in. A2–A4 and
+W1–W3 are two lines that meet at W3 and N1, and W4 comes after both. K4
+waits on N1 only for the envelope. The prototype's epics (E1 in prototype.md) don't wait on any of
 this. X1 and X4 are what make them cheaper to operate: stacks and releases as
 stages, and pushes in scope answered without a person.
 
@@ -668,7 +691,7 @@ stages, and pushes in scope answered without a person.
 | Can a deployment we don't control run the shim at all? Hosted's managed sandboxes have no custom image or policy plug-in. | K2's reach |
 | Can workgraph-mcp learn the calling Omnigent session? That would bind an interactive planner as the plan's planner, so it gets stage reports. | a follow-on to A4 |
 | Which decider answers `Decide` first: the M4 `Decider` on Jev, a model on the AI Gateway, or only composition rules? Its fallback is `Escalate` either way. | N1's first decider, not the seam |
-| May a person approve a plan they drafted? A four-eyes rule is one Cedar policy, but the grant map can't express it. | K1 |
+| May a person approve a plan they drafted? Decided as policy, not code: a `forbid` in `factory.cedar` (§7), off by default; a deployment switches it on. | |
 | How should `grow_repos` be written: explicit repos, an owner's `*`, or the registry's repos? | N1 |
 | Should `plan.v1` and `gate.v1` become workflows too, so a composition can change the planner's line (a scout's)? They get layouts either way. Nothing needs more yet. | |
 | A `Goal` kind, or a Task with a `detail` workflow? Chosen: a kind, since a goal may span repos and the task repo rule would refuse it. Revisit once real runs have discovered gaps. | W4 |
