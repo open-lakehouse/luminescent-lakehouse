@@ -12,6 +12,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.10](https://github.com/open-lakehouse/luminescent-lakehouse/compare/v0.0.9...v0.0.10) - 2026-12-06
+
+### Added
+
+- *(desktop)* Neon binding from olai-stack-host ([#340](https://github.com/open-lakehouse/luminescent-lakehouse/pull/340))
+- *(desktop)* doctor, Databricks profiles and token endpoint from olai-stack-host ([#339](https://github.com/open-lakehouse/luminescent-lakehouse/pull/339))
+
+### Fixed
+
+- *(workgraph-neon)* ship roles and group grants with the release ([#341](https://github.com/open-lakehouse/luminescent-lakehouse/pull/341))
+
 ## [0.0.9](https://github.com/open-lakehouse/luminescent-lakehouse/compare/v0.0.8...v0.0.9) - 2026-12-05
 
 ### Added
