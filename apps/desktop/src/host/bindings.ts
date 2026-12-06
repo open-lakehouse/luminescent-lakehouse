@@ -584,11 +584,7 @@ output: string | null; errorText: string | null; approval: ToolApproval_Serializ
 /**  Who wrote a message (chatcn's `role`). */
 export type ChatRole = "system" | "user" | "assistant";
 
-/**
- *  The environment the app currently shows, whose services the views reach: a
- *  running instance (its gateway's services, and the functions of the Neon branch it
- *  runs on).
- */
+/**  The environment a front end currently shows: a running instance. */
 export type CurrentEnvironment = { kind: "instance"; instanceId: string; workspaceId: string; workspace: string; environmentId: string; environment: string; revision: number };
 
 /**  Whether the daemon answers. */
@@ -975,7 +971,7 @@ export type Imported_Serialize =
 { kind: "environment"; workspaceId: string; environment: EnvironmentDraft_Serialize };
 
 /**
- *  One container of an instance started, stopped, died or changed health: Docker's
+ *  One container of an instance started, stopped, died or changed health: the engine's
  *  event, from any process's instance.
  */
 export type InstanceChange = {
@@ -984,8 +980,8 @@ export type InstanceChange = {
 	workspace: string,
 	service: string,
 	/**
-	 *  `create`, `start`, `stop`, `kill`, `die`, `destroy`, `health:<state>`, or
-	 *  Docker's own word.
+	 *  `create`, `start`, `stop`, `kill`, `die`, `destroy`, `health:<state>`, or Docker's own
+	 *  word.
 	 */
 	action: string,
 };
@@ -998,17 +994,17 @@ export type InstanceChanged = {
 	change: InstanceChange,
 };
 
-/**  An instance, as the Run view names it. */
+/**  An instance, as a front end names it. */
 export type InstanceLabel = {
 	id: string,
 	/**  `<workspace>/<env> #<revision>`. */
 	label: string,
 };
 
-/**  An instance and what Docker says about it. */
+/**  An instance and what the engine says about it. */
 export type InstanceStatus = InstanceStatus_Serialize | InstanceStatus_Deserialize;
 
-/**  An instance and what Docker says about it. */
+/**  An instance and what the engine says about it. */
 export type InstanceStatus_Deserialize = {
 	id: string,
 	revision: number,
@@ -1020,16 +1016,16 @@ export type InstanceStatus_Deserialize = {
 	/**  Where the gateway listens, once the instance has a slot. */
 	gatewayUrl?: string | null,
 	services: ServiceRow_Deserialize[],
-	/**  The Neon branch it runs on (`trestle up --neon-branch`), if any. */
+	/**  The Neon branch it runs on, if any. */
 	branch?: BoundBranch | null,
 	/**
 	 *  Why its models don't work, if they don't: its Databricks profile can't mint tokens,
-	 *  say ([`crate::token_endpoint`]).
+	 *  say.
 	 */
 	modelsProblem?: string | null,
 };
 
-/**  An instance and what Docker says about it. */
+/**  An instance and what the engine says about it. */
 export type InstanceStatus_Serialize = {
 	id: string,
 	revision: number,
@@ -1041,11 +1037,11 @@ export type InstanceStatus_Serialize = {
 	/**  Where the gateway listens, once the instance has a slot. */
 	gatewayUrl: string | null,
 	services: ServiceRow_Serialize[],
-	/**  The Neon branch it runs on (`trestle up --neon-branch`), if any. */
+	/**  The Neon branch it runs on, if any. */
 	branch: BoundBranch | null,
 	/**
 	 *  Why its models don't work, if they don't: its Databricks profile can't mint tokens,
-	 *  say ([`crate::token_endpoint`]).
+	 *  say.
 	 */
 	modelsProblem: string | null,
 };
@@ -1072,7 +1068,7 @@ export type LogEntry = LogEntry_Serialize | LogEntry_Deserialize;
 
 /**  One line a container of an instance logged. */
 export type LogEntry_Deserialize = {
-	/**  The compose service (`postgres`), what the viewer filters on. */
+	/**  The compose service (`postgres`), what a viewer filters on. */
 	service: string,
 	/**  The container as Compose names it (`postgres-1`). */
 	container: string,
@@ -1083,7 +1079,7 @@ export type LogEntry_Deserialize = {
 
 /**  One line a container of an instance logged. */
 export type LogEntry_Serialize = {
-	/**  The compose service (`postgres`), what the viewer filters on. */
+	/**  The compose service (`postgres`), what a viewer filters on. */
 	service: string,
 	/**  The container as Compose names it (`postgres-1`). */
 	container: string,
@@ -1446,13 +1442,13 @@ export type QuitPolicy =
 /**  The ones started from the app in this session are stopped (data volumes kept). */
 "stop";
 
-/**  What matching Docker against the store found at launch ([`Runner::reconcile`]). */
+/**  What matching the engine against the store found ([`Host::reconcile`]). */
 export type ReconcileReport = {
 	/**  Running, and now recorded as wanted running. */
 	adopted: InstanceLabel[],
-	/**  Wanted running, but gone from Docker: now recorded as stopped. */
+	/**  Wanted running, but gone from the engine: now recorded as stopped. */
 	stale: InstanceLabel[],
-	/**  Instance projects in Docker the store doesn't know (left alone). */
+	/**  Instance projects in the engine the store doesn't know (left alone). */
 	orphans: string[],
 };
 
@@ -1591,9 +1587,9 @@ export type RoutesApplied_Serialize = {
 	needsCommit: boolean,
 };
 
-/**  Why starting or stopping failed. */
+/**  Why starting, stopping or asking about an instance failed. */
 export type RunError = 
-/**  Start runs the head revision; there is none yet. */
+/**  Start runs a revision; the environment has none yet. */
 { kind: "noRevision"; env: string } | 
 /**  Docker isn't there or the daemon isn't running. */
 { kind: "unavailable"; message: string } | 
@@ -1606,24 +1602,24 @@ export type RunError =
 /**  The revision runs on Neon (`needs`) and the instance is bound to no branch. */
 { kind: "needsBranch"; env: string; needs: string } | 
 /**
- *  Required secrets the plan declares are set nowhere (no variable, not in the
- *  process environment), so the stack wouldn't start.
+ *  Required secrets the plan declares are set nowhere (no variable, not in the process
+ *  environment), so the stack wouldn't start.
  */
 { kind: "missingSecrets"; names: string[] } | 
 /**  The Databricks CLI isn't there, or a call failed. */
 { kind: "databricks"; message: string } | { kind: "other"; message: string };
 
-/**  A declared secret nothing sets ([`Runner::missing_secrets`]). */
+/**  A declared secret nothing sets ([`Host::missing_secrets`]). */
 export type SecretNeed = SecretNeed_Serialize | SecretNeed_Deserialize;
 
-/**  A declared secret nothing sets ([`Runner::missing_secrets`]). */
+/**  A declared secret nothing sets ([`Host::missing_secrets`]). */
 export type SecretNeed_Deserialize = {
 	name: string,
 	/**  What it is for, as the module declares it. */
 	help?: string | null,
 };
 
-/**  A declared secret nothing sets ([`Runner::missing_secrets`]). */
+/**  A declared secret nothing sets ([`Host::missing_secrets`]). */
 export type SecretNeed_Serialize = {
 	name: string,
 	/**  What it is for, as the module declares it. */
@@ -1679,10 +1675,9 @@ export type ServiceRow = ServiceRow_Serialize | ServiceRow_Deserialize;
 export type ServiceRow_Deserialize = {
 	service: string,
 	/**
-	 *  The key the views address the service's module by ([`ServiceKeys`]: the API it
-	 *  serves, `unity-catalog`, else its module id), from the revision's plan. A
-	 *  service's name isn't its module's: Unity Catalog runs as `unitycatalog`. `None`
-	 *  for a container the plan doesn't list, such as a module's one-shot helper.
+	 *  The key the views address the service's module by ([`ModuleKeys`]), from the
+	 *  revision's plan. A service's name needn't be its module's. `None` for a container the
+	 *  plan doesn't list, such as a module's one-shot helper.
 	 */
 	module?: string | null,
 	/**  `running`, `exited`, `restarting`, … */
@@ -1692,8 +1687,8 @@ export type ServiceRow_Deserialize = {
 	/**  Docker's own status line (`Up 2 minutes (healthy)`). */
 	status: string,
 	/**
-	 *  The exit code, for an exited container: a one-shot job (certificates, a
-	 *  migration) exits 0 when it is done.
+	 *  The exit code, for an exited container: a one-shot job (certificates, a migration)
+	 *  exits 0 when it is done.
 	 */
 	exitCode: number,
 	/**  Published ports, `host→container`. */
@@ -1706,10 +1701,9 @@ export type ServiceRow_Deserialize = {
 export type ServiceRow_Serialize = {
 	service: string,
 	/**
-	 *  The key the views address the service's module by ([`ServiceKeys`]: the API it
-	 *  serves, `unity-catalog`, else its module id), from the revision's plan. A
-	 *  service's name isn't its module's: Unity Catalog runs as `unitycatalog`. `None`
-	 *  for a container the plan doesn't list, such as a module's one-shot helper.
+	 *  The key the views address the service's module by ([`ModuleKeys`]), from the
+	 *  revision's plan. A service's name needn't be its module's. `None` for a container the
+	 *  plan doesn't list, such as a module's one-shot helper.
 	 */
 	module: string | null,
 	/**  `running`, `exited`, `restarting`, … */
@@ -1719,8 +1713,8 @@ export type ServiceRow_Serialize = {
 	/**  Docker's own status line (`Up 2 minutes (healthy)`). */
 	status: string,
 	/**
-	 *  The exit code, for an exited container: a one-shot job (certificates, a
-	 *  migration) exits 0 when it is done.
+	 *  The exit code, for an exited container: a one-shot job (certificates, a migration)
+	 *  exits 0 when it is done.
 	 */
 	exitCode: number,
 	/**  Published ports, `host→container`. */
@@ -1994,24 +1988,24 @@ export type WorkspaceInfo = {
 	environments: number,
 };
 
-/**  A workspace's environments and their instances, for the Run view. */
+/**  A workspace's environments and their instances. */
 export type WorkspaceRun = WorkspaceRun_Serialize | WorkspaceRun_Deserialize;
 
-/**  A workspace's environments and their instances, for the Run view. */
+/**  A workspace's environments and their instances. */
 export type WorkspaceRun_Deserialize = {
 	environments: EnvironmentRun_Deserialize[],
 	/**
-	 *  Docker couldn't be asked (not installed, the daemon down): the instances'
+	 *  The engine couldn't be asked (Docker not installed, the daemon down): the instances'
 	 *  containers are unknown, not absent.
 	 */
 	engineProblem?: string | null,
 };
 
-/**  A workspace's environments and their instances, for the Run view. */
+/**  A workspace's environments and their instances. */
 export type WorkspaceRun_Serialize = {
 	environments: EnvironmentRun_Serialize[],
 	/**
-	 *  Docker couldn't be asked (not installed, the daemon down): the instances'
+	 *  The engine couldn't be asked (Docker not installed, the daemon down): the instances'
 	 *  containers are unknown, not absent.
 	 */
 	engineProblem: string | null,

@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use futures::future::{AbortHandle, Abortable};
+use olai_stack_runtime::KeychainProvider;
 use olai_stack_runtime::neon::NeonCli;
-use olai_stack_runtime::{DockerCli, KeychainProvider};
 use serde::{Deserialize, Serialize};
 use shell_core::databricks::{self, DatabricksProfile};
 use shell_core::directory::CurrentDirectory;
@@ -90,7 +90,7 @@ pub type Started = Mutex<BTreeSet<String>>;
 pub type ServiceWindows = Mutex<std::collections::BTreeMap<String, String>>;
 
 /// The runner, or why there is none (the shared state didn't open).
-pub type SharedRunner = Result<Arc<Runner<DockerCli>>, RunError>;
+pub type SharedRunner = Result<Arc<Runner>, RunError>;
 
 /// The current environment, if any.
 pub type Current = Mutex<Option<CurrentEnvironment>>;
@@ -143,7 +143,7 @@ fn remember(app: &AppHandle, instance: Option<String>) {
 /// functions of the Neon branch it runs on.
 async fn use_instance(
     app: &AppHandle,
-    runner: &Runner<DockerCli>,
+    runner: &Runner,
     directory: &CurrentDirectory,
     current: &Current,
     instance_id: &str,
@@ -648,11 +648,7 @@ pub fn close_embeds(app: &AppHandle) {
 }
 
 /// The instance's UI of `module`.
-fn service_ui(
-    runner: &Runner<DockerCli>,
-    instance: &str,
-    module: &str,
-) -> Result<ServiceUi, RunError> {
+fn service_ui(runner: &Runner, instance: &str, module: &str) -> Result<ServiceUi, RunError> {
     runner
         .service_uis(instance)?
         .into_iter()
@@ -714,7 +710,7 @@ fn ui_label(prefix: &str, instance: &str, module: &str) -> String {
 
 /// Close the service windows and embeds of instances that no longer run (after a
 /// stop, or a one-at-a-time start).
-async fn close_stopped_windows(app: &AppHandle, runner: &Runner<DockerCli>) {
+async fn close_stopped_windows(app: &AppHandle, runner: &Runner) {
     forget_stopped_engines(app, runner).await;
     let open: Vec<(String, String)> = {
         let state = app.state::<AppState>();
@@ -734,7 +730,7 @@ async fn close_stopped_windows(app: &AppHandle, runner: &Runner<DockerCli>) {
 
 /// Drop the query engines of instances that no longer run (one stopped, or the
 /// one-at-a-time switch stopped it).
-async fn forget_stopped_engines(app: &AppHandle, runner: &Runner<DockerCli>) {
+async fn forget_stopped_engines(app: &AppHandle, runner: &Runner) {
     let _ = runner.prune_endpoints().await;
     let mut stopped = BTreeSet::new();
     for id in app.state::<AppState>().query.instances() {

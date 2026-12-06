@@ -741,8 +741,8 @@ pub struct BranchRef {
 /// Where environment `env_id`'s agents live: the branch its instances are bound to, else
 /// the existing branch its target names (in its project, else the workspace's). A target
 /// that makes a new branch per Start has none to provision on yet.
-pub fn branch_of<E: olai_stack_runtime::ComposeEngine>(
-    runner: &crate::instances::Runner<E>,
+pub fn branch_of(
+    runner: &crate::instances::Runner,
     neon: &crate::neon::NeonEnvironments,
     target: Option<&crate::neon::NeonTarget>,
     env_id: &str,
