@@ -489,33 +489,30 @@ export type BodyMessageShape = unknown;
 export type BoundBranch = {
 	id: string,
 	name: string,
-	/**
-	 *  What it runs as functions for the instance, by the key the views address
-	 *  them by ([`ServiceKeys`]).
-	 */
+	/**  What it runs as functions for the instance, by their [`FunctionKeys`] key. */
 	functions: string[],
 };
 
-/**  Which branch an instance runs on. */
+/**  Which branch an instance runs on, as an environment's target stores it. */
 export type BranchChoice = BranchChoice_Serialize | BranchChoice_Deserialize;
 
-/**  Which branch an instance runs on. */
+/**  Which branch an instance runs on, as an environment's target stores it. */
 export type BranchChoice_Deserialize = 
 /**  An existing branch, by name or id. */
 { kind: "existing"; branch: string } | 
 /**
  *  A branch made for the instance from the workspace's parent, owned by trestle,
- *  expiring after `ttl_hours` (the CLI's `--neon-branch new --ttl`).
+ *  expiring after `ttl_hours` (else [`DEFAULT_TTL`]).
  */
 { kind: "new"; ttlHours?: number | null };
 
-/**  Which branch an instance runs on. */
+/**  Which branch an instance runs on, as an environment's target stores it. */
 export type BranchChoice_Serialize = 
 /**  An existing branch, by name or id. */
 { kind: "existing"; branch: string } | 
 /**
  *  A branch made for the instance from the workspace's parent, owned by trestle,
- *  expiring after `ttl_hours` (the CLI's `--neon-branch new --ttl`).
+ *  expiring after `ttl_hours` (else [`DEFAULT_TTL`]).
  */
 { kind: "new"; ttlHours: number | null };
 
@@ -1181,28 +1178,28 @@ export type ModelsInfo_Serialize = {
 	applied: UpstreamKnob | null,
 };
 
-/**  A branch of the project, as the app lists it. */
+/**  A branch of the project, as a front end lists it. */
 export type NeonBranch = NeonBranch_Serialize | NeonBranch_Deserialize;
 
-/**  A branch of the project, as the app lists it. */
+/**  A branch of the project, as a front end lists it. */
 export type NeonBranch_Deserialize = {
 	id: string,
 	name: string,
 	/**  The project's default branch (production). */
 	default: boolean,
-	/**  Created by trestle (the app or the CLI): only such a branch is reset or deleted. */
+	/**  Created by trestle (an app or the CLI): only such a branch is reset or deleted. */
 	owned: boolean,
 	/**  When it expires (RFC 3339), if it does. */
 	expiresAt?: string | null,
 };
 
-/**  A branch of the project, as the app lists it. */
+/**  A branch of the project, as a front end lists it. */
 export type NeonBranch_Serialize = {
 	id: string,
 	name: string,
 	/**  The project's default branch (production). */
 	default: boolean,
-	/**  Created by trestle (the app or the CLI): only such a branch is reset or deleted. */
+	/**  Created by trestle (an app or the CLI): only such a branch is reset or deleted. */
 	owned: boolean,
 	/**  When it expires (RFC 3339), if it does. */
 	expiresAt: string | null,
@@ -1278,14 +1275,11 @@ export type NeonGateway_Serialize = {
 	consoleUrl: string,
 };
 
-/**  What a revision needs of a Neon branch, as the Start dialog shows it. */
+/**  What a revision needs of a Neon branch, as a start dialog shows it. */
 export type NeonNeeds = {
 	/**  It can't start without a branch. */
 	needed: boolean,
-	/**
-	 *  The functions it runs on the branch, by the key the views address them by
-	 *  ([`ServiceKeys`]).
-	 */
+	/**  The functions it runs on the branch, by their [`FunctionKeys`] key. */
 	functions: string[],
 	/**  The databases it uses on the branch. */
 	databases: string[],
@@ -1293,7 +1287,7 @@ export type NeonNeeds = {
 	storage: boolean,
 };
 
-/**  A project of the account, as the target picker lists it. */
+/**  A project of the account, as a target picker lists it. */
 export type NeonProject = {
 	id: string,
 	name: string,
@@ -1303,13 +1297,13 @@ export type NeonProject = {
 
 /**
  *  Where an environment runs on Neon: a branch of a project (the workspace's when
- *  `project` is `None`). The environment's header picks it; Start binds it.
+ *  `project` is `None`).
  */
 export type NeonTarget = NeonTarget_Serialize | NeonTarget_Deserialize;
 
 /**
  *  Where an environment runs on Neon: a branch of a project (the workspace's when
- *  `project` is `None`). The environment's header picks it; Start binds it.
+ *  `project` is `None`).
  */
 export type NeonTarget_Deserialize = {
 	project?: string | null,
@@ -1318,7 +1312,7 @@ export type NeonTarget_Deserialize = {
 
 /**
  *  Where an environment runs on Neon: a branch of a project (the workspace's when
- *  `project` is `None`). The environment's header picks it; Start binds it.
+ *  `project` is `None`).
  */
 export type NeonTarget_Serialize = {
 	project: string | null,
@@ -1351,9 +1345,9 @@ export type ProfileProblem = {
 export type ProjectSource = 
 /**  `trestle ws set-neon`. */
 "workspace" | 
-/**  [`PROJECT_VAR`]. */
+/**  [`ProjectDefaults::env_var`]. */
 "env" | 
-/**  [`DEFAULT_PROJECT`]. */
+/**  [`ProjectDefaults::fallback`]. */
 "default" | 
 /**  The environment's own target. */
 "environment";

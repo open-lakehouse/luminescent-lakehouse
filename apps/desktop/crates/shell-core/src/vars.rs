@@ -703,7 +703,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::neon::tests::MemorySecrets;
+    use olai_stack_host::testing::MemorySecrets;
 
     fn fixture() -> (
         tempfile::TempDir,
@@ -720,7 +720,7 @@ mod tests {
     }
 
     fn keys(k: &MemorySecrets) -> BTreeMap<String, String> {
-        k.0.lock().unwrap().clone()
+        k.values.lock().unwrap().clone()
     }
 
     #[test]

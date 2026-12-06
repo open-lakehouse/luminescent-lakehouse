@@ -24,7 +24,7 @@ use shell_core::instances::{
 };
 use shell_core::neon::{
     BranchChoice, NeonBranch, NeonBranches, NeonEnvironments, NeonNeeds, NeonProject, NeonTarget,
-    PROJECT_VAR, list_projects,
+    list_projects, project_defaults,
 };
 use shell_core::settings::{QuitPolicy, Settings, SettingsFile};
 use shell_core::state::SharedState;
@@ -123,7 +123,7 @@ pub fn neon_for(store: &Result<Arc<SharedState>, shell_core::state::StateError>)
         state.store(),
         Arc::new(cli),
         Arc::new(KeychainProvider::new(KEYCHAIN_SERVICE)),
-        std::env::var(PROJECT_VAR).ok(),
+        project_defaults(),
     )))
 }
 
@@ -834,6 +834,7 @@ pub async fn neon_branches(
         .clone()?
         .branches(&workspace, project.as_deref())
         .await
+        .map_err(RunError::from)
 }
 
 /// Make a branch now (in `project`, else the workspace's, from its parent), owned by
@@ -852,6 +853,7 @@ pub async fn neon_create_branch(
         .clone()?
         .create_branch(&workspace, project.as_deref(), &name, ttl_hours)
         .await
+        .map_err(RunError::from)
 }
 
 /// Every project of the organizations the Neon CLI is signed in to: what an
@@ -862,6 +864,7 @@ pub async fn neon_projects() -> Result<Vec<NeonProject>, RunError> {
     tauri::async_runtime::spawn_blocking(|| list_projects(&HostSystem))
         .await
         .map_err(other)?
+        .map_err(RunError::from)
 }
 
 /// The Databricks CLI's profiles, for an environment's Models choice.
@@ -955,6 +958,7 @@ pub async fn models_neon_gateway(
         &seeded,
     )
     .await
+    .map_err(RunError::from)
 }
 
 /// How an agent on the laptop reaches the instance's MLflow AI Gateway (`None`
@@ -1070,7 +1074,11 @@ pub async fn neon_reset_branch(
     workspace: String,
     branch: String,
 ) -> Result<(), RunError> {
-    state.neon.clone()?.reset_branch(&workspace, &branch).await
+    Ok(state
+        .neon
+        .clone()?
+        .reset_branch(&workspace, &branch)
+        .await?)
 }
 
 #[cfg(test)]

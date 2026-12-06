@@ -32,6 +32,7 @@ use serde::Serialize;
 use crate::databricks;
 use crate::keys::ServiceKeys;
 use crate::models;
+use crate::neon;
 use crate::neon::{
     BoundBranch, NeonEnvironments, NeonNeeds, NeonTarget, SecretSink, binding_of, bound_branch,
 };
@@ -397,6 +398,25 @@ impl From<InstanceError> for RunError {
             InstanceError::MissingSecrets(names) => RunError::MissingSecrets { names },
             other => RunError::Other {
                 message: other.to_string(),
+            },
+        }
+    }
+}
+
+impl From<olai_stack_runtime::neon::NeonError> for RunError {
+    fn from(e: olai_stack_runtime::neon::NeonError) -> Self {
+        RunError::Neon {
+            message: e.to_string(),
+        }
+    }
+}
+
+impl From<neon::Error> for RunError {
+    fn from(e: neon::Error) -> Self {
+        match e {
+            neon::Error::State(e) => e.into(),
+            e => RunError::Neon {
+                message: e.to_string(),
             },
         }
     }
@@ -800,7 +820,16 @@ impl<E: ComposeEngine> Runner<E> {
             return Ok(Vec::new());
         };
         let keys = self.service_keys(&instance.environment, instance.revision)?;
-        self.neon()?.function_roots(&binding, &keys).await
+        Ok(self
+            .neon()?
+            .function_roots(&binding, &keys)
+            .await?
+            .into_iter()
+            .map(|r| ServiceRoot {
+                module_id: r.key,
+                url: r.url,
+            })
+            .collect())
     }
 
     /// Before branch `branch_id` goes: unbind the workspace's stopped instances on it.
@@ -844,7 +873,7 @@ impl<E: ComposeEngine> Runner<E> {
         if binding_of(&instance).is_none() {
             return Ok(());
         }
-        self.neon()?.unbind_instance(&instance).await
+        Ok(self.neon()?.unbind_instance(&instance).await?)
     }
 
     /// The instance's effective environment, as it launches (or launched) with it, secrets
@@ -1617,7 +1646,7 @@ mod tests {
 
     /// A keychain in memory that the runtime also resolves `keychain` secrets from.
     #[derive(Clone, Default)]
-    struct Keychain(Arc<crate::neon::tests::MemorySecrets>);
+    struct Keychain(Arc<olai_stack_host::testing::MemorySecrets>);
 
     impl olai_stack_runtime::SecretProvider for Keychain {
         fn name(&self) -> &str {
@@ -1629,7 +1658,7 @@ mod tests {
         ) -> std::result::Result<olai_stack_runtime::SecretValue, olai_stack_runtime::SecretError>
         {
             self.0
-                .0
+                .values
                 .lock()
                 .unwrap()
                 .get(key)
@@ -1696,8 +1725,15 @@ mod tests {
         let neon = Arc::new(NeonEnvironments::new(
             f.state.store(),
             fake.clone(),
-            Arc::new(crate::neon::tests::MemorySecrets::default()),
-            env_project.map(Into::into),
+            Arc::new(olai_stack_host::testing::MemorySecrets::default()),
+            crate::neon::ProjectDefaults {
+                env_var: None,
+                fallback: Some(
+                    env_project
+                        .unwrap_or(crate::neon::DEFAULT_PROJECT)
+                        .to_owned(),
+                ),
+            },
         ));
         let runner = Runner::with_engine(f.state.store(), f.engine.clone(), f.state.home())
             .with_neon(neon, SecretProviders::new());
@@ -1817,7 +1853,7 @@ mod tests {
         let key = secrets::secret_key(&id, var);
         keychain
             .0
-            .0
+            .values
             .lock()
             .unwrap()
             .insert(key.clone(), value.to_owned());
@@ -1848,7 +1884,7 @@ mod tests {
         assert!(!env.contains_key(secrets::UC_KEK_VAR), "{:?}", env.keys());
         let ring = launched_keyring(&f.engine);
         assert_eq!(ring.summary().versions, [1]);
-        let stored = keychain.0.0.lock().unwrap().clone();
+        let stored = keychain.0.values.lock().unwrap().clone();
         assert_eq!(stored.len(), 1, "{:?}", stored.keys());
         let json = stored.values().next().unwrap().clone();
         // The environment's vars hold the reference, where `trestle key` reads it; this
@@ -1885,7 +1921,7 @@ mod tests {
         f.runner.stop(&f.dev).await.unwrap();
         f.runner.start(&f.dev, false, None).await.unwrap();
         assert_eq!(launched_keyring(&f.engine), ring);
-        assert_eq!(keychain.0.0.lock().unwrap().len(), 1);
+        assert_eq!(keychain.0.values.lock().unwrap().len(), 1);
     }
 
     /// An environment whose server sealed under `UC_SERVER_KEK` (minted into this
@@ -1908,7 +1944,7 @@ mod tests {
         let expected = olai_stack_runtime::Keyring::import(OLD_KEK, Some("kek-1")).unwrap();
         assert_eq!(launched_keyring(&f.engine), expected);
         assert_eq!(launched_keyring(&f.engine).summary().aliases["kek-1"], 1);
-        assert_eq!(keychain.0.0.lock().unwrap().len(), 2);
+        assert_eq!(keychain.0.values.lock().unwrap().len(), 2);
         let local = f.state.store().local_vars(&id).unwrap();
         assert!(local.get(secrets::UC_KEK_VAR).is_some(), "{local:?}");
         // Once imported, the keyring is what Start uses, whatever the old key becomes.
@@ -1941,7 +1977,7 @@ mod tests {
                 Ok::<_, RunError>(())
             })
             .unwrap();
-        keychain.0.0.lock().unwrap().clear();
+        keychain.0.values.lock().unwrap().clear();
         let ups = f.engine.calls().len();
         let err = f.runner.start(&f.dev, false, None).await.unwrap_err();
         assert!(
@@ -1949,7 +1985,7 @@ mod tests {
             "{err}"
         );
         assert!(err.to_string().contains("trestle key rotate"), "{err}");
-        assert!(keychain.0.0.lock().unwrap().is_empty());
+        assert!(keychain.0.values.lock().unwrap().is_empty());
         assert!(
             !f.engine.calls()[ups..]
                 .iter()
@@ -1995,7 +2031,7 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.to_string().contains("trestle/issues/471"), "{err}");
-        assert!(keychain.0.0.lock().unwrap().is_empty());
+        assert!(keychain.0.values.lock().unwrap().is_empty());
         let vars = f.state.store().environment(&id).unwrap().vars;
         assert!(vars.get(UC_KEYRING_VAR).is_none());
     }
@@ -2019,7 +2055,7 @@ mod tests {
         f.state.commit(&f.dev).unwrap();
         f.runner.start(&f.dev, false, None).await.unwrap();
         assert!(!last_up(&f.engine).1.contains_key(secrets::UC_KEK_VAR));
-        assert!(keychain.0.0.lock().unwrap().is_empty());
+        assert!(keychain.0.values.lock().unwrap().is_empty());
     }
 
     /// An environment minted for before the store had local vars holds `UC_SERVER_KEK`'s
@@ -2082,7 +2118,7 @@ mod tests {
         assert_eq!(
             keychain
                 .0
-                .0
+                .values
                 .lock()
                 .unwrap()
                 .get(&secrets::secret_key(&id, secrets::MLFLOW_PASSPHRASE_VAR)),
@@ -2119,7 +2155,7 @@ mod tests {
                     Ok::<_, RunError>(())
                 })
                 .unwrap();
-            keychain.0.0.lock().unwrap().clear();
+            keychain.0.values.lock().unwrap().clear();
         };
         // The env file as trestle 0.0.21 rendered it.
         unset();
@@ -3112,7 +3148,10 @@ mod tests {
             f.state.store(),
             fake.clone(),
             keychain.0.clone(),
-            Some("p".into()),
+            crate::neon::ProjectDefaults {
+                env_var: None,
+                fallback: Some("p".into()),
+            },
         ));
         let runner = Runner::with_engine(f.state.store(), f.engine.clone(), f.state.home())
             .with_secrets(keychain.0.clone(), providers.clone())
@@ -3179,7 +3218,7 @@ mod tests {
         );
         let token = keychain
             .0
-            .0
+            .values
             .lock()
             .unwrap()
             .get(&credential.secret.key)
@@ -3212,7 +3251,7 @@ mod tests {
         assert!(
             keychain
                 .0
-                .0
+                .values
                 .lock()
                 .unwrap()
                 .get(&credential.secret.key)
@@ -3293,13 +3332,13 @@ mod tests {
         assert!(
             keychain
                 .0
-                .0
+                .values
                 .lock()
                 .unwrap()
                 .keys()
                 .all(|k| !k.starts_with("neon/")),
             "{:?}",
-            keychain.0.0.lock().unwrap().keys().collect::<Vec<_>>()
+            keychain.0.values.lock().unwrap().keys().collect::<Vec<_>>()
         );
     }
 
@@ -3508,7 +3547,7 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(var("TRESTLE_FAKE_KEYCHAIN")).unwrap())
                 .unwrap();
         let keychain = Keychain::default();
-        keychain.0.0.lock().unwrap().extend(secrets);
+        keychain.0.values.lock().unwrap().extend(secrets);
         let runner = Runner::with_engine(state.store(), FakeEngine::new(), state.home())
             .with_secrets(
                 keychain.0.clone(),
