@@ -2,7 +2,11 @@
 // the built handler (`dist/index.mjs`) the way Neon does, a fetch `Request` in
 // and a `Response` out.
 
-export const TOKENS = { UNITYCATALOG: "test-secret-unitycatalog", HEADWATERS: "test-secret-headwaters" };
+export const TOKENS = {
+  UNITYCATALOG: "test-secret-unitycatalog",
+  HEADWATERS: "test-secret-headwaters",
+  WORKGRAPH: "test-secret-workgraph",
+};
 
 export const BASE = "https://authz.example";
 
@@ -93,3 +97,31 @@ export function uc(principal, action, kind = "Table", name = "main.sales.orders"
 /** `uc` on the table `main.sales.orders` (or `table`). */
 export const ucTable = (principal, action, table = "main.sales.orders", context = {}) =>
   uc(principal, action, "Table", table, context);
+
+const FACTORY = { type: "Factory::Factory", id: "factory" };
+
+/**
+ * A factory request for `action` on the plan `plan` (or, `null`, on the
+ * factory itself), as workgraph asks it: the plan as an entity with its
+ * `drafters` and the factory as its parent, and `four_eyes` in the context
+ * when `fourEyes` says.
+ */
+export function factory(principal, action, plan = "plan-1", { drafters = [], fourEyes } = {}) {
+  const entities = [{ uid: FACTORY, attrs: {}, parents: [] }];
+  let resource = FACTORY;
+  if (plan !== null) {
+    resource = { type: "Factory::Plan", id: plan };
+    entities.unshift({
+      uid: resource,
+      attrs: { drafters: drafters.map((d) => ({ __entity: d })) },
+      parents: [FACTORY],
+    });
+  }
+  return {
+    principal,
+    action: { type: "Factory::Action", id: action },
+    resource,
+    context: fourEyes === undefined ? {} : { four_eyes: fourEyes },
+    entities,
+  };
+}

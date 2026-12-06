@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { execSync } from "node:child_process";
 import { test } from "node:test";
 
-import { BASE, TOKENS, load, post, ucTable, user } from "./support.mjs";
+import { BASE, TOKENS, factory, load, post, ucTable, user } from "./support.mjs";
 
 const { default: fn } = await load();
 
@@ -50,6 +50,14 @@ test("a caller may only ask about its own namespace's actions", async () => {
   // headwaters' secret, asking a Unity Catalog action.
   const cross = await post(fn, "/v1/authorize", ucTable(ADMIN, "GetTable"), TOKENS.HEADWATERS);
   assert.equal(cross.status, 403, cross.text);
+
+  // workgraph's secret asks about the factory only, and Unity Catalog's never does.
+  const workgraphAsksUc = await post(fn, "/v1/authorize", ucTable(ADMIN, "GetTable"), TOKENS.WORKGRAPH);
+  assert.equal(workgraphAsksUc.status, 403, workgraphAsksUc.text);
+  const ucAsksFactory = await post(fn, "/v1/authorize", factory(ADMIN, "read"), TOKENS.UNITYCATALOG);
+  assert.equal(ucAsksFactory.status, 403, ucAsksFactory.text);
+  const own = await post(fn, "/v1/authorize", factory(ADMIN, "read"), TOKENS.WORKGRAPH);
+  assert.equal(own.status, 200, own.text);
 
   // One foreign request refuses the whole batch.
   const batch = await post(fn, "/v1/authorize/batch", { requests: [ucTable(ADMIN, "GetTable"), foreign] });

@@ -1,5 +1,6 @@
 // The decision fixtures against the built PDP and the principals of seed.sql:
-// policies/tests/*.json and *.cases.mjs, and a sweep of every Unity Catalog
+// policies/tests/*.json and *.cases.mjs (unitycatalog's and the factory's),
+// and a sweep of every Unity Catalog
 // action of the composed schema for an admin, a user without a grant and a
 // banned admin. Then their coverage: every action has at least one allow and
 // one deny. Run via `just test authz`.

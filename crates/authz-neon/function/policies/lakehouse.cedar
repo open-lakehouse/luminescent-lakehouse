@@ -18,5 +18,14 @@ unless {
       UnityCatalog::Action::"GenerateTemporaryPathCredentials",
       UnityCatalog::Action::"GenerateTemporaryStagingTableCredentials",
       UnityCatalog::Action::"CreateStagingTable"
+    ] ||
+  action in
+    [
+      Factory::Action::"read",
+      Factory::Action::"draft",
+      Factory::Action::"submit",
+      Factory::Action::"approve",
+      Factory::Action::"operate",
+      Factory::Action::"administer"
     ]
 };
