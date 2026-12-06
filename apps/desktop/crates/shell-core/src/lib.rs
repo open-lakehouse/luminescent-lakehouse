@@ -15,7 +15,7 @@
 //! - [`secrets`]: `olai-stack-host`'s minted secrets and keyrings, which a start makes per
 //!   environment in the keychain.
 //! - [`models`]: an environment's Models choice (provider keys, a Databricks profile, the
-//!   Neon AI Gateway of its branch).
+//!   Neon AI Gateway of its branch), `olai-stack-host`'s, answering with the app's revisions.
 //! - [`gateway`]: a branch's Neon AI Gateway: its plan, region and credit problems, its models.
 //! - [`factory`]: the reference factory, an in-process service.
 //! - [`keys`]: the keys the views address services by (an API, else a module id).

@@ -208,7 +208,8 @@ export const commands = {
 	 *  The Neon AI Gateway of the environment's branch, for its Models choice: the branch
 	 *  an instance is bound to, else its target's (a branch still to be made reads as the
 	 *  one it would be made from). Its plan, region and credit problems, and the models it
-	 *  serves, listed with a credential revoked again at once (see `shell_core::gateway`).
+	 *  serves, listed with a credential revoked again at once (olai-stack-host's
+	 *  `Host::models_neon_gateway`).
 	 */
 	modelsNeonGateway: (environment: string) => typedError<NeonGateway_Serialize, RunError>(__TAURI_INVOKE("models_neon_gateway", { environment })),
 	/**
@@ -305,18 +306,16 @@ export const events = {
 
 /* Types */
 /**
- *  How an agent on the laptop (Claude Code, Codex) reaches a running instance's MLflow
- *  AI Gateway: what the MLflow tab's snippet is built from. It holds no credential:
- *  the gateway's route drops whatever a client sends, and calls the upstream with the
- *  environment's own.
+ *  How an agent on the laptop (Claude Code, Codex) reaches a running instance's MLflow AI
+ *  Gateway. It holds no credential: the gateway's route drops whatever a client sends, and
+ *  calls the upstream with the environment's own.
  */
 export type AgentConnect = AgentConnect_Serialize | AgentConnect_Deserialize;
 
 /**
- *  How an agent on the laptop (Claude Code, Codex) reaches a running instance's MLflow
- *  AI Gateway: what the MLflow tab's snippet is built from. It holds no credential:
- *  the gateway's route drops whatever a client sends, and calls the upstream with the
- *  environment's own.
+ *  How an agent on the laptop (Claude Code, Codex) reaches a running instance's MLflow AI
+ *  Gateway. It holds no credential: the gateway's route drops whatever a client sends, and
+ *  calls the upstream with the environment's own.
  */
 export type AgentConnect_Deserialize = {
 	/**  The plan's `MLFLOW_AI_GATEWAY_URL`, from the host: `http://localhost:<port>/ai-gateway`. */
@@ -332,10 +331,9 @@ export type AgentConnect_Deserialize = {
 };
 
 /**
- *  How an agent on the laptop (Claude Code, Codex) reaches a running instance's MLflow
- *  AI Gateway: what the MLflow tab's snippet is built from. It holds no credential:
- *  the gateway's route drops whatever a client sends, and calls the upstream with the
- *  environment's own.
+ *  How an agent on the laptop (Claude Code, Codex) reaches a running instance's MLflow AI
+ *  Gateway. It holds no credential: the gateway's route drops whatever a client sends, and
+ *  calls the upstream with the environment's own.
  */
 export type AgentConnect_Serialize = {
 	/**  The plan's `MLFLOW_AI_GATEWAY_URL`, from the host: `http://localhost:<port>/ai-gateway`. */
@@ -1141,10 +1139,10 @@ export type ModelsChoice =
 /**  The Neon AI Gateway of the environment's branch. */
 { kind: "neonAiGateway" };
 
-/**  An environment's Models, as the Start dialog and its settings show them. */
+/**  An environment's Models, as a front end shows them. */
 export type ModelsInfo = ModelsInfo_Serialize | ModelsInfo_Deserialize;
 
-/**  An environment's Models, as the Start dialog and its settings show them. */
+/**  An environment's Models, as a front end shows them. */
 export type ModelsInfo_Deserialize = {
 	/**  What its variables and knobs say: a profile when it names one, else keys. */
 	choice: ModelsChoice,
@@ -1159,7 +1157,7 @@ export type ModelsInfo_Deserialize = {
 	applied?: UpstreamKnob | null,
 };
 
-/**  An environment's Models, as the Start dialog and its settings show them. */
+/**  An environment's Models, as a front end shows them. */
 export type ModelsInfo_Serialize = {
 	/**  What its variables and knobs say: a profile when it names one, else keys. */
 	choice: ModelsChoice,

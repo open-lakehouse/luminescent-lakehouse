@@ -30,14 +30,14 @@ use olai_stack_runtime::neon::NeonBinding;
 use olai_stack_runtime::{
     ComposeEngine, DockerCli, EnvProvider, KeychainProvider, LogOptions, SecretProviders,
 };
-use olai_stack_state::{InstanceId, Store, VarValue};
+use olai_stack_state::{InstanceId, Store};
 use olai_stack_topology::projection::plan_result_for_manifest;
 use serde::Serialize;
 
-use crate::databricks;
+pub use olai_stack_host::models::AgentConnect;
+
 use crate::keys::ServiceKeys;
-use crate::models;
-use crate::neon::{NeonEnvironments, NeonNeeds, NeonTarget, SecretSink, binding_of};
+use crate::neon::{NeonEnvironments, NeonNeeds, NeonTarget, SecretSink};
 use crate::token_endpoint::TokenEndpoints;
 use crate::vars;
 
@@ -62,39 +62,6 @@ pub struct ServiceUi {
     /// On the instance's own host name, `http://<host label>.localhost:<port>/<base>/`,
     /// so two instances' cookies stay apart (cookies ignore ports).
     pub url: String,
-}
-
-/// How an agent on the laptop (Claude Code, Codex) reaches a running instance's MLflow
-/// AI Gateway: what the MLflow tab's snippet is built from. It holds no credential:
-/// the gateway's route drops whatever a client sends, and calls the upstream with the
-/// environment's own.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-#[serde(rename_all = "camelCase")]
-pub struct AgentConnect {
-    /// The plan's `MLFLOW_AI_GATEWAY_URL`, from the host: `http://localhost:<port>/ai-gateway`.
-    pub gateway_url: String,
-    /// The gateway's endpoints, by the model id clients ask for (`claude-opus-5-5`).
-    pub models: Vec<String>,
-    /// Its upstream: `keys`, `databricks` or `neon`.
-    pub upstream: String,
-    /// The Databricks profile its calls run as, under `databricks`.
-    pub profile: Option<String>,
-    /// The Neon branch whose gateway it calls, under `neon`.
-    pub branch: Option<String>,
-}
-
-/// The client environment trestle renders into an instance's tree for callers on the host.
-const CLIENT_HOST_ENV: &str = "client/host.env";
-/// The variable in it naming MLflow's AI Gateway.
-const MLFLOW_AI_GATEWAY_URL_VAR: &str = "MLFLOW_AI_GATEWAY_URL";
-
-/// `name`'s value in a dotenv file's `text`.
-fn dotenv_value(text: &str, name: &str) -> Option<String> {
-    text.lines().find_map(|line| {
-        let (key, value) = line.trim().split_once('=')?;
-        (key.trim() == name).then(|| value.trim().trim_matches('"').to_owned())
-    })
 }
 
 /// `name` as one DNS label: lowercase letters, digits and dashes.
@@ -445,67 +412,25 @@ impl Runner {
     /// How an agent on the laptop reaches the instance's MLflow AI Gateway, once its
     /// tree is rendered (`None` without MLflow): the snippet on the MLflow tab.
     pub fn connect_agent(&self, instance_id: &str) -> Result<Option<AgentConnect>> {
-        let instance = self
-            .host
-            .store()
-            .instance(&InstanceId(instance_id.to_owned()))?;
-        let file = self
-            .host
-            .instances()
-            .dir(&instance.id)
-            .join(CLIENT_HOST_ENV);
-        let Some(gateway_url) = std::fs::read_to_string(file)
-            .ok()
-            .and_then(|text| dotenv_value(&text, MLFLOW_AI_GATEWAY_URL_VAR))
-            .filter(|url| !url.is_empty())
-        else {
-            return Ok(None);
-        };
-        let (plan, _) = self
-            .host
-            .revision_plan(&instance.environment.0, instance.revision)?;
-        let Some(mlflow) = plan
-            .bindings
-            .get(&olai_stack_topology::ModuleId(models::MLFLOW.to_owned()))
-        else {
-            return Ok(None);
-        };
-        let upstream = mlflow
-            .knobs
-            .get(models::UPSTREAM_KNOB)
-            .unwrap_or("keys")
-            .to_owned();
-        // The seed names each endpoint after the model id, without Databricks' prefix.
-        let models = models::model_ids(mlflow.knobs.get(models::MLFLOW_MODELS_KNOB).unwrap_or(""))
-            .into_iter()
-            .map(|id| {
-                id.strip_prefix("databricks-")
-                    .map(str::to_owned)
-                    .unwrap_or(id)
-            })
-            .collect();
-        let env = self.host.store().environment(&instance.environment)?;
-        let workspace = self.host.store().workspace_by_id(&env.workspace)?;
-        let profile = [&env.vars, &workspace.vars].iter().find_map(|vars| {
-            match vars.get(databricks::PROFILE_VAR) {
-                Some(VarValue::Literal(p)) if !p.trim().is_empty() => Some(p.trim().to_owned()),
-                _ => None,
-            }
-        });
-        Ok(Some(AgentConnect {
-            gateway_url: gateway_url.trim_end_matches('/').to_owned(),
-            models,
-            profile: (upstream == "databricks").then_some(profile).flatten(),
-            branch: (upstream == "neon")
-                .then(|| binding_of(&instance).map(|b| b.branch_name))
-                .flatten(),
-            upstream,
-        }))
+        self.host.connect_agent(instance_id)
+    }
+
+    /// The Neon AI Gateway of the environment's branch, for its Models choice: the branch an
+    /// instance is bound to, else `target`'s (see `Host::models_neon_gateway`).
+    pub async fn models_neon_gateway(
+        &self,
+        env_id: &str,
+        target: Option<&NeonTarget>,
+        models: &dyn crate::gateway::ModelsApi,
+    ) -> Result<crate::gateway::NeonGateway> {
+        self.host.models_neon_gateway(env_id, target, models).await
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::databricks;
+    use crate::neon::binding_of;
     use olai_stack_runtime::{FakeCall, FakeEngine, Health};
     use olai_stack_topology::manifest::EnvManifest;
 
@@ -1571,17 +1496,6 @@ mod tests {
             })
             .collect();
         println!("{}", serde_json::to_string_pretty(&out).unwrap());
-    }
-
-    #[test]
-    fn dotenv_values_read_as_trestle_renders_them() {
-        let text = "# Client environment\nMLFLOW_AI_GATEWAY_URL=http://localhost:9080/ai-gateway\nX=\"y\"\n";
-        assert_eq!(
-            dotenv_value(text, "MLFLOW_AI_GATEWAY_URL").as_deref(),
-            Some("http://localhost:9080/ai-gateway")
-        );
-        assert_eq!(dotenv_value(text, "X").as_deref(), Some("y"));
-        assert_eq!(dotenv_value(text, "MLFLOW"), None);
     }
 
     /// Every file under `dir`.

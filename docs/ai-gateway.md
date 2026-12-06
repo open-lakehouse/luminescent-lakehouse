@@ -18,6 +18,13 @@ Neon AI Gateway option and connect-an-agent snippets (#169) are built;
 they differ from this design. The Neon path isn't verified live yet: the
 organization has no AI Gateway credits (#194).
 
+The generic part now lives in trestle's `olai-stack-host` (`models`, slice 4 of
+trestle#511): the choice and its commit rule, the branch's gateway lookup, each
+upstream's availability check, and what the connect-an-agent snippets are built
+from. shell-core keeps a thin wrapper that answers with its own revision type.
+`trestle env models <ws>/<env> --upstream keys|databricks|neon` sets the same
+choice from the CLI.
+
 The first design, merged in #102, assumed a Databricks service principal. The
 Agent app (#150) ran into the problem with that right away. People have
 Databricks CLI profiles, not service principals or Anthropic keys, and the demo
@@ -135,8 +142,9 @@ is to push the token instead. The desktop re-mints before expiry and updates
 MLflow's `databricks` secret over `/api/3.0/mlflow/gateway`, which is the call
 the hand-made demo setup used.
 
-**From the CLI.** `trestle up` has no process that outlives it, so the CLI
-doesn't serve the endpoint. A CLI user can set `DATABRICKS_TOKEN` from
+**From the CLI.** `trestle env models <ws>/<env> --upstream databricks
+--profile <name>` chooses the profile. `trestle up` has no process that outlives
+it, so the CLI doesn't serve the endpoint. A CLI user can set `DATABRICKS_TOKEN` from
 `databricks auth token`, and it works until it expires.
 
 ### Neon AI Gateway

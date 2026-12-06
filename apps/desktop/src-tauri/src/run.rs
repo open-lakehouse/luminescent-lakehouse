@@ -17,7 +17,7 @@ use olai_stack_runtime::neon::NeonCli;
 use serde::{Deserialize, Serialize};
 use shell_core::databricks::{self, DatabricksProfile};
 use shell_core::directory::CurrentDirectory;
-use shell_core::gateway::{HttpModels, NeonGateway, ProjectInfo};
+use shell_core::gateway::{HttpModels, NeonGateway};
 use shell_core::instances::{
     AgentConnect, CurrentEnvironment, InstanceChange, InstanceStatus, KEYCHAIN_SERVICE, LogEntry,
     ReconcileReport, RunError, Runner, SecretNeeds, ServiceUi, WorkspaceRun,
@@ -876,7 +876,8 @@ pub async fn databricks_profiles() -> Result<Vec<DatabricksProfile>, RunError> {
 /// The Neon AI Gateway of the environment's branch, for its Models choice: the branch
 /// an instance is bound to, else its target's (a branch still to be made reads as the
 /// one it would be made from). Its plan, region and credit problems, and the models it
-/// serves, listed with a credential revoked again at once (see `shell_core::gateway`).
+/// serves, listed with a credential revoked again at once (olai-stack-host's
+/// `Host::models_neon_gateway`).
 #[tauri::command]
 #[specta::specta]
 pub async fn models_neon_gateway(
@@ -885,76 +886,10 @@ pub async fn models_neon_gateway(
     environment: String,
 ) -> Result<NeonGateway, RunError> {
     let runner = state.runner.clone()?;
-    let neon = state.neon.clone()?;
-    let workspace = runner.workspace_of(&environment)?;
-    let (project, branch) = match runner.branch_binding(&environment)? {
-        Some(binding) => (Some(binding.project_id), binding.branch),
-        None => {
-            let target = settings
-                .get()
-                .neon_targets
-                .get(&environment)
-                .cloned()
-                .ok_or_else(|| RunError::Neon {
-                    message: "the environment has no Neon branch: pick one first".into(),
-                })?;
-            let branch = match target.branch {
-                BranchChoice::Existing { branch } => branch,
-                BranchChoice::New { .. } => {
-                    let branches = neon.branches(&workspace, target.project.as_deref()).await?;
-                    branches
-                        .parent
-                        .filter(|_| target.project.is_none())
-                        .or_else(|| {
-                            branches
-                                .branches
-                                .iter()
-                                .find(|b| b.default)
-                                .map(|b| b.id.clone())
-                        })
-                        .ok_or_else(|| RunError::Neon {
-                            message: "the project has no default branch".into(),
-                        })?
-                }
-            };
-            (target.project, branch)
-        }
-    };
-    let project_id = match &project {
-        Some(p) => p.clone(),
-        None => neon.project(&workspace)?.0,
-    };
-    // The plan and region checks are a courtesy: without them, the gateway still says.
-    let info = tauri::async_runtime::spawn_blocking(move || {
-        shell_core::neon::project_info(&HostSystem, &project_id)
-    })
-    .await
-    .map_err(other)?
-    .unwrap_or_else(|e| {
-        eprintln!("the Neon project's plan and region: {e}");
-        ProjectInfo::default()
-    });
-    let seeded = state
-        .store
-        .clone()
-        .map_err(|e| RunError::Other {
-            message: e.to_string(),
-        })?
-        .neon_seeded_models(&environment)
-        .map_err(|e| RunError::Other {
-            message: e.to_string(),
-        })?;
-    neon.gateway(
-        &workspace,
-        project.as_deref(),
-        &branch,
-        &info,
-        &HttpModels::default(),
-        &format!("trestle-models-{environment}"),
-        &seeded,
-    )
-    .await
-    .map_err(RunError::from)
+    let target = settings.get().neon_targets.get(&environment).cloned();
+    runner
+        .models_neon_gateway(&environment, target.as_ref(), &HttpModels::default())
+        .await
 }
 
 /// How an agent on the laptop reaches the instance's MLflow AI Gateway (`None`
