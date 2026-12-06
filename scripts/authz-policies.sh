@@ -21,12 +21,15 @@ src=crates/authz-neon/function/policies
 # mangrove's `UnityCatalog` namespace comes in four fragments: its entities, the
 # actions of its API (generated, one per RPC), of its Delta API and of its
 # storage proxy.
-# The addon merges same-namespace fragments.
+# The addon merges same-namespace fragments. The factory's `Factory` namespace
+# comes from factory-core, a member of this workspace, next to the actions it
+# names.
 FRAGMENTS=(
     "olai-uc-server:cedar/UnityCatalog.cedarschema:UnityCatalog.cedarschema"
     "olai-uc-server:cedar/DeltaApi.cedarschema:UnityCatalogDelta.cedarschema"
     "olai-uc-server:cedar/StorageProxy.cedarschema:UnityCatalogStorageProxy.cedarschema"
     "olai-uc-handlers:src/codegen/authz.cedarschema:UnityCatalogActions.cedarschema"
+    "factory-core:cedar/Factory.cedarschema:Factory.cedarschema"
 )
 
 # A package's directory in a local mangrove checkout, when MANGROVE_ROOT is set.

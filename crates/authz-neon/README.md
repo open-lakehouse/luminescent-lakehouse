@@ -57,6 +57,7 @@ unzipped), measured 2026-11-21.
   | `AUTHZ_TOKEN_UNITYCATALOG` | `UnityCatalog` |
   | `AUTHZ_TOKEN_HEADWATERS` | `Headwaters` |
   | `AUTHZ_TOKEN_OPENSHARING` | `OpenSharing` |
+  | `AUTHZ_TOKEN_WORKGRAPH` | `Factory` |
 
 - **Users:** from Neon Auth's `neon_auth."user"`. A Console "Make admin" or a
   ban counts from the next request.
@@ -77,13 +78,24 @@ least-privilege login role in `authz_reader` (#26) changes nothing else.
 `function/policies/` holds the lakehouse's policies:
 
 - `lakehouse.cedar`: `admin`. A Neon Auth admin may do anything except receive
-  Unity Catalog's storage credentials, which take an EXTERNAL USE grant.
+  Unity Catalog's storage credentials, which take an EXTERNAL USE grant, and
+  anything in the factory, which its groups alone decide.
 - `unitycatalog.cedar`: what each Unity Catalog privilege allows for each
   operation, following Databricks ([docs/auth.md](../../docs/auth.md#unity-catalog)).
+- `factory.cedar`: what the factory's `authz` groups grant, the `workgraph`
+  function's grant map (`workgraph_mcp::auth::REFERENCE`) as policies:
+  `factory-operators` everything; `factory-planners` read, draft and submit;
+  `factory-executors` read, draft and operate; `factory-reviewers` read and
+  draft; `factory-approvers` approve, for a person who also holds one of those
+  roles. A service account never approves, and with `four_eyes` in the
+  request's context (workgraph's `FACTORY_FOUR_EYES`) nobody approves a plan
+  among whose `drafters` they are.
 - `tests/*.cases.mjs`: the decision fixtures. `fixtures.test.mjs` adds a sweep
   of every Unity Catalog action.
 
-Each upstream owns its schema fragment. `scripts/authz-policies.sh` stages each
+Each upstream owns its schema fragment, and so does the factory: its `Factory`
+namespace is factory-core's `cedar/Factory.cedarschema`, next to the
+`authz::Action` it mirrors, staged like the others. `scripts/authz-policies.sh` stages each
 fragment into `dist/policies/` from the source cargo resolved for the pinned
 rev, so a pin bump brings its fragment along. Today that is mangrove's
 `UnityCatalog` namespace, in four fragments:

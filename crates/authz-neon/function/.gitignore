@@ -4,3 +4,5 @@ policies/UnityCatalog.cedarschema
 policies/UnityCatalogDelta.cedarschema
 policies/UnityCatalogActions.cedarschema
 policies/UnityCatalogStorageProxy.cedarschema
+# Staged from factory-core (crates/factory-core/cedar/), never committed.
+policies/Factory.cedarschema

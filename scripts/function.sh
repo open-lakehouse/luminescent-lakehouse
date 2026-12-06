@@ -79,8 +79,9 @@ authz)
     DATABASE=neondb
     # One per calling service (docs/deployment.md, "Secrets"), each the
     # caller's own: headwaters doesn't ask authz yet, so the manifest lists
-    # only unitycatalog's. opensharing gets its own once a release ships it.
-    SECRETS="AUTHZ_TOKEN_UNITYCATALOG@unitycatalog AUTHZ_TOKEN_HEADWATERS@headwaters"
+    # only unitycatalog's and workgraph's. opensharing gets its own once a
+    # release ships it.
+    SECRETS="AUTHZ_TOKEN_UNITYCATALOG@unitycatalog AUTHZ_TOKEN_HEADWATERS@headwaters AUTHZ_TOKEN_WORKGRAPH@workgraph"
     # The fixture principals, groups and grants (and a stand-in neon_auth).
     SEED=crates/authz-neon/function/seed.sql
     # The policies and the upstream schema fragments.

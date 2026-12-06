@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS neon_auth.account (
 DELETE FROM authz.grants
 WHERE subject_id LIKE 'aaaaaaaa-%' OR subject_id LIKE 'bbbbbbbb-%' OR subject_id LIKE 'cccccccc-%';
 DELETE FROM authz.memberships WHERE group_id::text LIKE 'cccccccc-%';
+DELETE FROM authz.memberships WHERE principal_id LIKE 'aaaaaaaa-%' OR principal_id LIKE 'bbbbbbbb-%';
 DELETE FROM authz.groups WHERE id::text LIKE 'cccccccc-%';
 DELETE FROM authz.service_accounts WHERE id::text LIKE 'bbbbbbbb-%';
 DELETE FROM neon_auth."user" WHERE id::text LIKE 'aaaaaaaa-%';
@@ -82,13 +83,30 @@ INSERT INTO neon_auth."user" (id, email, "emailVerified", role, banned, "banExpi
     -- An admin with EXTERNAL_USE_SCHEMA on main.sales.
     ('aaaaaaaa-0000-0000-0000-000000000011', 'admin-vendor@example.com', true, 'admin', false, NULL),
     -- READ_FILES on landing, without EXTERNAL_USE_LOCATION.
-    ('aaaaaaaa-0000-0000-0000-000000000012', 'files-reader@example.com', true, 'user', false, NULL);
+    ('aaaaaaaa-0000-0000-0000-000000000012', 'files-reader@example.com', true, 'user', false, NULL),
+    -- The factory's (policies/factory.cedar), by their `factory-*` groups below.
+    ('aaaaaaaa-0000-0000-0000-000000000020', 'operator@example.com', true, 'user', false, NULL),
+    ('aaaaaaaa-0000-0000-0000-000000000021', 'planner@example.com', true, 'user', false, NULL),
+    -- A planner who approves.
+    ('aaaaaaaa-0000-0000-0000-000000000022', 'approver@example.com', true, 'user', false, NULL),
+    -- In factory-approvers, holding no role.
+    ('aaaaaaaa-0000-0000-0000-000000000023', 'roleless-approver@example.com', true, 'user', false, NULL),
+    ('aaaaaaaa-0000-0000-0000-000000000024', 'executor@example.com', true, 'user', false, NULL),
+    ('aaaaaaaa-0000-0000-0000-000000000025', 'reviewer@example.com', true, 'user', false, NULL),
+    -- A banned operator.
+    ('aaaaaaaa-0000-0000-0000-000000000026', 'banned-operator@example.com', true, 'user', true, NULL),
+    -- An operator who approves.
+    ('aaaaaaaa-0000-0000-0000-000000000027', 'operator-approver@example.com', true, 'user', false, NULL);
 
 INSERT INTO authz.service_accounts (id, name, disabled_at) VALUES
     -- Usage and SELECT on main; READ_FILES and EXTERNAL_USE_LOCATION on landing.
     ('bbbbbbbb-0000-0000-0000-000000000001', 'fixture-ingest', NULL),
     -- The same grants on main, disabled.
-    ('bbbbbbbb-0000-0000-0000-000000000002', 'fixture-disabled', now());
+    ('bbbbbbbb-0000-0000-0000-000000000002', 'fixture-disabled', now()),
+    -- An agent in factory-operators and factory-approvers.
+    ('bbbbbbbb-0000-0000-0000-000000000020', 'fixture-factory-operator', NULL),
+    -- An agent in factory-planners.
+    ('bbbbbbbb-0000-0000-0000-000000000021', 'fixture-factory-planner', NULL);
 
 INSERT INTO authz.groups (id, name) VALUES
     ('cccccccc-0000-0000-0000-000000000001', 'fixture-analysts'),
@@ -97,6 +115,35 @@ INSERT INTO authz.groups (id, name) VALUES
 INSERT INTO authz.memberships (group_id, principal_type, principal_id) VALUES
     ('cccccccc-0000-0000-0000-000000000001', 'user', 'aaaaaaaa-0000-0000-0000-000000000003'),
     ('cccccccc-0000-0000-0000-000000000002', 'group', 'cccccccc-0000-0000-0000-000000000001');
+
+-- The factory's groups, by name: `luminescent-migrate workgraph` may have
+-- created them already, under other ids.
+INSERT INTO authz.groups (id, name) VALUES
+    ('cccccccc-0000-0000-0000-000000000020', 'factory-operators'),
+    ('cccccccc-0000-0000-0000-000000000021', 'factory-planners'),
+    ('cccccccc-0000-0000-0000-000000000022', 'factory-executors'),
+    ('cccccccc-0000-0000-0000-000000000023', 'factory-reviewers'),
+    ('cccccccc-0000-0000-0000-000000000024', 'factory-approvers')
+ON CONFLICT (name) DO NOTHING;
+
+INSERT INTO authz.memberships (group_id, principal_type, principal_id)
+SELECT g.id, m.principal_type, m.principal_id
+FROM (VALUES
+    ('factory-operators', 'user', 'aaaaaaaa-0000-0000-0000-000000000020'),
+    ('factory-planners', 'user', 'aaaaaaaa-0000-0000-0000-000000000021'),
+    ('factory-planners', 'user', 'aaaaaaaa-0000-0000-0000-000000000022'),
+    ('factory-approvers', 'user', 'aaaaaaaa-0000-0000-0000-000000000022'),
+    ('factory-approvers', 'user', 'aaaaaaaa-0000-0000-0000-000000000023'),
+    ('factory-executors', 'user', 'aaaaaaaa-0000-0000-0000-000000000024'),
+    ('factory-reviewers', 'user', 'aaaaaaaa-0000-0000-0000-000000000025'),
+    ('factory-operators', 'user', 'aaaaaaaa-0000-0000-0000-000000000026'),
+    ('factory-operators', 'user', 'aaaaaaaa-0000-0000-0000-000000000027'),
+    ('factory-approvers', 'user', 'aaaaaaaa-0000-0000-0000-000000000027'),
+    ('factory-operators', 'service_account', 'bbbbbbbb-0000-0000-0000-000000000020'),
+    ('factory-approvers', 'service_account', 'bbbbbbbb-0000-0000-0000-000000000020'),
+    ('factory-planners', 'service_account', 'bbbbbbbb-0000-0000-0000-000000000021')
+) AS m (group_name, principal_type, principal_id)
+JOIN authz.groups g ON g.name = m.group_name;
 
 -- The privileges are the grants API's (unitycatalog.grants.v1), plus OWNER.
 INSERT INTO authz.grants (subject_type, subject_id, privilege, object_type, object_id) VALUES

@@ -10,7 +10,8 @@
 //! - users come from Neon Auth (`neon_auth."user"`);
 //! - the policies are olai-pdp's built-in `Lakehouse` schema and baseline,
 //!   then the function's `policies/` (the lakehouse's own and the services'
-//!   staged schema fragments).
+//!   staged schema fragments: mangrove's `UnityCatalog`, factory-core's
+//!   `Factory`).
 //!
 //! The Neon Function's handler (`function/index.ts`) calls [`start`] once,
 //! forwards every fetch `Request` through [`handle`], and calls [`shutdown`] on
@@ -34,6 +35,7 @@ const CALLERS: &[(&str, &str)] = &[
     ("HEADWATERS", "Headwaters"),
     ("OPENSHARING", "OpenSharing"),
     ("UNITYCATALOG", "UnityCatalog"),
+    ("WORKGRAPH", "Factory"),
 ];
 
 /// The router, `None` before [`start`] and after [`shutdown`].
