@@ -30,6 +30,7 @@ interface NativeResponse {
 }
 
 interface Addon {
+  logTo(sink: (level: number, line: string) => void): void;
   start(policiesDir: string): Promise<void>;
   handle(request: NativeRequest): Promise<NativeResponse>;
   shutdown(): Promise<void>;
@@ -37,6 +38,13 @@ interface Addon {
 }
 
 const addon = createRequire(import.meta.url)("./native/authz.node") as Addon;
+
+// Neon Functions log only `console.*`, not what native code writes to
+// stdout/stderr, so the addon hands each tracing event here: its level
+// (0 error … 4 trace) and one JSON line (`RUST_LOG`, `LOG_FORMAT`; crates/neon-log).
+const CONSOLE = ["error", "warn", "info", "debug", "debug"] as const;
+addon.logTo((level, line) => console[CONSOLE[level] ?? "log"](line));
+
 const POLICIES = fileURLToPath(new URL("./policies", import.meta.url));
 
 // Statuses the fetch `Response` constructor rejects a body for.

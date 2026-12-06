@@ -125,3 +125,37 @@ export function factory(principal, action, plan = "plan-1", { drafters = [], fou
     entities,
   };
 }
+
+/**
+ * Record the addon's tracing as the handler writes it to `console`, which is
+ * all Neon Functions log (crates/neon-log): one JSON object per event, with its
+ * `level`, `target`, `message` and fields, plus the console `method` it went
+ * to. `find(match)` waits for the first record `match` accepts: the addon's
+ * events reach JS through a threadsafe function, so on a later tick.
+ */
+export function consoleRecords() {
+  const records = [];
+  for (const method of ["error", "warn", "info", "debug"]) {
+    const original = console[method];
+    console[method] = (line, ...rest) => {
+      try {
+        records.push({ method, ...JSON.parse(line) });
+      } catch {
+        // Not one of the addon's records.
+      }
+      return original.call(console, line, ...rest);
+    };
+  }
+  return {
+    records,
+    async find(match, timeoutMs = 5000) {
+      const deadline = Date.now() + timeoutMs;
+      for (;;) {
+        const record = records.find(match);
+        if (record) return record;
+        if (Date.now() > deadline) throw new Error(`no matching record among ${records.length}`);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    },
+  };
+}

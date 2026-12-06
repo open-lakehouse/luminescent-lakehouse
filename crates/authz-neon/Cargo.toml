@@ -30,7 +30,8 @@ napi = { version = "3.5", default-features = false, features = ["napi9", "async"
 napi-derive = "3.5"
 tower = { version = "0.5", features = ["util"] }
 tracing = { workspace = true }
-tracing-subscriber = { workspace = true }
+# Its tracing, written to the function's console (crates/neon-log).
+neon-log = { path = "../neon-log" }
 
 [build-dependencies]
 napi-build = "2.1"

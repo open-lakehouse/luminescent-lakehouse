@@ -72,7 +72,16 @@ const DEFAULT_POOL_SIZE: u32 = 5;
 static ROUTER: Mutex<Option<Router>> = Mutex::new(None);
 /// The factory behind it, for [`seed_demo`].
 static FACTORY: Mutex<Option<Arc<Factory>>> = Mutex::new(None);
-static TRACING: OnceLock<()> = OnceLock::new();
+/// The tracing filter unless `RUST_LOG` sets one (`neon-log`).
+const LOG_FILTER: &str = "workgraph_mcp=info,workgraph_neon=info,factory_core=info";
+
+/// Write the addon's tracing to `sink`, `(level, line) => void`, which the
+/// handler points at `console` (Neon Functions log nothing else). Called once
+/// at load, before [`start`]; until then events go to stderr.
+#[napi]
+pub fn log_to(sink: neon_log::Sink) {
+    neon_log::init(Some(sink), LOG_FILTER);
+}
 
 /// Response bodies being streamed, by id. A body is taken out (`None`) while
 /// a chunk is read and put back after, unless [`cancel_stream`] removed the
@@ -166,11 +175,7 @@ fn env(name: &str) -> Option<String> {
 /// Migrations are never applied here. Idempotent.
 #[napi]
 pub async fn start() -> napi::Result<()> {
-    TRACING.get_or_init(|| {
-        let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-            .unwrap_or_else(|_| "workgraph_mcp=info,workgraph_neon=info".into());
-        let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
-    });
+    neon_log::init(None, LOG_FILTER);
     if ROUTER.lock().map_err(to_napi)?.is_some() {
         return Ok(());
     }

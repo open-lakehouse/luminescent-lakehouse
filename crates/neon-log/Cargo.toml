@@ -1,0 +1,22 @@
+[package]
+name = "neon-log"
+version = "0.0.0"
+description = "The Neon addons' tracing subscriber: each event to the function's console, which Neon Functions log"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+# Linked into the `-neon` addons (crates/*-neon), never published.
+publish = false
+
+[lib]
+# The `napi_*` symbols only resolve inside Node, so a test binary linking napi
+# can't run; the addons' `node --test` suites cover it end to end.
+test = false
+doctest = false
+
+[dependencies]
+# `napi4` is the threadsafe functions' floor (headwaters-neon builds on it).
+napi = { version = "3", default-features = false, features = ["napi4"] }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["json"] }
