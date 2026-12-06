@@ -91,7 +91,8 @@ authz)
 workgraph)
     CRATE=workgraph-neon
     LIB=libworkgraph_neon
-    # 6.4 MiB zipped at opt-level 3 with olai-auth, under Neon's 10 MiB.
+    # 6.8 MiB zipped at opt-level 3 with olai-auth and its PDP client, under
+    # Neon's 10 MiB (2026-12-06).
     PROFILE=release-neon
     NODE=workgraph.node
     # In its own `workgraph` database (olai-store's tables are unqualified),
@@ -103,8 +104,9 @@ workgraph)
     # The desktop's interim apps token, never on a route, until the desktop
     # signs in to Neon Auth (optional: release.ts's OPTIONAL_SECRETS). The
     # roles and who holds them ship with the function: groups in `authz`
-    # (docs/factory/workgraph-mcp.md, "Hosted").
-    SECRETS="FACTORY_MCP_APP_TOKENS"
+    # (docs/factory/workgraph-mcp.md, "Hosted"). AUTHZ_TOKEN_WORKGRAPH is its
+    # caller secret for the branch's `authz`, the same value on both.
+    SECRETS="FACTORY_MCP_APP_TOKENS AUTHZ_TOKEN_WORKGRAPH"
     # Two isolates on one database, the callers, both protocol versions.
     TESTS='node --test smoke.test.mjs'
     ;;

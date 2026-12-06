@@ -448,9 +448,13 @@ unitycatalog needs `UC_SERVER_KEK`, its key-encryption key, and
 [its README](../crates/unitycatalog-neon/README.md#secrets). Where it vends
 storage keys, it also needs `NEON_API_KEY` (next).
 workgraph authenticates its callers with the branch's Neon Auth and
-`authz`'s API keys, and needs no secret: it ships its roles, a role per
-`authz` group, the same on every branch, and its deploy step
-(`luminescent-migrate workgraph`) creates the groups. A grant is a
+`authz`'s API keys, and ships its roles, a role per `authz` group, the same
+on every branch, and its deploy step (`luminescent-migrate workgraph`)
+creates the groups. It needs `AUTHZ_TOKEN_WORKGRAPH`, its caller secret for
+the branch's `authz` (below), which then decides what each caller may do
+(`FACTORY_AUTHZ`, `log` by default, says whether a refusal is enforced, and
+`FACTORY_FOUR_EYES` turns on the four-eyes rule); without it, the roles'
+actions decide. A grant is a
 membership, which a child branch inherits; a caller in no group is a 403.
 `FACTORY_MCP_APP_TOKENS`, the desktop's apps token, is optional and interim,
 until the desktop signs in to Neon Auth (#27); it never goes on a gateway or
@@ -523,16 +527,18 @@ mints at once. Keys already vended stay valid until their TTL runs out
 ([auth.md](auth.md#credential-vending-on-neon)).
 
 authz, the Cedar policy decision point, takes one secret per service that asks
-it, `AUTHZ_TOKEN_<SERVICE>`; today only Unity Catalog asks, with
-`AUTHZ_TOKEN_UNITYCATALOG` (headwaters has `AUTHZ_TOKEN_HEADWATERS` reserved,
-and opensharing gets its own once a release ships it). The manifest
+it, `AUTHZ_TOKEN_<SERVICE>`; today Unity Catalog asks, with
+`AUTHZ_TOKEN_UNITYCATALOG`, and workgraph, with `AUTHZ_TOKEN_WORKGRAPH`
+(headwaters has `AUTHZ_TOKEN_HEADWATERS` reserved, and opensharing gets its
+own once a release ships it). The manifest
 lists a caller's token under authz only while the release ships that caller and
 it uses the token (`NAME@fn` in scripts/function.sh), so a deployment needs no
 `optional_secrets` for them. Generate each one with `openssl rand -base64 32`.
 Set it on the `authz` function, and the same value, under the same name, on
 that service's function: Unity Catalog reads `AUTHZ_TOKEN_UNITYCATALOG` as
 `policy.token` of its `authorizer` policy, and refuses to start (503) without
-it. A caller may only ask about its own Cedar namespace. A service
+it. workgraph reads `AUTHZ_TOKEN_WORKGRAPH`, and without it falls back to its
+roles' actions (and logs that). A caller may only ask about its own Cedar namespace. A service
 without a token gets a 401 from authz, so it denies everything. Set the token
 on a branch before turning on that service's authorization there. See
 [the README](../crates/authz-neon/README.md#api). For Unity Catalog, whose
@@ -546,6 +552,9 @@ bunx neon functions deploy authz --branch <branch> \
 bunx neon functions deploy unitycatalog --branch <branch> \
   --src crates/unitycatalog-neon/function/dist --no-bundle --env AUTHZ_TOKEN_UNITYCATALOG="$token"
 ```
+
+workgraph's the same way, with `AUTHZ_TOKEN_WORKGRAPH` on `authz` and
+`workgraph` (`just build workgraph`).
 
 opensharing will need its own
 (`SHARING_SERVER_CONFIG_YAML`, `SHARING_PROVIDER_TOKEN`, its KEKs); set them on

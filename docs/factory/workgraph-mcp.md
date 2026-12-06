@@ -358,7 +358,7 @@ side by side, so nothing lives in one:
 Optional environment: `FACTORY_CONTROL_ROOM_URL` (the control room results
 link to), `FACTORY_REGISTRY_YAML` (what `list_repos` and `list_profiles`
 read), `WORKGRAPH_NEON_DATABASE`, `WORKGRAPH_NEON_POOL_SIZE`. The zip is
-about 6.4 MiB of Neon's 10, olai-auth and plan review's view included
+about 6.8 MiB of Neon's 10, olai-auth and plan review's view included
 ([its README](../../crates/workgraph-neon/README.md)).
 
 The reconciler and the control room keep running where they run today. They

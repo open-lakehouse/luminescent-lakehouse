@@ -15,7 +15,8 @@ resource, the web app's session tokens, and API keys
 `authz` takes a token per calling service.
 The `authz` function decides what each caller may do in Unity Catalog
 ([Unity Catalog](#unity-catalog)), including who gets storage keys
-([Credential vending on Neon](#credential-vending-on-neon)). headwaters
+([Credential vending on Neon](#credential-vending-on-neon)), and in the
+factory's work graph ([The factory](#the-factory)). headwaters
 authenticates its callers but doesn't ask `authz` yet: any authenticated
 caller may read and write its lineage.
 
@@ -185,6 +186,25 @@ just admin staging grant add user:<id> OWNER UnityCatalog::Catalog main
 and stores the canonical one. It refuses an unknown privilege or securable on a
 `UnityCatalog::` object, and an id that isn't its full name. Grants are keyed by
 full name; Unity Catalog re-keys them when it renames a securable.
+
+### The factory
+
+The `workgraph` function asks `authz` (as caller `WORKGRAPH`, with
+`AUTHZ_TOKEN_WORKGRAPH`) whether a Neon Auth user or a service account may
+do one of the factory's actions (read, draft, submit, approve, operate,
+administer) on a plan: the `Factory` namespace, whose schema is
+factory-core's (`crates/factory-core/cedar/Factory.cedarschema`). The
+policies, `crates/authz-neon/function/policies/factory.cedar`, grant by the
+`factory-*` groups (the function's README has [the table](../crates/workgraph-neon/README.md#groups)):
+operators everything, planners read, draft and submit, executors read, draft
+and operate, reviewers read and draft, and approvers `approve` on top of a
+role. A service account never approves. A Neon Auth admin holds nothing in
+the factory that the groups don't grant. With `FACTORY_FOUR_EYES` set on
+`workgraph`, nobody approves a plan they drafted.
+
+In this release a refusal is logged, not enforced (`FACTORY_AUTHZ=log`, the
+`workgraph` function's default). Without `AUTHZ_TOKEN_WORKGRAPH`, the
+groups' roles decide, as they did before.
 
 ### Credential vending on Neon
 

@@ -455,8 +455,13 @@ seam, `authorize(caller, action, plan)`:
   drafted is a Cedar policy, not a seam change: the plan's resource carries
   its drafters (the principals of its draft revisions' provenance), and
   `factory.cedar` holds a `forbid` on `approve` when the principal is among
-  them, off by default and switched on per deployment. The grant map can't
-  express it, so it starts with K1.
+  them, off by default and switched on per deployment: the request's
+  context carries `four_eyes` where the `workgraph` function's
+  `FACTORY_FOUR_EYES` is set. The grant map can't express it, so it starts
+  with K1. Provenance doesn't yet say which writes drafted (an approval's
+  revision is the approver's too), so the drafters are every person among
+  the plan's revision authors, and the rule errs toward refusing until it
+  does.
 - **Agents never approve.** A `service-account:` principal holding `approve`
   is refused when the config loads, as an apps principal that's a service
   account is today, and a service account in an app group gets nothing from
