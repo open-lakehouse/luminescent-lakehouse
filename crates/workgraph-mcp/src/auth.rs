@@ -53,6 +53,7 @@ use factory_core::authz::{Action, ActionSet};
 use factory_core::tool::Caller;
 use sha2::{Digest, Sha256};
 
+use crate::authz::EntityRef;
 use crate::policy::ToolPolicy;
 
 /// What a token allows.
@@ -81,6 +82,10 @@ pub struct Grant {
     /// ([`ActionSet::agent`]: never `approve`), and [`Grant::apps`] adds
     /// `approve`, which only a person's grant can carry.
     pub actions: ActionSet,
+    /// The caller as the policy decision point knows it, from its
+    /// [`Identity`]: with one, and a PDP configured, the PDP decides instead
+    /// of `actions` ([`crate::authz`]). A token's grant has none.
+    pub entity: Option<EntityRef>,
 }
 
 impl Grant {

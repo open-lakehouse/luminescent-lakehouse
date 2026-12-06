@@ -34,6 +34,7 @@ use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 
 use super::{Authenticate, Identity, Principal, Rejection};
+use crate::authz::EntityRef;
 
 /// The connections the identity pool keeps open at most. Each request looks up
 /// at most one user or API key, and the answers are cached for seconds.
@@ -162,17 +163,25 @@ impl OlaiAuth {
     /// names it.
     // The same `Rejection` `Authenticate` answers with, built once per refusal.
     #[allow(clippy::result_large_err)]
-    async fn authenticate(&self, req: &Parts) -> Result<(Subject, Principal), Rejection> {
+    async fn authenticate(
+        &self,
+        req: &Parts,
+    ) -> Result<(Subject, Principal, EntityRef), Rejection> {
         match self
             .authenticator
             .authenticate_request(&req.headers, &req.extensions)
             .await
         {
             Ok(principal) => Ok(match principal.kind {
-                OlaiKind::User { sub, .. } => (Subject::user(&sub), Principal::user(sub)),
+                OlaiKind::User { sub, .. } => (
+                    Subject::user(&sub),
+                    Principal::user(sub.clone()),
+                    EntityRef::user(sub),
+                ),
                 OlaiKind::ServiceAccount { id, name } => (
-                    Subject::service_account(id),
+                    Subject::service_account(id.clone()),
                     Principal::service_account(name),
+                    EntityRef::service_account(id),
                 ),
             }),
             Err(error) => {
@@ -195,9 +204,13 @@ impl Authenticate for OlaiAuth {
     }
 
     async fn identity(&self, req: &Parts, groups: bool) -> Result<Identity, Rejection> {
-        let (subject, principal) = self.authenticate(req).await?;
+        let (subject, principal, entity) = self.authenticate(req).await?;
         let Some(store) = self.groups.as_ref().filter(|_| groups) else {
-            return Ok(principal.into());
+            return Ok(Identity {
+                principal,
+                groups: Vec::new(),
+                entity: Some(entity),
+            });
         };
         let groups = store.groups(&subject).await.map_err(|error| {
             tracing::warn!(%error, "group memberships unavailable");
@@ -206,6 +219,7 @@ impl Authenticate for OlaiAuth {
         Ok(Identity {
             principal,
             groups: groups.into_iter().map(|g| g.name).collect(),
+            entity: Some(entity),
         })
     }
 }
@@ -279,6 +293,9 @@ mod tests {
             auth.principal(&parts(Some(LIVE))).await.unwrap(),
             Principal::service_account("planner")
         );
+        // The PDP knows the account by its id, the map by its name.
+        let identity = auth.identity(&parts(Some(LIVE)), false).await.unwrap();
+        assert_eq!(identity.entity, Some(EntityRef::service_account("a1")));
         let wrong = format!("{}0", &LIVE[..LIVE.len() - 1]);
         for bad in [
             None,

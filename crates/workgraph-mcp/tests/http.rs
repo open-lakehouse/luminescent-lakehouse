@@ -2,7 +2,7 @@
 //! over Streamable HTTP behind bearer tokens, and driven by rmcp's client,
 //! as an agent (and the desktop's side channel) would.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use factory_core::authz::{Action, ActionSet, AuthzMode};
@@ -20,6 +20,7 @@ use rmcp::service::{RoleClient, RunningService};
 use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
 use serde_json::{Value, json};
+use workgraph_mcp::authz::{Ask, Decide, EntityRef};
 use workgraph_mcp::{Grant, Tokens, ToolPolicy, UI_EXTENSION, WorkgraphMcp, http};
 
 // An extension that adds a tool for the model and one for an MCP App.
@@ -108,6 +109,16 @@ async fn serve_with(control_room: Option<&str>) -> Served {
 
 /// The demo, checking each tool's action in `mode`.
 async fn serve_authz(control_room: Option<&str>, mode: AuthzMode) -> Served {
+    serve_full(control_room, mode, None).await
+}
+
+/// The demo, checking each tool's action in `mode`, with `pdp` (and whether
+/// to ask for four eyes) deciding for the callers it knows.
+async fn serve_full(
+    control_room: Option<&str>,
+    mode: AuthzMode,
+    pdp: Option<(Arc<dyn Decide>, bool)>,
+) -> Served {
     // The example registry, so an approved plan's sessions can be placed.
     let builder = FactoryBuilder::new().extension(Audit);
     let backend = Arc::new(olai::in_memory(&builder.schema().unwrap()));
@@ -121,6 +132,9 @@ async fn serve_authz(control_room: Option<&str>, mode: AuthzMode) -> Served {
     let run = factory.runs(&root).await.unwrap().remove(0);
     let tokens = Tokens::new();
     let mut server = WorkgraphMcp::new(factory.clone()).unwrap().with_authz(mode);
+    if let Some((pdp, four_eyes)) = pdp {
+        server = server.with_pdp(pdp, four_eyes);
+    }
     if let Some(url) = control_room {
         server = server.with_control_room(url);
     }
@@ -1651,4 +1665,194 @@ async fn the_hosted_router_serves_both_protocol_versions_without_sessions() {
             .await
             .contains(&"approve_revision".to_owned())
     );
+}
+
+// A policy decision point behind `authorize`.
+
+/// What a fake PDP was asked: principal id, action, plan, drafters, four eyes.
+type Asked = (String, Action, Option<String>, Vec<String>, bool);
+
+/// A PDP that allows what `rule` says and records every question.
+struct FakePdp {
+    rule: fn(&Ask<'_>) -> Result<bool, String>,
+    asked: Mutex<Vec<Asked>>,
+}
+
+impl FakePdp {
+    fn new(rule: fn(&Ask<'_>) -> Result<bool, String>) -> Arc<Self> {
+        Arc::new(Self {
+            rule,
+            asked: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn asked(&self) -> Vec<Asked> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+#[async_trait]
+impl Decide for FakePdp {
+    async fn decide(&self, ask: &Ask<'_>) -> Result<bool, String> {
+        self.asked.lock().unwrap().push((
+            ask.principal.id.clone(),
+            ask.action,
+            ask.plan.map(str::to_owned),
+            ask.drafters.to_vec(),
+            ask.four_eyes,
+        ));
+        (self.rule)(ask)
+    }
+}
+
+/// A token's grant for `actor`, the PDP's `principal`: as olai-auth's
+/// callers arrive.
+fn known(actor: &str, principal: EntityRef, actions: ActionSet) -> Grant {
+    let mut grant = Grant::new(actor, ToolPolicy::all()).actions(actions);
+    grant.entity = Some(principal);
+    grant
+}
+
+#[tokio::test]
+async fn the_pdp_decides_for_the_callers_it_knows() {
+    // Readers may read, whatever their grant's actions say.
+    let pdp = FakePdp::new(|ask| Ok(ask.action == Action::Read));
+    let served = serve_full(None, AuthzMode::Enforce, Some((pdp.clone(), false))).await;
+    let root = served.root.as_str();
+
+    // The grant map would let this caller do anything; the PDP lets it read.
+    let everything = served
+        .tokens
+        .mint(known("user:u1", EntityRef::user("u1"), ActionSet::all()));
+    let client = connect(&served, &everything, false).await;
+    call(&client, "plan_read", json!({ "root": root })).await;
+    let err = call_err(
+        &client,
+        "annotate",
+        json!({ "root": root, "node": root, "kind": "note", "text": "hi" }),
+    )
+    .await;
+    assert!(err.contains("user:u1 may not draft"), "{err}");
+
+    // The grant map would refuse this one; the PDP lets it read.
+    let nothing = served.tokens.mint(known(
+        "service-account:bot",
+        EntityRef::service_account("b1"),
+        ActionSet::NONE,
+    ));
+    let client = connect(&served, &nothing, false).await;
+    call(&client, "plan_read", json!({ "root": root })).await;
+
+    let asked = pdp.asked();
+    assert_eq!(
+        asked[0],
+        (
+            "u1".into(),
+            Action::Read,
+            Some(served.root.clone()),
+            vec![],
+            false
+        )
+    );
+    assert_eq!(asked[1].1, Action::Draft);
+    assert_eq!(asked[2].0, "b1");
+
+    // A token's grant names no PDP principal: its actions decide, unasked.
+    let reader = served
+        .tokens
+        .mint(Grant::new("reader", ToolPolicy::all()).actions(ActionSet::of([Action::Read])));
+    let client = connect(&served, &reader, false).await;
+    call(&client, "plan_read", json!({ "root": root })).await;
+    let err = call_err(
+        &client,
+        "annotate",
+        json!({ "root": root, "node": root, "kind": "note", "text": "hi" }),
+    )
+    .await;
+    assert!(err.contains("reader may not draft"), "{err}");
+    assert_eq!(pdp.asked().len(), 3);
+}
+
+#[tokio::test]
+async fn a_pdp_refusal_is_only_logged_in_log_mode() {
+    let pdp = FakePdp::new(|_| Ok(false));
+    let served = serve_full(None, AuthzMode::Log, Some((pdp.clone(), false))).await;
+    let token = served
+        .tokens
+        .mint(known("user:u1", EntityRef::user("u1"), ActionSet::NONE));
+    let client = connect(&served, &token, false).await;
+    call(&client, "plan_read", json!({ "root": served.root })).await;
+    assert_eq!(pdp.asked().len(), 1);
+}
+
+#[tokio::test]
+async fn a_pdp_that_fails_is_a_deny() {
+    let pdp = FakePdp::new(|_| Err("policy decision point unreachable".into()));
+    let served = serve_full(None, AuthzMode::Enforce, Some((pdp, false))).await;
+    let token = served
+        .tokens
+        .mint(known("user:u1", EntityRef::user("u1"), ActionSet::all()));
+    let client = connect(&served, &token, false).await;
+    let err = call_err(&client, "plan_read", json!({ "root": served.root })).await;
+    assert!(err.contains("may not read"), "{err}");
+}
+
+#[tokio::test]
+async fn four_eyes_sends_the_plans_drafters_with_approve() {
+    for four_eyes in [true, false] {
+        let pdp = FakePdp::new(|ask| Ok(!ask.drafters.contains(&ask.principal.id)));
+        let served = serve_full(None, AuthzMode::Enforce, Some((pdp.clone(), four_eyes))).await;
+        let root = served.root.clone();
+
+        // u2 drafts an item; u1 and u2 may approve, as their grants say.
+        let drafter = served
+            .tokens
+            .mint(known("user:u2", EntityRef::user("u2"), ActionSet::all()).apps());
+        let drafter = connect(&served, &drafter, true).await;
+        call(
+            &drafter,
+            "add_item",
+            json!({ "parent": root, "kind": "Task", "title": "Greet" }),
+        )
+        .await;
+        let revision = call(&drafter, "plan_read", json!({ "root": root })).await["revision"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let args = json!({ "root": root, "revision": revision });
+
+        if four_eyes {
+            let err = call_err(&drafter, "approve_revision", args.clone()).await;
+            assert!(err.contains("user:u2 may not approve"), "{err}");
+        }
+        let approver = served
+            .tokens
+            .mint(known("user:u1", EntityRef::user("u1"), ActionSet::all()).apps());
+        let approver = connect(&served, &approver, true).await;
+        let done = call(&approver, "approve_revision", args).await;
+        assert_eq!(done["status"], "approved");
+
+        let approvals: Vec<Asked> = pdp
+            .asked()
+            .into_iter()
+            .filter(|a| a.1 == Action::Approve)
+            .collect();
+        let last = approvals.last().unwrap();
+        assert_eq!(last.0, "u1");
+        assert_eq!(last.4, four_eyes);
+        if four_eyes {
+            assert_eq!(approvals.len(), 2);
+            assert_eq!(last.3, ["u2"]);
+        } else {
+            assert_eq!(approvals.len(), 1);
+            assert!(last.3.is_empty(), "no drafters without four eyes");
+        }
+        // Only approve carries them.
+        assert!(
+            pdp.asked()
+                .iter()
+                .filter(|a| a.1 != Action::Approve)
+                .all(|a| a.3.is_empty() && !a.4)
+        );
+    }
 }

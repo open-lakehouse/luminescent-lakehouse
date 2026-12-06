@@ -16,7 +16,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::http::request::Parts;
-use factory_core::authz::{self, AuthzMode};
+use factory_core::authz::{self, Action, AuthzMode};
 use factory_core::tool::{
     Client, MCP_APP_MIME_TYPE, ToolCall, ToolOutput, ToolSpec, UiResource, Visibility,
 };
@@ -32,6 +32,7 @@ use rmcp::{ErrorData as McpError, RoleServer, ServerHandler};
 use serde_json::{Value, json};
 
 use crate::auth::Grant;
+use crate::authz::{Ask, Decide, EntityRef, drafters};
 use crate::{review, tools};
 
 /// The MCP Apps extension id, as clients declare it in their capabilities.
@@ -75,6 +76,11 @@ pub struct WorkgraphMcp {
     /// What a call outside the caller's actions does
     /// ([`factory_core::authz`]): logged by default.
     authz: AuthzMode,
+    /// The policy decision point that decides for callers it knows
+    /// ([`crate::authz`]), instead of their grant's actions.
+    pdp: Option<Arc<dyn Decide>>,
+    /// Ask the PDP for the four-eyes rule on `approve`.
+    four_eyes: bool,
 }
 
 impl std::fmt::Debug for WorkgraphMcp {
@@ -113,6 +119,8 @@ impl WorkgraphMcp {
             fixed: None,
             control_room: None,
             authz: AuthzMode::default(),
+            pdp: None,
+            four_eyes: false,
         })
     }
 
@@ -139,6 +147,56 @@ impl WorkgraphMcp {
     pub fn with_authz(mut self, mode: AuthzMode) -> Self {
         self.authz = mode;
         self
+    }
+
+    /// Ask `pdp` what a caller may do, for every caller whose grant names
+    /// its PDP principal ([`Grant::entity`]); the others keep their grant's
+    /// actions. With `four_eyes`, an `approve` carries the plan's drafters
+    /// and asks for the four-eyes rule. The tool policy is checked first
+    /// either way, and [`with_authz`](Self::with_authz) still says what a
+    /// refusal does.
+    #[must_use]
+    pub fn with_pdp(mut self, pdp: Arc<dyn Decide>, four_eyes: bool) -> Self {
+        self.pdp = Some(pdp);
+        self.four_eyes = four_eyes;
+        self
+    }
+
+    /// Whether `principal` (`actor`) may do `action` on `plan`, as `pdp`
+    /// answers. A PDP that fails to answer is a deny.
+    async fn ask(
+        &self,
+        pdp: &dyn Decide,
+        principal: &EntityRef,
+        actor: &str,
+        action: Action,
+        plan: Option<&str>,
+    ) -> bool {
+        let four_eyes = self.four_eyes && action == Action::Approve && plan.is_some();
+        let drafters = match plan.filter(|_| four_eyes) {
+            Some(root) => match self.factory.revisions(root).await {
+                Ok(revisions) => drafters(revisions.iter().map(|r| r.provenance.actor.as_str())),
+                Err(err) => {
+                    tracing::warn!(actor, root, %err, "the plan's drafters are unknown; refusing");
+                    return false;
+                }
+            },
+            None => Vec::new(),
+        };
+        let ask = Ask {
+            principal,
+            action,
+            plan,
+            drafters: &drafters,
+            four_eyes,
+        };
+        match pdp.decide(&ask).await {
+            Ok(allowed) => allowed,
+            Err(error) => {
+                tracing::warn!(actor, %action, %error, "the policy decision point failed; refusing");
+                false
+            }
+        }
     }
 
     pub fn factory(&self) -> &Arc<Factory> {
@@ -346,9 +404,18 @@ impl ServerHandler for WorkgraphMcp {
             .get("root")
             .and_then(Value::as_str)
             .or(caller.root.as_deref());
-        if let Err(err) =
-            authz::authorize(&caller.actor, caller.actions, spec.action, plan, self.authz)
-        {
+        // The PDP decides for the callers it knows; the grant's actions for
+        // the others (a token's grant), and where there is no PDP.
+        let decided = match (&self.pdp, &grant.entity) {
+            (Some(pdp), Some(principal)) if self.authz != AuthzMode::Off => {
+                let allowed = self
+                    .ask(pdp.as_ref(), principal, &caller.actor, spec.action, plan)
+                    .await;
+                authz::decide(&caller.actor, spec.action, plan, allowed, self.authz)
+            }
+            _ => authz::authorize(&caller.actor, caller.actions, spec.action, plan, self.authz),
+        };
+        if let Err(err) = decided {
             return tool_error(err).map(Into::into);
         }
         let client = Client {

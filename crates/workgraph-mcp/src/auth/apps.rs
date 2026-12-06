@@ -145,7 +145,13 @@ impl Authenticate for AppsProxy {
             tracing::warn!(%principal, %error, "reading the caller's groups");
             Rejection::unavailable("the caller's groups couldn't be read")
         })?;
-        Ok(Identity { principal, groups })
+        // A Databricks App's callers aren't the PDP's principals: the grant
+        // map decides.
+        Ok(Identity {
+            principal,
+            groups,
+            entity: None,
+        })
     }
 }
 
