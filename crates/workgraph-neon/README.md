@@ -27,8 +27,8 @@ the branch's Neon Auth and signs the users' tokens. `function/fixtures/isolate.m
 handler in a process of its own behind a loopback HTTP server, so two of them
 share nothing but the database.
 
-The zip is 6.4 MiB of Neon's 10 MiB (2026-11-22, `release-neon`; 14.5 MiB
-unzipped), with olai-auth (its JWKS client) and plan review's view
+The zip is 6.8 MiB of Neon's 10 MiB (2026-12-06, `release-neon`; 15.3 MiB
+unzipped), with olai-auth (its JWKS and PDP clients) and plan review's view
 (`assets/plan-review.html`, 2.4 MB) included.
 
 ## Its own database
@@ -97,6 +97,16 @@ members.
 A person needs a role group and, to approve, `factory-approvers`. Being only
 in `factory-approvers` grants nothing, and a service account in it gets
 nothing from it: agents never approve.
+
+With `AUTHZ_TOKEN_WORKGRAPH` set (and `AUTHZ_URL`, which the release sets to
+the branch's `authz`), the `authz` function decides what each Neon Auth user
+and service account may do, with the same groups:
+[`factory.cedar`](../authz-neon/function/policies/factory.cedar) is this
+table's actions as Cedar policies. The roles still decide which tools a
+caller sees, and `GET /roles`. A refusal is logged, not enforced, unless
+`FACTORY_AUTHZ=enforce` (`log` is the default for this release). With
+`FACTORY_FOUR_EYES=true`, nobody approves a plan they drafted. The desktop's
+apps token isn't a principal `authz` knows, so its grant's actions decide.
 
 ```bash
 # Their Neon Auth user id: `id` in neon_auth."user", e.g.

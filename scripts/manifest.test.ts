@@ -194,7 +194,7 @@ describe("buildManifest", () => {
 
   test("this release's secrets name no function it doesn't ship (scripts/function.sh)", () => {
     const m = buildManifest(thisReleaseInput());
-    expect(m.functions.authz?.secrets).toEqual(["AUTHZ_TOKEN_UNITYCATALOG"]);
+    expect(m.functions.authz?.secrets).toEqual(["AUTHZ_TOKEN_UNITYCATALOG", "AUTHZ_TOKEN_WORKGRAPH"]);
     for (const f of Object.values(m.functions)) {
       for (const secret of f.secrets) expect(secret).not.toContain("@");
     }
@@ -352,9 +352,11 @@ describe("buildManifest", () => {
     }
     expect(m.functions.unitycatalog?.optionalSecrets).toEqual({ NEON_API_KEY: "credential vending" });
     expect(REQUIRES.unitycatalog).toEqual(["authz"]);
-    // workgraph's grants ship with it (authz groups): only the interim apps
-    // token is a secret, and it's optional.
-    expect(m.functions.workgraph?.secrets).toEqual(["FACTORY_MCP_APP_TOKENS"]);
+    // workgraph's grants ship with it (authz groups): its secrets are its
+    // caller secret for authz, the same as authz's, and the interim apps
+    // token, which is optional.
+    expect(m.functions.workgraph?.secrets).toEqual(["FACTORY_MCP_APP_TOKENS", "AUTHZ_TOKEN_WORKGRAPH"]);
+    expect(m.functions.workgraph?.env?.AUTHZ_URL).toBe("${AUTHZ_FUNCTION_URL}");
     expect(Object.keys(m.functions.workgraph?.optionalSecrets ?? {})).toEqual(["FACTORY_MCP_APP_TOKENS"]);
   });
 

@@ -154,6 +154,7 @@ export const READS: Readonly<Record<string, readonly string[]>> = {
 export const REQUIRES: Readonly<Record<string, readonly string[]>> = {
   // Their API keys are in `authz.api_keys`, which the `authz` step migrates.
   headwaters: ["authz"],
+  // Also: it asks authz what each caller may do (AUTHZ_URL).
   workgraph: ["authz"],
   // Also: its `authorizer` asks authz about every request (AUTHZ_URL); without
   // it, the function answers 503.
@@ -329,11 +330,21 @@ export const release = {
       // group is a 403 (crates/workgraph-neon/README.md, "Groups").
       // FACTORY_MCP_APP_TOKENS, the desktop's apps token, is interim and
       // optional (OPTIONAL_SECRETS).
+      //
+      // The `authz` function decides what each caller may do (policies in
+      // crates/authz-neon/function/policies/factory.cedar, over the same
+      // groups); the groups' roles still say which tools it sees. AUTHZ_URL
+      // is the branch's own `authz`, and AUTHZ_TOKEN_WORKGRAPH a secret, the
+      // same value on both functions (docs/deployment.md). Without the
+      // secret, the roles' actions decide. FACTORY_AUTHZ is `log` (the
+      // default) for this release: a refusal is logged, not enforced.
       name: "workgraph (factory MCP)",
       source: "crates/workgraph-neon/function/dist",
       bundler: "none",
       env: {
         WORKGRAPH_RESOURCE: TENANT.resources.workgraph,
+        // The branch's `authz` function, as for unitycatalog.
+        AUTHZ_URL: "${AUTHZ_FUNCTION_URL}",
       },
     },
     unitycatalog: {

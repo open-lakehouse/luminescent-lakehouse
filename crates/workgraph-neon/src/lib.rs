@@ -26,6 +26,10 @@
 //!   role from what the server enforces.
 //!   Nothing is minted here. The desktop's apps token (`FACTORY_MCP_APP_TOKENS`)
 //!   is still accepted, until the desktop signs in to Neon Auth.
+//! - With `AUTHZ_URL` and `AUTHZ_TOKEN_WORKGRAPH`, the branch's `authz`
+//!   function decides what a Neon Auth user or a service account may do
+//!   (`workgraph_mcp::authz`, its `Factory` policies), instead of the
+//!   grants' actions; the grants still say which tools each caller sees.
 //!
 //! A response streams when it's an SSE stream (a tool call's, with rmcp's
 //! keep-alives every 15 s while a slow tool runs): [`handle`] returns its head
@@ -40,6 +44,7 @@ use axum::Router;
 use axum::body::{Body, BodyDataStream};
 use axum::http::header;
 use axum::routing::get;
+use factory_core::authz::AuthzMode;
 use factory_core::{Factory, FactoryBuilder, Registry, olai};
 use futures::StreamExt;
 use http_body_util::BodyExt;
@@ -51,6 +56,7 @@ use workgraph_mcp::auth::{
     APP_PRINCIPALS_ENV, AnyOf, PRINCIPALS_ENV, PrincipalAuth, REFERENCE, ROLE_ACTIONS_ENV,
     ROLES_ENV,
 };
+use workgraph_mcp::authz::PdpDecider;
 use workgraph_mcp::{Principals, Tokens, WorkgraphMcp, http};
 
 /// The database on the branch the work graph lives in, unless
@@ -144,6 +150,14 @@ fn env(name: &str) -> Option<String> {
 ///   (`workgraph_mcp::Principals::from_env_or`).
 /// - `FACTORY_MCP_APP_TOKENS`, interim: the desktop's apps token, until it
 ///   signs in to Neon Auth. `FACTORY_MCP_TOKENS` is no longer read.
+/// - `AUTHZ_URL` (the branch's `authz` function, `${AUTHZ_FUNCTION_URL}`)
+///   and `AUTHZ_TOKEN_WORKGRAPH` (its caller secret, the same value on both
+///   functions): the PDP that decides for Neon Auth's users and service
+///   accounts. Without both, the grants' actions decide, as before.
+/// - `FACTORY_AUTHZ`: what a refusal does, `log` (the default for one
+///   release) or `enforce`.
+/// - `FACTORY_FOUR_EYES`, optional (`true` or `1`): nobody approves a plan
+///   they drafted (`factory.cedar`'s four-eyes rule). Off by default.
 /// - `FACTORY_CONTROL_ROOM_URL`, optional: where results link a plan for
 ///   approval.
 /// - `FACTORY_REGISTRY_YAML`, optional: the registry `list_repos` and
@@ -223,7 +237,28 @@ pub async fn start() -> napi::Result<()> {
         factory = factory.with_registry(Registry::from_yaml(&yaml).map_err(to_napi)?);
     }
     let factory = Arc::new(factory);
-    let mut server = WorkgraphMcp::new(factory.clone()).map_err(to_napi)?;
+    let mode: AuthzMode = env("FACTORY_AUTHZ")
+        .map(|m| m.parse())
+        .transpose()
+        .map_err(to_napi)?
+        .unwrap_or_default();
+    let four_eyes = env("FACTORY_FOUR_EYES").is_some_and(|v| matches!(v.as_str(), "1" | "true"));
+    let mut server = WorkgraphMcp::new(factory.clone())
+        .map_err(to_napi)?
+        .with_authz(mode);
+    let pdp = match (env("AUTHZ_URL"), env("AUTHZ_TOKEN_WORKGRAPH")) {
+        (Some(url), Some(token)) => {
+            server = server.with_pdp(Arc::new(PdpDecider::new(&url, token)), four_eyes);
+            Some(url)
+        }
+        (url, _) => {
+            tracing::warn!(
+                authz_url = url.is_some(),
+                "no PDP (AUTHZ_URL and AUTHZ_TOKEN_WORKGRAPH): the grants' actions decide"
+            );
+            None
+        }
+    };
     if let Some(url) = env("FACTORY_CONTROL_ROOM_URL") {
         server = server.with_control_room(url);
     }
@@ -241,6 +276,9 @@ pub async fn start() -> napi::Result<()> {
         roles = principals.roles().len(),
         principals = principals.len(),
         app_tokens = app_tokens.len(),
+        authz = %mode,
+        pdp = pdp.as_deref().unwrap_or("none"),
+        four_eyes,
         "workgraph started"
     );
 
