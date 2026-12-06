@@ -1796,7 +1796,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 2.0.119",
+ "syn 3.0.6",
 ]
 
 [[package]]
@@ -3024,7 +3024,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users 0.5.3",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -3293,7 +3293,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -5626,7 +5626,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -6300,7 +6300,7 @@ dependencies = [
 [[package]]
 name = "olai-stack-host"
 version = "0.0.2"
-source = "git+https://github.com/open-lakehouse/trestle?rev=2994dec6822adc10329bafc5eb7f044c338eee54#2994dec6822adc10329bafc5eb7f044c338eee54"
+source = "git+https://github.com/open-lakehouse/trestle?rev=4fd760ab305a233b63f01fdc87d20a5622160996#4fd760ab305a233b63f01fdc87d20a5622160996"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -6327,7 +6327,7 @@ dependencies = [
 [[package]]
 name = "olai-stack-runtime"
 version = "0.0.23"
-source = "git+https://github.com/open-lakehouse/trestle?rev=2994dec6822adc10329bafc5eb7f044c338eee54#2994dec6822adc10329bafc5eb7f044c338eee54"
+source = "git+https://github.com/open-lakehouse/trestle?rev=4fd760ab305a233b63f01fdc87d20a5622160996#4fd760ab305a233b63f01fdc87d20a5622160996"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -6349,7 +6349,7 @@ dependencies = [
 [[package]]
 name = "olai-stack-state"
 version = "0.0.22"
-source = "git+https://github.com/open-lakehouse/trestle?rev=2994dec6822adc10329bafc5eb7f044c338eee54#2994dec6822adc10329bafc5eb7f044c338eee54"
+source = "git+https://github.com/open-lakehouse/trestle?rev=4fd760ab305a233b63f01fdc87d20a5622160996#4fd760ab305a233b63f01fdc87d20a5622160996"
 dependencies = [
  "dirs 5.0.1",
  "futures",
@@ -6368,7 +6368,7 @@ dependencies = [
 [[package]]
 name = "olai-stack-topology"
 version = "0.0.32"
-source = "git+https://github.com/open-lakehouse/trestle?rev=2994dec6822adc10329bafc5eb7f044c338eee54#2994dec6822adc10329bafc5eb7f044c338eee54"
+source = "git+https://github.com/open-lakehouse/trestle?rev=4fd760ab305a233b63f01fdc87d20a5622160996#4fd760ab305a233b63f01fdc87d20a5622160996"
 dependencies = [
  "minijinja",
  "schemars 1.2.3",
@@ -7809,7 +7809,7 @@ version = "0.13.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be769465445e8c1474e9c5dac2018218498557af32d9ed057325ec9a41ae81bf"
 dependencies = [
- "heck 0.5.0",
+ "heck 0.4.1",
  "itertools 0.14.0",
  "log",
  "multimap",
@@ -8043,7 +8043,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -8525,7 +8525,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -8592,7 +8592,7 @@ dependencies = [
  "security-framework 3.7.0",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -10182,10 +10182,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -10203,7 +10203,7 @@ version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8c27177b12a6399ffc08b98f76f7c9a1f4fe9fc967c784c5a071fa8d93cf7e1"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -10213,7 +10213,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "230a1b821ccbd75b185820a1f1ff7b14d21da1e442e22c0863ea5f08771a8874"
 dependencies = [
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -11323,7 +11323,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -11806,7 +11806,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d6f32a0ff4a9f6f01231eb2059cc85479330739333e0e58cadf03b6af2cca10"
 dependencies = [
  "cfg-if",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

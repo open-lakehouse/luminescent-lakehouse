@@ -33,8 +33,9 @@ luminescent-authz-admin = { workspace = true }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres"] }
 futures = { workspace = true }
 getrandom = { workspace = true }
-# The toolchain doctor, the Databricks CLI's profiles and the token endpoint.
-olai-stack-host = { workspace = true, features = ["token-endpoint"] }
+# The toolchain doctor, the Databricks CLI's profiles, the token endpoint and the Neon
+# binding.
+olai-stack-host = { workspace = true, features = ["keychain", "token-endpoint"] }
 olai-stack-runtime = { workspace = true }
 olai-stack-state = { workspace = true }
 olai-stack-topology = { workspace = true }
