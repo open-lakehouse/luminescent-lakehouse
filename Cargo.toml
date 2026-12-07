@@ -152,10 +152,10 @@ shell-core = { path = "apps/desktop/crates/shell-core" }
 # endpoint, the Neon binding, the instance runner, the Models choice, the service
 # directory and proxy, the editor's state, vars and planner, and the release client
 # (with this app's release as its defaults, docs/desktop.md "Neon branch") from it.
-olai-stack-host = { git = "https://github.com/open-lakehouse/trestle", rev = "687dc40e23c30f8cb862765c2d3bcc34563a4b60", version = "=0.0.2" }
-olai-stack-runtime = { git = "https://github.com/open-lakehouse/trestle", rev = "687dc40e23c30f8cb862765c2d3bcc34563a4b60", version = "=0.0.23", features = ["keychain", "neon"] }
-olai-stack-state = { git = "https://github.com/open-lakehouse/trestle", rev = "687dc40e23c30f8cb862765c2d3bcc34563a4b60", version = "=0.0.22" }
-olai-stack-topology = { git = "https://github.com/open-lakehouse/trestle", rev = "687dc40e23c30f8cb862765c2d3bcc34563a4b60", version = "=0.0.32", features = ["std-io", "catalog"] }
+olai-stack-host = { git = "https://github.com/open-lakehouse/trestle", rev = "8abca969e28703387440d591798985b1a683f312", version = "=0.0.2" }
+olai-stack-runtime = { git = "https://github.com/open-lakehouse/trestle", rev = "8abca969e28703387440d591798985b1a683f312", version = "=0.0.23", features = ["keychain", "neon"] }
+olai-stack-state = { git = "https://github.com/open-lakehouse/trestle", rev = "8abca969e28703387440d591798985b1a683f312", version = "=0.0.22" }
+olai-stack-topology = { git = "https://github.com/open-lakehouse/trestle", rev = "8abca969e28703387440d591798985b1a683f312", version = "=0.0.32", features = ["std-io", "catalog"] }
 
 # hydrofoil's DataFusion query engine (Unity Catalog + Delta), embedded in the host
 # for the Query app (docs/desktop.md, "Query"). Unpublished: pinned by rev, a full
