@@ -271,63 +271,57 @@ export function installIpcMock() {
           return null;
         case "state_location":
           return settle(state.stateLocation());
-        case "state_workspaces":
-          return settle(state.stateWorkspaces());
-        case "state_create_workspace":
-          return settle(state.stateCreateWorkspace(s("name"), a.mesh as boolean, s("firstEnv")));
-        case "state_workspace":
-          return settle(state.stateWorkspace(s("id")));
-        case "state_create_environment":
+        case "workspaces":
+          return settle(state.workspaces());
+        case "create_workspace":
+          return settle(state.createWorkspace(s("name"), a.mesh as boolean, s("firstEnv")));
+        case "workspace_snapshot":
+          return settle(state.workspaceSnapshot(s("id")));
+        case "create_environment":
           return settle(
-            state.stateCreateEnvironment(s("workspace"), s("name"), (a.selection ?? null) as Json),
+            state.createEnvironment(s("workspace"), s("name"), (a.selection ?? null) as Json),
           );
-        case "state_delete_environment":
-          return settle(state.stateDeleteEnvironment(s("id")));
-        case "state_set_selection":
+        case "delete_environment":
+          return settle(state.deleteEnvironment(s("id")));
+        case "set_selection":
+          return settle(state.setSelection(s("id"), a.selection as Json, a.expected as number));
+        case "rename_environment":
+          return settle(state.renameEnvironment(s("id"), s("name")));
+        case "revisions":
+          return settle(state.revisions(s("id")));
+        case "revision":
+          return settle(state.revision(s("id"), a.number as number));
+        case "draft_release":
+          return settle(state.draftRelease(s("id")));
+        case "set_release":
+          return settle(state.setRelease(s("id"), s("version")));
+        case "commit":
+          return settle(state.commit(s("id"), (a.message as string | null) ?? null));
+        case "import":
           return settle(
-            state.stateSetSelection(s("id"), a.selection as Json, a.expected as number),
+            state.import(s("dir"), (a.workspace as string) ?? null, (a.name as string) ?? null),
           );
-        case "state_rename_environment":
-          return settle(state.stateRenameEnvironment(s("id"), s("name")));
-        case "state_revisions":
-          return settle(state.stateRevisions(s("id")));
-        case "state_revision":
-          return settle(state.stateRevision(s("id"), a.number as number));
-        case "state_release":
-          return settle(state.stateRelease(s("id")));
-        case "state_set_release":
-          return settle(state.stateSetRelease(s("id"), s("version")));
-        case "state_commit":
-          return settle(state.stateCommit(s("id"), (a.message as string | null) ?? null));
-        case "state_import":
-          return settle(
-            state.stateImport(
-              s("dir"),
-              (a.workspace as string) ?? null,
-              (a.name as string) ?? null,
-            ),
-          );
-        case "state_export_workspace":
-          return settle(state.stateExportWorkspace(s("id"), s("parent")));
-        case "state_export_revision":
-          return settle(state.stateExportRevision(s("id"), a.number as number, s("parent")));
+        case "export_workspace":
+          return settle(state.exportWorkspace(s("id"), s("parent")));
+        case "export_revision":
+          return settle(state.exportRevision(s("id"), a.number as number, s("parent")));
         case "pick_directory":
           // Playwright picks this folder; an import picks the export made into it.
           return (window as { __LL_PICK__?: string }).__LL_PICK__ ?? "/fake/exports";
-        case "run_workspace":
-          return settle(state.runWorkspace(s("workspace")));
-        case "run_start": {
+        case "workspace_run":
+          return settle(state.workspaceRun(s("workspace")));
+        case "start": {
           const env = s("environment");
           let oneAtATime = false;
           for (const id of settings.oneAtATime) {
-            const snapshot = await state.stateWorkspace(id);
+            const snapshot = await state.workspaceSnapshot(id);
             if (snapshot.status === "ok" && snapshot.data.environments.some((e) => e.id === env)) {
               oneAtATime = true;
             }
           }
           const target = settings.neonTargets[env];
           const started = (await settle(
-            state.runStart(env, oneAtATime, (target?.branch as never) ?? null),
+            state.start(env, oneAtATime, (target?.branch as never) ?? null),
           )) as { id: string; revision: number; branch: { name: string } | null };
           if (target?.branch.kind === "new" && started.branch) {
             settings = {
@@ -352,23 +346,28 @@ export function installIpcMock() {
           );
           return started;
         }
-        case "run_stop":
-          await settle(state.runStop(s("environment")));
+        case "stop_environment":
+          await settle(state.stopEnvironment(s("environment")));
           if ((current as { environmentId?: string } | null)?.environmentId === s("environment"))
             announce(null);
           return null;
-        case "vars_get":
+        case "vars":
           return vars
             .get(s("environment"), (a.instance as string | null) ?? null)
             .catch(failAs("notFound"));
-        case "vars_set":
-          return vars
-            .set(a.target as VarTarget, s("key"), a.input as VarInput)
-            .catch(failAs("invalid"));
-        case "vars_unset":
-          await vars.unset(a.target as VarTarget, s("key")).catch(failAs("store"));
-          return null;
-        case "run_effective_env":
+        case "set_vars": {
+          // The fake sets one variable at a time, as the editors do.
+          const [[key, input]] = a.vars as [string, VarInput][];
+          return vars.set(a.target as VarTarget, key, input).catch(failAs("invalid"));
+        }
+        case "unset_vars": {
+          const keys = a.keys as string[];
+          for (const key of keys) {
+            await vars.unset(a.target as VarTarget, key).catch(failAs("store"));
+          }
+          return [];
+        }
+        case "effective_view":
           return vars.effective(s("instance")).catch(fail("other"));
         case "agents_get":
           return workgraphAgents.get(s("environment"));
@@ -384,17 +383,17 @@ export function installIpcMock() {
           return workgraphAgents
             .setKey(s("environment"), s("role"), s("value"))
             .catch(fail("other"));
-        case "models_get":
+        case "models":
           return models.get(s("id"));
-        case "models_set":
+        case "set_models":
           return models.set(s("id"), a.choice as ModelsChoice).catch(fail("invalid"));
         case "databricks_profiles":
           return models.profiles().catch(fail("databricks"));
-        case "run_missing_secrets":
+        case "missing_secrets":
           return models.missingSecrets(s("environment"));
         case "models_neon_gateway":
           return models.neonGateway(s("environment")).catch(fail("neon"));
-        case "run_connect_agent":
+        case "connect_agent":
           return {
             gatewayUrl: "http://localhost:9080/ai-gateway",
             models: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
@@ -402,7 +401,7 @@ export function installIpcMock() {
             profile: "work",
             branch: null,
           };
-        case "run_service_uis":
+        case "windowed_uis":
           return [
             {
               moduleId: "mlflow",
@@ -424,11 +423,11 @@ export function installIpcMock() {
             s("module"),
           ];
           return null;
-        case "instance_logs":
-        case "instance_logs_stop":
+        case "logs":
+        case "logs_stop":
           // Playwright doesn't stream logs: the viewer is covered by bun test.
           return null;
-        case "run_reconciled":
+        case "reconciled":
           return { adopted: [], stale: [], orphans: [] };
         case "settings_get":
           return settings;
@@ -440,12 +439,12 @@ export function installIpcMock() {
           settings = { ...settings, oneAtATime: a.on ? [...rest, s("workspace")] : rest };
           return settings;
         }
-        case "run_stop_instance":
-          await settle(state.runStopInstance(s("instance")));
+        case "stop_instance":
+          await settle(state.stopInstance(s("instance")));
           if ((current as { instanceId?: string } | null)?.instanceId === s("instance"))
             announce(null);
           return null;
-        case "run_current":
+        case "current_environment":
           return { key: currentKey, current };
         case "neon_branches":
           return {
@@ -469,7 +468,7 @@ export function installIpcMock() {
         }
         case "neon_needs":
           return settle(state.neonNeeds(s("environment")));
-        case "neon_create_branch": {
+        case "create_neon_branch": {
           const branch = {
             id: `br-mock-${neonBranches.length + 1}`,
             name: s("name"),
@@ -480,13 +479,13 @@ export function installIpcMock() {
           neonBranches = [...neonBranches, branch];
           return branch;
         }
-        case "neon_delete_branch": {
+        case "delete_neon_branch": {
           const branch = neonBranches.find((b) => b.name === s("branch"));
           if (!branch?.owned) throw { kind: "neon", message: `${s("branch")} isn't owned` };
           neonBranches = neonBranches.filter((b) => b !== branch);
           return branch;
         }
-        case "neon_reset_branch":
+        case "reset_neon_branch":
           return null;
         case "agent_status":
           return agent.status(s("instance"), s("agent"));
@@ -513,9 +512,9 @@ export function installIpcMock() {
         case "open_external":
           agentLog.opened.push(s("url"));
           return null;
-        case "planner_catalog":
+        case "catalog":
           return planner.catalog();
-        case "planner_plan":
+        case "plan":
           return withSelectedModules(
             await planner.plan(a.selection as never, (a.target as string) ?? undefined),
             a.selection as { modules: string[] },

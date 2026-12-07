@@ -372,14 +372,14 @@ test("an environment on Neon shows its branch in its header, and picks it in Con
     const state = (
       window as unknown as { __LL_FAKE_STATE__: import("../src/host/fake-state").FakeState }
     ).__LL_FAKE_STATE__;
-    const list = await state.stateWorkspaces();
+    const list = await state.workspaces();
     if (list.status !== "ok") throw new Error("no workspaces");
-    const ws = await state.stateWorkspace(list.data[0].id);
+    const ws = await state.workspaceSnapshot(list.data[0].id);
     if (ws.status !== "ok") throw new Error("no workspace");
     const dev = ws.data.environments[0];
     const selection = dev.selection as { modules: string[] };
     const fn = { vendor: "neon-function", connection: { kind: "function" } };
-    await state.stateSetSelection(dev.id, {
+    await state.setSelection(dev.id, {
       ...selection,
       modules: [...new Set([...selection.modules, "unity-catalog-rs", "headwaters"])],
       hosted: { "unity-catalog-rs": fn, headwaters: fn },
@@ -431,13 +431,13 @@ test("History compares two revisions", async ({ page }) => {
     const state = (
       window as unknown as { __LL_FAKE_STATE__: import("../src/host/fake-state").FakeState }
     ).__LL_FAKE_STATE__;
-    const list = await state.stateWorkspaces();
+    const list = await state.workspaces();
     if (list.status !== "ok") throw new Error("no workspaces");
-    const ws = await state.stateWorkspace(list.data[0].id);
+    const ws = await state.workspaceSnapshot(list.data[0].id);
     if (ws.status !== "ok") throw new Error("no workspace");
     const dev = ws.data.environments[0];
     const selection = dev.selection as { modules: string[] };
-    await state.stateSetSelection(dev.id, {
+    await state.setSelection(dev.id, {
       ...selection,
       modules: [...selection.modules, "headwaters"],
     });
@@ -472,13 +472,13 @@ test("Files and Changes show in Monaco, read-only", async ({ page }) => {
     const state = (
       window as unknown as { __LL_FAKE_STATE__: import("../src/host/fake-state").FakeState }
     ).__LL_FAKE_STATE__;
-    const list = await state.stateWorkspaces();
+    const list = await state.workspaces();
     if (list.status !== "ok") throw new Error("no workspaces");
-    const ws = await state.stateWorkspace(list.data[0].id);
+    const ws = await state.workspaceSnapshot(list.data[0].id);
     if (ws.status !== "ok") throw new Error("no workspace");
     const dev = ws.data.environments[0];
     const selection = dev.selection as { modules: string[] };
-    await state.stateSetSelection(dev.id, {
+    await state.setSelection(dev.id, {
       ...selection,
       modules: [...selection.modules, "headwaters"],
     });
@@ -565,9 +565,9 @@ test("removes an environment from the explorer after confirming", async ({ page 
         const state = (
           window as unknown as { __LL_FAKE_STATE__: import("../src/host/fake-state").FakeState }
         ).__LL_FAKE_STATE__;
-        const list = await state.stateWorkspaces();
+        const list = await state.workspaces();
         if (list.status !== "ok") throw new Error("no workspaces");
-        const ws = await state.stateWorkspace(list.data[0].id);
+        const ws = await state.workspaceSnapshot(list.data[0].id);
         if (ws.status !== "ok") throw new Error("no workspace");
         return ws.data.environments.map((e) => e.name);
       }),

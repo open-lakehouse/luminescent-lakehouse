@@ -50,12 +50,12 @@ test("a secret goes to the keychain, the state holds its reference", async ({ pa
     const w = window as unknown as {
       __LL_VARS__: Vars;
       __LL_FAKE_STATE__: {
-        stateWorkspaces(): Promise<{ data: { id: string }[] }>;
-        stateWorkspace(id: string): Promise<{ data: { environments: { id: string }[] } }>;
+        workspaces(): Promise<{ data: { id: string }[] }>;
+        workspaceSnapshot(id: string): Promise<{ data: { environments: { id: string }[] } }>;
       };
     };
-    const [ws] = (await w.__LL_FAKE_STATE__.stateWorkspaces()).data;
-    const snapshot = await w.__LL_FAKE_STATE__.stateWorkspace(ws?.id ?? "");
+    const [ws] = (await w.__LL_FAKE_STATE__.workspaces()).data;
+    const snapshot = await w.__LL_FAKE_STATE__.workspaceSnapshot(ws?.id ?? "");
     const env = snapshot.data.environments[0]?.id ?? "";
     return {
       keychain: [...w.__LL_VARS__.keychain.values()],
@@ -103,18 +103,18 @@ test("a provider key set in Configure's Models is a workspace secret", async ({ 
     const state = (
       window as unknown as {
         __LL_FAKE_STATE__: {
-          stateWorkspaces(): Promise<{ data: { id: string }[] }>;
-          stateWorkspace(id: string): Promise<{
+          workspaces(): Promise<{ data: { id: string }[] }>;
+          workspaceSnapshot(id: string): Promise<{
             data: { environments: { id: string; selection: { modules: string[] } }[] };
           }>;
-          stateSetSelection(id: string, selection: unknown): Promise<unknown>;
+          setSelection(id: string, selection: unknown): Promise<unknown>;
         };
       }
     ).__LL_FAKE_STATE__;
-    const [ws] = (await state.stateWorkspaces()).data;
-    const [env] = (await state.stateWorkspace(ws?.id ?? "")).data.environments;
+    const [ws] = (await state.workspaces()).data;
+    const [env] = (await state.workspaceSnapshot(ws?.id ?? "")).data.environments;
     if (!env) throw new Error("no environment");
-    await state.stateSetSelection(env.id, {
+    await state.setSelection(env.id, {
       ...env.selection,
       modules: [...env.selection.modules, "mlflow"],
     });

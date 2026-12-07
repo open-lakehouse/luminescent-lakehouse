@@ -161,10 +161,10 @@ describe("Variables", () => {
 
 describe("Models' provider keys", () => {
   async function withMlflow(shell: Harness) {
-    const snapshot = await shell.state.stateWorkspace(shell.workspaceId);
+    const snapshot = await shell.state.workspaceSnapshot(shell.workspaceId);
     if (snapshot.status !== "ok") throw new Error("snapshot");
     const selection = snapshot.data.environments[0]?.selection as { modules: string[] };
-    await shell.state.stateSetSelection(shell.dev, {
+    await shell.state.setSelection(shell.dev, {
       ...selection,
       modules: [...new Set([...selection.modules, "mlflow"])],
     });

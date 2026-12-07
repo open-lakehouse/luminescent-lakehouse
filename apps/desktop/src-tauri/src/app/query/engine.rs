@@ -16,11 +16,11 @@ use futures::future::{AbortHandle, Abortable};
 use futures::stream::BoxStream;
 use hydrofoil::generated::buffa::hydrofoil::query::v1::{RunQueryRequest, RunQueryResponse};
 use hydrofoil::{FlightSqlServiceImpl, QueryAppState};
-use shell_core::instances::CurrentEnvironment;
+use olai_stack_host::run::CurrentEnvironment;
+use olai_stack_host::services::{ServiceDirectory, Upstream};
 use shell_core::query::{
     QueryError, QueryRequest, UNITY_CATALOG, bearer_of, frame_chunk, uc_api_root,
 };
-use shell_core::services::{ServiceDirectory, Upstream};
 use tauri::ipc::Channel;
 use tokio::sync::Semaphore;
 use unitycatalog_object_store::UnityObjectStoreFactory;
@@ -308,12 +308,15 @@ pub(super) async fn run(
 
 /// Where instance `id`'s Unity Catalog is, with the app's credential for it.
 async fn instance_catalog(state: &AppState, id: &str) -> Result<Upstream, QueryError> {
-    let failed = |e: shell_core::instances::RunError| QueryError::Failed {
+    let failed = |e: olai_stack_host::Error| QueryError::Failed {
         message: e.to_string(),
     };
     let runner = state.runner.clone().map_err(failed)?;
-    let local = runner.bindings(id).map_err(failed)?;
-    let remote = runner.function_roots(id).await.map_err(failed)?;
+    let local = runner
+        .host()
+        .service_roots(id, &olai_stack_topology::Vantage::Host)
+        .map_err(failed)?;
+    let remote = runner.host().function_roots(id).await.map_err(failed)?;
     state
         .directory
         .resolve_instance(&local, &remote, UNITY_CATALOG)

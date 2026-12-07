@@ -36,7 +36,7 @@ pub struct Settings {
     pub last_instance: Option<String>,
     /// Where each environment runs on Neon, by environment id: the branch (and
     /// project) its header picked, which Start binds.
-    pub neon_targets: BTreeMap<String, crate::neon::NeonTarget>,
+    pub neon_targets: BTreeMap<String, olai_stack_host::neon::NeonTarget>,
     /// Each environment's work-graph agents, by environment id: the service account
     /// per role the app made on its branch, and its live key's id (never the key, which
     /// only the keychain holds).

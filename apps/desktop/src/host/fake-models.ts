@@ -112,10 +112,10 @@ export function createFakeModels(state: FakeState, options: FakeModelsOptions = 
   let gateway: GatewayScenario | Error = options.gateway ?? "ok";
   let gatewayCalls = 0;
   const modulesOf = async (environment: string): Promise<string[]> => {
-    const list = await state.stateWorkspaces();
+    const list = await state.workspaces();
     if (list.status === "error") return [];
     for (const ws of list.data) {
-      const snapshot = await state.stateWorkspace(ws.id);
+      const snapshot = await state.workspaceSnapshot(ws.id);
       if (snapshot.status === "error") continue;
       const env = snapshot.data.environments.find((e) => e.id === environment);
       const modules = (env?.selection as { modules?: unknown } | undefined)?.modules;

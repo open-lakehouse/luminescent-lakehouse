@@ -31,9 +31,9 @@ use omnigent_client::{
 use serde::Serialize;
 use tokio::sync::Notify;
 
-use crate::Json;
 use crate::query::bearer_of;
-use crate::services::Upstream;
+use olai_stack_host::Json;
+use olai_stack_host::services::Upstream;
 
 /// The module Omnigent runs as, and the key the UI addresses it by.
 pub const OMNIGENT: &str = "omnigent";
@@ -771,7 +771,10 @@ mod tests {
                 });
             }
         });
-        let upstream = Upstream::new(url.parse().unwrap(), crate::services::Placement::Local);
+        let upstream = Upstream::new(
+            url.parse().unwrap(),
+            olai_stack_host::services::Placement::Local,
+        );
         (upstream, rx)
     }
 

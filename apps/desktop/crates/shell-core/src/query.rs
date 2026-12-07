@@ -6,7 +6,7 @@
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 
-use crate::services::{ProxyError, Upstream, join_under};
+use olai_stack_host::services::{ProxyError, Upstream, join_under};
 
 /// The key the views address Unity Catalog by ([`crate::keys::ServiceKeys`]).
 pub const UNITY_CATALOG: &str = "unity-catalog";
@@ -93,7 +93,7 @@ pub fn uc_api_root(upstream: &Upstream) -> Result<Url, QueryError> {
     Ok(join_under(&upstream.base_url, UC_API)?)
 }
 
-/// The bearer token the upstream carries ([`crate::services::ServiceTokens`] adds it to
+/// The bearer token the upstream carries ([`olai_stack_host::services::ServiceTokens`] adds it to
 /// remote ones only), for a client that authenticates itself rather than through the
 /// proxy.
 pub fn bearer_of(upstream: &Upstream) -> Option<String> {
@@ -119,7 +119,7 @@ pub fn frame_chunk(num_rows: u64, arrow_ipc: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::{Placement, ServiceTokens};
+    use olai_stack_host::services::{Placement, ServiceTokens};
 
     fn upstream(url: &str, placement: Placement) -> Upstream {
         Upstream::new(Url::parse(url).unwrap(), placement)

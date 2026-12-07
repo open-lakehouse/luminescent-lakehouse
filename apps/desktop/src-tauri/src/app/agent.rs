@@ -4,10 +4,10 @@
 //! Each command names its instance; its client is built for that instance's `omnigent`
 //! module (the gateway root, with the app's credential for it when remote).
 
+use olai_stack_host::services::Upstream;
 use shell_core::agent::{
     self, AgentError, AgentStatus, OMNIGENT, SendAck, SessionInfo, SessionMessage,
 };
-use shell_core::services::Upstream;
 use tauri::State;
 use tauri::ipc::Channel;
 
@@ -18,9 +18,11 @@ async fn omnigent(state: &AppState, instance: &str) -> Result<Upstream, AgentErr
     let failed = |message: String| AgentError::Failed { message };
     let runner = state.runner.clone().map_err(|e| failed(e.to_string()))?;
     let local = runner
-        .bindings(instance)
+        .host()
+        .service_roots(instance, &olai_stack_topology::Vantage::Host)
         .map_err(|e| failed(e.to_string()))?;
     let remote = runner
+        .host()
         .function_roots(instance)
         .await
         .map_err(|e| failed(e.to_string()))?;

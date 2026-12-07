@@ -41,14 +41,14 @@ test("the Environment panel shows each variable's layer, and copies a masked dot
     const w = window as unknown as {
       __LL_VARS__: Vars;
       __LL_FAKE_STATE__: {
-        stateWorkspaces(): Promise<{ data: { id: string }[] }>;
-        runWorkspace(id: string): Promise<{
+        workspaces(): Promise<{ data: { id: string }[] }>;
+        workspaceRun(id: string): Promise<{
           data: { environments: { id: string; instances: { id: string }[] }[] };
         }>;
       };
     };
-    const [ws] = (await w.__LL_FAKE_STATE__.stateWorkspaces()).data;
-    const [env] = (await w.__LL_FAKE_STATE__.runWorkspace(ws?.id ?? "")).data.environments;
+    const [ws] = (await w.__LL_FAKE_STATE__.workspaces()).data;
+    const [env] = (await w.__LL_FAKE_STATE__.workspaceRun(ws?.id ?? "")).data.environments;
     const instance = env?.instances[0]?.id ?? "";
     const literal = (value: string) => ({ kind: "literal", value });
     await w.__LL_VARS__.set(
@@ -98,12 +98,12 @@ test("a long value keeps the Environment panel's table to the panel's width", as
     const w = window as unknown as {
       __LL_VARS__: Vars;
       __LL_FAKE_STATE__: {
-        stateWorkspaces(): Promise<{ data: { id: string }[] }>;
-        runWorkspace(id: string): Promise<{ data: { environments: { id: string }[] } }>;
+        workspaces(): Promise<{ data: { id: string }[] }>;
+        workspaceRun(id: string): Promise<{ data: { environments: { id: string }[] } }>;
       };
     };
-    const [ws] = (await w.__LL_FAKE_STATE__.stateWorkspaces()).data;
-    const [env] = (await w.__LL_FAKE_STATE__.runWorkspace(ws?.id ?? "")).data.environments;
+    const [ws] = (await w.__LL_FAKE_STATE__.workspaces()).data;
+    const [env] = (await w.__LL_FAKE_STATE__.workspaceRun(ws?.id ?? "")).data.environments;
     await w.__LL_VARS__.set({ scope: "local", environment: env?.id }, "LONG_URL", {
       kind: "literal",
       value: `https://${"a".repeat(400)}.example.com`,

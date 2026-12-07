@@ -37,7 +37,7 @@ async function openSettings(section: "general" | "workspaces" | "neon" | "doctor
 test("a machine with no workspace gets local/dev, as the editor's starter", async () => {
   const { shell } = renderFrame();
   await waitFor(async () => {
-    const list = await shell.state.stateWorkspaces();
+    const list = await shell.state.workspaces();
     expect(list.status === "ok" && list.data.map((w) => w.name)).toEqual(["local"]);
   });
   await waitFor(() =>
@@ -54,7 +54,7 @@ test("a machine with no workspace gets local/dev, as the editor's starter", asyn
 
 test("existing workspaces are opened as they are, with no starter added", async () => {
   const shell = createFakeShellHost();
-  await shell.state.stateCreateWorkspace("analytics", false, "dev");
+  await shell.state.createWorkspace("analytics", false, "dev");
   render(
     <Providers host={createFakeHost({ kind: "desktop" })} shell={shell}>
       <ShellLayout />

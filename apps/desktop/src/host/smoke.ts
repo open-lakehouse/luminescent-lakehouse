@@ -14,6 +14,7 @@ import {
   UNITY_CATALOG_RS,
 } from "../integrations/services";
 import { OVERLAYS as EMBED_OVERLAYS, embedBounds } from "../shell/EmbeddedServiceUi";
+import { hostErrorMessage } from "../shell/shell-host";
 import { commands, events } from "./bindings";
 import { hostQueryRunner, QueryFailedError } from "./query";
 import { mcpAppChecks } from "./smoke-mcp-app";
@@ -311,14 +312,14 @@ const checks: [string, () => Promise<unknown>][] = [
   [
     "the shared state holds the workspace",
     async () => {
-      const result = await commands.stateWorkspaces();
+      const result = await commands.workspaces();
       if (result.status === "error") throw new Error(result.error.kind);
       const names = result.data.map((w) => w.name);
       if (!names.includes("local")) throw new Error(`workspaces: ${names.join(", ") || "none"}`);
       // For the log: what the app reads, e.g. after a CLI write.
       const members = await Promise.all(
         result.data.map(async (w) => {
-          const ws = await commands.stateWorkspace(w.id);
+          const ws = await commands.workspaceSnapshot(w.id);
           const envs = ws.status === "ok" ? ws.data.environments.map((e) => e.name) : [];
           return `${w.name}: ${envs.join(", ")}`;
         }),
@@ -329,7 +330,7 @@ const checks: [string, () => Promise<unknown>][] = [
   [
     "a write reaches the UI as state-changed",
     async () => {
-      const list = await commands.stateWorkspaces();
+      const list = await commands.workspaces();
       const ws = list.status === "ok" ? list.data[0] : undefined;
       if (!ws) throw new Error("no workspace");
       const started = performance.now();
@@ -342,7 +343,7 @@ const checks: [string, () => Promise<unknown>][] = [
           });
       });
       await new Promise((r) => setTimeout(r, 100)); // let the listener register
-      const created = await commands.stateCreateEnvironment(ws.id, "smoke-watch", null);
+      const created = await commands.createEnvironment(ws.id, "smoke-watch", null);
       if (created.status === "error") throw new Error(created.error.kind);
       const timeout = new Promise<never>((_, reject) =>
         setTimeout(() => reject(new Error("no state-changed within 2s")), 2000),
@@ -352,17 +353,17 @@ const checks: [string, () => Promise<unknown>][] = [
         return `after ${Math.round(ms)} ms`;
       } finally {
         unlisten?.();
-        await commands.stateDeleteEnvironment(created.data.id);
+        await commands.deleteEnvironment(created.data.id);
       }
     },
   ],
   [
     "the explorer removes an environment from the shared state",
     async () => {
-      const list = await commands.stateWorkspaces();
+      const list = await commands.workspaces();
       const ws = list.status === "ok" ? list.data[0] : undefined;
       if (!ws) throw new Error("no workspace");
-      const created = await commands.stateCreateEnvironment(ws.id, "smoke-remove", null);
+      const created = await commands.createEnvironment(ws.id, "smoke-remove", null);
       if (created.status === "error") throw new Error(created.error.kind);
       const row = () =>
         [...document.querySelectorAll<HTMLElement>('[role="tree"] [role="treeitem"]')].find((el) =>
@@ -401,7 +402,7 @@ const checks: [string, () => Promise<unknown>][] = [
       confirm.click();
       await until("the row stays", () => !row());
       await until("the store keeps it", async () => {
-        const now = await commands.stateWorkspace(ws.id);
+        const now = await commands.workspaceSnapshot(ws.id);
         return now.status === "ok" && !now.data.environments.some((e) => e.name === "smoke-remove");
       });
     },
@@ -409,10 +410,10 @@ const checks: [string, () => Promise<unknown>][] = [
   [
     "the run status answers",
     async () => {
-      const list = await commands.stateWorkspaces();
+      const list = await commands.workspaces();
       const ws = list.status === "ok" ? list.data[0] : undefined;
       if (!ws) throw new Error("no workspace");
-      const run = await commands.runWorkspace(ws.id);
+      const run = await commands.workspaceRun(ws.id);
       if (run.status === "error") throw new Error(run.error.kind);
       return run.data.engineProblem
         ? `Docker unavailable: ${run.data.engineProblem}`
@@ -422,12 +423,12 @@ const checks: [string, () => Promise<unknown>][] = [
   [
     "the native planner plans the default selection",
     async () => {
-      const catalog = (await commands.plannerCatalog()) as {
+      const catalog = (await commands.catalog()) as {
         modules: unknown[];
         default_selection: unknown;
       };
-      const plan = await commands.plannerPlan(catalog.default_selection, null, null);
-      if (plan.status === "error") throw new Error(plan.error.message);
+      const plan = await commands.plan(catalog.default_selection, null, null);
+      if (plan.status === "error") throw new Error(hostErrorMessage(plan.error));
       const files = (plan.data as { files: { path: string }[] }).files.map((f) => f.path);
       if (!files.includes("compose.yaml")) throw new Error(`files: ${files.join(", ")}`);
       return `${catalog.modules.length} modules, ${files.length} files`;
@@ -437,7 +438,7 @@ const checks: [string, () => Promise<unknown>][] = [
     "the doctor command answers",
     async () => {
       const result = await commands.doctor();
-      if (result.status === "error") throw new Error(result.error);
+      if (result.status === "error") throw new Error(hostErrorMessage(result.error));
       const report = result.data;
       if (!Array.isArray(report.path)) throw new Error("report has no PATH");
       // For the log: what this machine (or runner) has.
@@ -638,10 +639,10 @@ function knobOverrides(spec: string): Record<string, Record<string, string>> {
 }
 
 async function localDev() {
-  const list = await commands.stateWorkspaces();
+  const list = await commands.workspaces();
   const ws = list.status === "ok" ? list.data.find((w) => w.name === "local") : undefined;
   if (!ws) throw new Error("no local workspace");
-  const snapshot = await commands.stateWorkspace(ws.id);
+  const snapshot = await commands.workspaceSnapshot(ws.id);
   const dev =
     snapshot.status === "ok" ? snapshot.data.environments.find((e) => e.name === "dev") : undefined;
   if (!dev) throw new Error("no dev");
@@ -915,13 +916,13 @@ const dockerStartChecks: [string, () => Promise<unknown>][] = [
             overrides[module] = { ...overrides[module], ...(set as Record<string, string>) };
           }
         }
-        const set = await commands.stateSetSelection(
+        const set = await commands.setSelection(
           dev.id,
           { ...selection, modules, knob_overrides: overrides },
           dev.draftVersion,
         );
         if (set.status === "error") throw new Error(set.error.kind);
-        const committed = await commands.stateCommit(dev.id, "smoke: dev #1");
+        const committed = await commands.commit(dev.id, "smoke: dev #1");
         if (committed.status === "error") throw new Error(committed.error.kind);
       }
       const start = await actionButton("Start");
@@ -977,7 +978,7 @@ const dockerStartChecks: [string, () => Promise<unknown>][] = [
     "dev #1's MLflow shows in Apps, a child webview on its own host over the view's area",
     async () => {
       if (!window.__LL_SMOKE_UIS__) return "skipped (LUMINESCENT_SMOKE_UIS unset)";
-      const current = (await commands.runCurrent()).current;
+      const current = (await commands.currentEnvironment()).current;
       if (!current) throw new Error("no current instance");
       try {
         return await mlflowInApps(current.instanceId);
@@ -1034,9 +1035,9 @@ const dockerStartChecks: [string, () => Promise<unknown>][] = [
               },
             },
           };
-      const set = await commands.stateSetSelection(dev.id, next, dev.draftVersion);
+      const set = await commands.setSelection(dev.id, next, dev.draftVersion);
       if (set.status === "error") throw new Error(set.error.kind);
-      const committed = await commands.stateCommit(dev.id, "smoke: dev #2");
+      const committed = await commands.commit(dev.id, "smoke: dev #2");
       if (committed.status === "error") throw new Error(`commit: ${committed.error.kind}`);
       (await actionButton("Start #2")).click();
       const url = await waitRunning(2);
@@ -1119,7 +1120,7 @@ const dockerResumeChecks: [string, () => Promise<unknown>][] = [
     async () => {
       const deadline = Date.now() + 60_000;
       for (;;) {
-        const report = await commands.runReconciled();
+        const report = await commands.reconciled();
         if (report) {
           const adopted = report.adopted.map((i) => i.label);
           for (const want of ["local/dev #1", "local/dev #2"]) {
@@ -1215,10 +1216,10 @@ function neonChecks(branch: string): [string, () => Promise<unknown>][] {
     [
       `${NEON_ENV} starts on Neon branch ${branch}, its functions bound`,
       async () => {
-        const list = await commands.stateWorkspaces();
+        const list = await commands.workspaces();
         const ws = list.status === "ok" ? list.data.find((w) => w.name === "local") : undefined;
         if (!ws) throw new Error("no local workspace");
-        const snapshot = await commands.stateWorkspace(ws.id);
+        const snapshot = await commands.workspaceSnapshot(ws.id);
         let env =
           snapshot.status === "ok"
             ? snapshot.data.environments.find((e) => e.name === NEON_ENV)
@@ -1227,7 +1228,7 @@ function neonChecks(branch: string): [string, () => Promise<unknown>][] {
           const fn = { vendor: "neon-function", connection: { kind: "function" } };
           // The release's `unitycatalog` requires its `authz` (olai-pdp) as a function too;
           // going onto Neon pins the default release, whose manifest it plans from.
-          const created = await commands.stateCreateEnvironment(ws.id, NEON_ENV, {
+          const created = await commands.createEnvironment(ws.id, NEON_ENV, {
             modules: [UNITY_CATALOG_RS, HEADWATERS, OLAI_PDP],
             hosted: { [UNITY_CATALOG_RS]: fn, [HEADWATERS]: fn, [OLAI_PDP]: fn },
           });
@@ -1235,7 +1236,7 @@ function neonChecks(branch: string): [string, () => Promise<unknown>][] {
           env = created.data;
         }
         if (env.head == null) {
-          const committed = await commands.stateCommit(env.id, null);
+          const committed = await commands.commit(env.id, null);
           if (committed.status === "error") throw new Error(stateErrorText(committed.error));
         }
         await closeSettings();

@@ -12,12 +12,12 @@ afterEach(cleanup);
 /** A shell with `local/dev` at revision 1, whose picker answers `pick()`. */
 async function setup(pick: () => string | null) {
   const shell = createFakeShellHost({ pickDirectory: () => pick() });
-  const ws = await shell.state.stateCreateWorkspace("local", false, "dev");
+  const ws = await shell.state.createWorkspace("local", false, "dev");
   if (ws.status !== "ok") throw new Error("no workspace");
-  const snapshot = await shell.state.stateWorkspace(ws.data.id);
+  const snapshot = await shell.state.workspaceSnapshot(ws.data.id);
   if (snapshot.status !== "ok") throw new Error("no snapshot");
   const dev = snapshot.data.environments[0];
-  await shell.state.stateCommit(dev.id);
+  await shell.state.commit(dev.id);
   render(
     <Providers host={createFakeHost({ kind: "desktop" })} shell={shell}>
       <CurrentWorkspaceProvider>
@@ -75,7 +75,7 @@ test("a cancelled picker changes nothing", async () => {
 
 test("an environment without a revision can't be exported", async () => {
   const shell = createFakeShellHost({ pickDirectory: () => "/exports" });
-  await shell.state.stateCreateWorkspace("local", false, "dev");
+  await shell.state.createWorkspace("local", false, "dev");
   render(
     <Providers host={createFakeHost({ kind: "desktop" })} shell={shell}>
       <CurrentWorkspaceProvider>

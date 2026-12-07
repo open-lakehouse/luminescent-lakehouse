@@ -35,7 +35,10 @@ connectrpc = { workspace = true, optional = true }
 futures = { workspace = true }
 hydrofoil = { workspace = true, optional = true }
 olai-uc-object-store = { workspace = true, optional = true }
+# The Host the commands call, with its types for the bindings (`specta`).
+olai-stack-host = { workspace = true, features = ["keychain", "proxy", "specta", "token-endpoint"] }
 olai-stack-runtime = { workspace = true }
+olai-stack-topology = { workspace = true }
 rfd = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -45,6 +48,7 @@ specta-typescript = { workspace = true }
 tauri = { workspace = true }
 tauri-specta = { workspace = true }
 tokio = { workspace = true, features = ["sync", "time"] }
+tracing = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

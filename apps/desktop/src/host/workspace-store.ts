@@ -32,12 +32,13 @@ import {
   selectionDigest,
   type WorkspaceDoc,
 } from "@open-lakehouse/env-editor";
+import { hostErrorMessage } from "../shell/shell-host";
 import {
   commands,
   type EnvironmentDraft_Serialize as EnvironmentDraft,
   events,
+  type HostError,
   type RevisionInfo_Serialize as RevisionInfo,
-  type StateError,
   type WorkspaceSnapshot_Serialize as WorkspaceSnapshot,
 } from "./bindings";
 
@@ -46,14 +47,14 @@ type Result<T, E> = { status: "ok"; data: T } | { status: "error"; error: E };
 /** The commands the adapter uses (all of `commands` in the app; a fake in tests). */
 export type StateApi = Pick<
   typeof commands,
-  | "stateWorkspace"
-  | "stateCreateEnvironment"
-  | "stateDeleteEnvironment"
-  | "stateSetSelection"
-  | "stateRenameEnvironment"
-  | "stateRevisions"
-  | "stateRevision"
-  | "stateCommit"
+  | "workspaceSnapshot"
+  | "createEnvironment"
+  | "deleteEnvironment"
+  | "setSelection"
+  | "renameEnvironment"
+  | "revisions"
+  | "revision"
+  | "commit"
 >;
 
 /** Subscribe to `state-changed`; resolves to the unlisten function. */
@@ -104,13 +105,11 @@ export interface StateStoreOptions {
 }
 
 /** What to show for `error`. */
-export function stateErrorMessage(error: StateError): string {
-  return error.kind === "noChanges"
-    ? `Nothing to commit: the draft is the same as revision #${error.head}.`
-    : error.message;
+export function stateErrorMessage(error: HostError): string {
+  return hostErrorMessage(error);
 }
 
-function unwrap<T>(result: Result<T, StateError>): T {
+function unwrap<T>(result: Result<T, HostError>): T {
   if (result.status === "error") throw new Error(stateErrorMessage(result.error));
   return result.data;
 }
@@ -180,7 +179,7 @@ export function createStateWorkspaceStore(
   });
 
   async function snapshot(): Promise<WorkspaceSnapshot> {
-    last = unwrap(await api.stateWorkspace(workspaceId));
+    last = unwrap(await api.workspaceSnapshot(workspaceId));
     for (const env of last.environments) known(env.id, env.draftVersion);
     return last;
   }
@@ -199,18 +198,18 @@ export function createStateWorkspaceStore(
         const existing = new Map(current.environments.map((e) => [e.id, e]));
         const kept = new Set(next.envs.map((e) => storeId(e.id)));
         for (const id of existing.keys()) {
-          if (!kept.has(id)) unwrap(await api.stateDeleteEnvironment(id));
+          if (!kept.has(id)) unwrap(await api.deleteEnvironment(id));
         }
         for (const env of next.envs) {
           const stored = existing.get(storeId(env.id));
           if (stored) {
             if (stored.name !== env.name) {
-              unwrap(await api.stateRenameEnvironment(stored.id, env.name));
+              unwrap(await api.renameEnvironment(stored.id, env.name));
             }
             continue;
           }
           const created = unwrap(
-            await api.stateCreateEnvironment(workspaceId, env.name, env.selection ?? null),
+            await api.createEnvironment(workspaceId, env.name, env.selection ?? null),
           );
           toStore.set(env.id, created.id);
           toEditor.set(created.id, env.id);
@@ -227,7 +226,7 @@ export function createStateWorkspaceStore(
       const write = async () => {
         const expected = versions.get(id);
         if (expected === undefined) throw new Error(`${env.name} isn't loaded yet.`);
-        const result = await api.stateSetSelection(id, selection, expected);
+        const result = await api.setSelection(id, selection, expected);
         if (result.status === "error" && result.error.kind === "conflict") {
           throw new ConflictError(env.name);
         }
@@ -249,12 +248,12 @@ export function createStateWorkspaceStore(
     },
 
     async listRevisions(envId) {
-      const revisions = unwrap(await api.stateRevisions(storeId(envId)));
+      const revisions = unwrap(await api.revisions(storeId(envId)));
       return Promise.all(revisions.map(summary));
     },
 
     async loadRevision(envId, number): Promise<RevisionDoc | null> {
-      const revision = unwrap(await api.stateRevision(storeId(envId), number));
+      const revision = unwrap(await api.revision(storeId(envId), number));
       if (!revision) return null;
       return {
         ...(await summary(revision)),
@@ -264,7 +263,7 @@ export function createStateWorkspaceStore(
     },
 
     async commit(envId, message) {
-      return summary(unwrap(await api.stateCommit(storeId(envId), message?.trim() || null)));
+      return summary(unwrap(await api.commit(storeId(envId), message?.trim() || null)));
     },
   };
 }

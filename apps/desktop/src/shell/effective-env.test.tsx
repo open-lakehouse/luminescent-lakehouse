@@ -83,7 +83,7 @@ test("each variable shows its layer, what it shadows, and a secret only by refer
 test("a Neon branch's keys show the branch as their layer", async () => {
   const shell = await renderFrame();
   await commit(shell);
-  const started = await shell.state.runStart(shell.dev, false, {
+  const started = await shell.state.start(shell.dev, false, {
     kind: "existing",
     branch: "staging",
   });
