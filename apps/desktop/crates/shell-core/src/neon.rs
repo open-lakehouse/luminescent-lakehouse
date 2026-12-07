@@ -2,11 +2,9 @@
 //! ([`olai_stack_host::neon`]), with the app's defaults. A workspace with no project of its
 //! own (`trestle ws set-neon`) takes [`PROJECT_VAR`], else [`DEFAULT_PROJECT`]
 //! ([`project_defaults`]). The views address a function by the key of the module it runs
-//! ([`ServiceKeys`]).
+//! ([`ServiceKeys`](crate::services::ServiceKeys)).
 
 pub use olai_stack_host::neon::*;
-
-use crate::keys::ServiceKeys;
 
 /// The project the app lists when the workspace names none: the one `neon.ts`
 /// deploys to.
@@ -21,12 +19,6 @@ pub fn project_defaults() -> ProjectDefaults {
     ProjectDefaults {
         env_var: Some(PROJECT_VAR.to_owned()),
         fallback: Some(DEFAULT_PROJECT.to_owned()),
-    }
-}
-
-impl FunctionKeys for ServiceKeys {
-    fn function(&self, slug: &str) -> String {
-        ServiceKeys::function(self, slug)
     }
 }
 
@@ -75,7 +67,7 @@ mod tests {
             }],
             ..NeonRequirements::default()
         };
-        let keys = ServiceKeys::new(&baseline_catalog(), &req);
+        let keys = crate::services::ServiceKeys::new(&baseline_catalog(), &req);
         assert_eq!(NeonNeeds::of(&req, &keys).functions, ["unity-catalog"]);
     }
 }

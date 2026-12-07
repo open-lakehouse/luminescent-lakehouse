@@ -68,11 +68,11 @@ mod tests {
     use futures::TryStreamExt;
 
     use super::*;
-    use crate::services::{Placement, Proxy, ProxyRequest, StaticDirectory, StubDirectory};
+    use crate::services::{Placement, Proxy, ProxyRequest, StaticDirectory};
 
     #[test]
     fn a_hand_binding_replaces_the_in_process_factory() {
-        assert!(in_process(&StubDirectory));
+        assert!(in_process(&StaticDirectory::default()));
         assert!(in_process(
             &StaticDirectory::parse("unity-catalog=http://localhost:8080").unwrap()
         ));
@@ -83,17 +83,17 @@ mod tests {
 
     #[tokio::test]
     async fn the_proxy_serves_the_reference_demo_in_process() {
-        let proxy = Proxy::new(Arc::new(StubDirectory))
+        let proxy = Proxy::new(Arc::new(StaticDirectory::default()))
             .with_in_process(FACTORY, reference().await.unwrap());
         let services = proxy.services();
         assert_eq!(services.len(), 1);
-        assert_eq!(services[0].module_id, FACTORY);
+        assert_eq!(services[0].key, FACTORY);
         assert_eq!(services[0].placement, Placement::Local);
 
         // Connect's JSON unary call, as the control room's transport makes it (binary).
         let (head, body) = proxy
             .send(ProxyRequest {
-                module_id: FACTORY.into(),
+                key: FACTORY.into(),
                 method: "POST".into(),
                 path: format!("{}/ListGraphs", factory_server::SERVICE_PATH),
                 headers: vec![("content-type".into(), "application/json".into())],
@@ -127,7 +127,7 @@ mod tests {
         }
         let (head, body) = proxy
             .send(ProxyRequest {
-                module_id: FACTORY.into(),
+                key: FACTORY.into(),
                 method: "POST".into(),
                 path: MCP_PATH.into(),
                 headers,
@@ -158,7 +158,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_in_process_factory_serves_plan_review_to_the_desktop() {
-        let proxy = Proxy::new(Arc::new(StubDirectory))
+        let proxy = Proxy::new(Arc::new(StaticDirectory::default()))
             .with_in_process(FACTORY, reference().await.unwrap());
         // `initialize`, declaring MCP Apps as the Agent view's connection does.
         let (status, session, init) = mcp(
@@ -240,7 +240,7 @@ mod tests {
     async fn factory_root(proxy: &Proxy) -> String {
         let (_, body) = proxy
             .send(ProxyRequest {
-                module_id: FACTORY.into(),
+                key: FACTORY.into(),
                 method: "POST".into(),
                 path: format!("{}/ListGraphs", factory_server::SERVICE_PATH),
                 headers: vec![("content-type".into(), "application/json".into())],

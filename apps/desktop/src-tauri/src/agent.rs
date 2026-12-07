@@ -27,7 +27,7 @@ async fn omnigent(state: &AppState, instance: &str) -> Result<Upstream, AgentErr
     state
         .directory
         .resolve_instance(&local, &remote, OMNIGENT)
-        .map_err(failed)?
+        .map_err(|e| failed(e.to_string()))?
         .ok_or(AgentError::NoOmnigent)
 }
 

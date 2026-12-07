@@ -9,12 +9,12 @@
 //! every instance, so the UI refreshes when a container starts, dies or changes health,
 //! whoever started it.
 //!
-//! The runner adds the app's own parts: the views' keys ([`ServiceKeys`]), the work graph's
-//! route check before a start ([`crate::workgraph_agents::check_routes`]), the service UIs
-//! and the gateway roots the service directory binds, and how an agent reaches MLflow's AI
-//! Gateway.
+//! The runner adds the app's own parts: the work graph's route check before a start
+//! ([`crate::workgraph_agents::check_routes`]), and which service UIs open in a window of
+//! their own ([`WINDOWED_UIS`]). Where each service is reached (its gateway root, or its
+//! function on the instance's branch) is the host's service directory
+//! ([`olai_stack_host::services`]), by the keys the views address them by.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -31,12 +31,12 @@ use olai_stack_runtime::{
     ComposeEngine, DockerCli, EnvProvider, KeychainProvider, LogOptions, SecretProviders,
 };
 use olai_stack_state::{InstanceId, Store};
-use olai_stack_topology::projection::plan_result_for_manifest;
 use serde::Serialize;
 
 pub use olai_stack_host::models::AgentConnect;
+pub use olai_stack_host::services::ServiceRoot;
+use olai_stack_topology::Vantage;
 
-use crate::keys::ServiceKeys;
 use crate::neon::{NeonEnvironments, NeonNeeds, NeonTarget, SecretSink};
 use crate::token_endpoint::TokenEndpoints;
 use crate::vars;
@@ -64,44 +64,9 @@ pub struct ServiceUi {
     pub url: String,
 }
 
-/// `name` as one DNS label: lowercase letters, digits and dashes.
-fn dns_label(name: &str) -> String {
-    let mapped: String = name
-        .chars()
-        .map(|c| match c.to_ascii_lowercase() {
-            c @ ('a'..='z' | '0'..='9') => c,
-            _ => '-',
-        })
-        .collect();
-    let label = mapped.trim_matches('-');
-    if label.is_empty() {
-        "trestle".into()
-    } else {
-        label.chars().take(63).collect()
-    }
-}
-
-/// Where one module of a running instance is reached: its gateway root.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-#[serde(rename_all = "camelCase")]
-pub struct ServiceRoot {
-    pub module_id: String,
-    pub url: String,
-}
-
-impl olai_stack_host::run::ModuleKeys for ServiceKeys {
-    fn module(&self, id: &str) -> String {
-        ServiceKeys::module(self, id)
-    }
-}
-
-/// The host as the app runs it: the views' keys, and no route carrying the apps token.
+/// The host as the app runs it: no route carrying the apps token.
 fn for_the_app(host: Host) -> Host {
-    host.with_keys(Arc::new(|catalog, req| {
-        Box::new(ServiceKeys::new(catalog, req))
-    }))
-    .with_start_check(Arc::new(|revision| {
+    host.with_start_check(Arc::new(|revision| {
         crate::workgraph_agents::check_routes(&revision.manifest().selection)
     }))
 }
@@ -195,16 +160,7 @@ impl Runner {
     /// The URLs of the functions the instance's branch runs for it, by the key the views
     /// address them by (none when it isn't bound to one).
     pub async fn function_roots(&self, instance_id: &str) -> Result<Vec<ServiceRoot>> {
-        Ok(self
-            .host
-            .function_roots(instance_id)
-            .await?
-            .into_iter()
-            .map(|r| ServiceRoot {
-                module_id: r.key,
-                url: r.url,
-            })
-            .collect())
+        self.host.function_roots(instance_id).await
     }
 
     /// Before branch `branch_id` goes: unbind the workspace's stopped instances on it.
@@ -252,6 +208,7 @@ impl Runner {
                     revision: None,
                     one_at_a_time,
                     bind: target.map(Into::into),
+                    ..StartOptions::default()
                 },
             )
             .await?;
@@ -327,86 +284,30 @@ impl Runner {
         self.host.describe(instance_id)
     }
 
-    /// What the instance's gateway exposes, by the key the views address each module by
-    /// ([`ServiceKeys`]): each module's root on the
-    /// gateway listener (surface) that serves it, `http://localhost:<port>/`, under the
-    /// base path its service serves itself at (headwaters' `/lineage`, so its UI's links
-    /// resolve behind the gateway). The services' clients send their own paths under
-    /// that root, as they do to a Neon Function's URL, where the service is at the root.
+    /// What the instance's gateway exposes from this machine, by the key the views address
+    /// each service by: each service's root on the gateway listener that serves it, under
+    /// the base path it serves itself at (headwaters' `/lineage`, so its UI's links resolve
+    /// behind the gateway). The services' clients send their own paths under that root, as
+    /// they do to a Neon Function's URL ([`Host::service_roots`]).
     pub fn bindings(&self, instance_id: &str) -> Result<Vec<ServiceRoot>> {
-        let (manifest, catalog) = self.host.placed_manifest(instance_id)?;
-        let plan = match manifest.plan(&catalog) {
-            Ok(plan) => plan,
-            Err(e) => {
-                tracing::warn!(instance = %instance_id, "the instance's revision doesn't plan: {e}");
-                return Ok(Vec::new());
-            }
-        };
-        let Some(origin) = plan.gateway_url() else {
-            return Ok(Vec::new());
-        };
-        let dto = plan_result_for_manifest(&manifest, &catalog).map_err(|e| RunError::Other {
-            message: e.to_string(),
-        })?;
-        let origin = reqwest::Url::parse(&origin).map_err(|e| RunError::Other {
-            message: format!("gateway URL `{origin}`: {e}"),
-        })?;
-        let keys = ServiceKeys::new(&catalog, &plan.neon_requirements());
-        let mut roots = BTreeMap::new();
-        for surface in dto.graph.nodes.iter().flat_map(|n| &n.surfaces) {
-            for exposed in &surface.exposes {
-                let base = plan
-                    .services
-                    .iter()
-                    .find(|(id, _)| id.as_str() == exposed.module)
-                    .and_then(|(_, specs)| specs.iter().find(|s| !s.base_path.is_empty()))
-                    .map_or("", |s| s.base_path.trim_end_matches('/'));
-                let mut url = origin.clone();
-                url.set_path(&format!("{base}/"));
-                url.set_query(None);
-                let _ = url.set_port(Some(surface.host_port));
-                roots.entry(keys.module(&exposed.module)).or_insert(url);
-            }
-        }
-        Ok(roots
-            .into_iter()
-            .map(|(module_id, url)| ServiceRoot {
-                module_id,
-                url: url.to_string(),
-            })
-            .collect())
+        self.host.service_roots(instance_id, &Vantage::Host)
     }
 
     /// The instance's service UIs that open in their own window ([`WINDOWED_UIS`]), at
-    /// their gateway roots on the instance's own host name.
+    /// their gateway roots on the instance's own host name ([`Host::service_uis`]).
     pub fn service_uis(&self, instance_id: &str) -> Result<Vec<ServiceUi>> {
-        let label = dns_label(
-            &self
-                .host
-                .instances()
-                .placement(&InstanceId(instance_id.to_owned()))?
-                .host_label,
-        );
-        let roots = self.bindings(instance_id)?;
-        let mut uis = Vec::new();
-        for (module, name) in WINDOWED_UIS {
-            let Some(root) = roots.iter().find(|r| r.module_id == *module) else {
-                continue;
-            };
-            let mut url = reqwest::Url::parse(&root.url).map_err(|e| RunError::Other {
-                message: format!("`{}`: {e}", root.url),
-            })?;
-            url.set_host(Some(&format!("{label}.localhost")))
-                .map_err(|e| RunError::Other {
-                    message: e.to_string(),
-                })?;
-            uis.push(ServiceUi {
-                module_id: (*module).to_owned(),
-                name: (*name).to_owned(),
-                url: url.to_string(),
-            });
-        }
-        Ok(uis)
+        let uis = self.host.service_uis(instance_id)?;
+        Ok(WINDOWED_UIS
+            .iter()
+            .filter_map(|(module, name)| {
+                let ui = uis.iter().find(|ui| ui.key == *module)?;
+                Some(ServiceUi {
+                    module_id: (*module).to_owned(),
+                    name: (*name).to_owned(),
+                    url: ui.url.clone(),
+                })
+            })
+            .collect())
     }
 
     /// How an agent on the laptop reaches the instance's MLflow AI Gateway, once its
@@ -429,6 +330,8 @@ impl Runner {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use crate::databricks;
     use crate::neon::binding_of;
     use olai_stack_runtime::{FakeCall, FakeEngine, Health};
@@ -628,7 +531,7 @@ mod tests {
             .unwrap();
         let roots = f.runner.function_roots(&started.id).await.unwrap();
         assert_eq!(roots.len(), 2, "{roots:?}");
-        assert_eq!(roots[1].module_id, "unity-catalog");
+        assert_eq!(roots[1].key, "unity-catalog");
     }
 
     #[tokio::test]
@@ -647,11 +550,11 @@ mod tests {
             );
             let bindings = f.runner.bindings(&started.id).unwrap();
             assert!(
-                bindings.iter().any(|b| b.module_id == "unity-catalog"),
+                bindings.iter().any(|b| b.key == "unity-catalog"),
                 "{implementation}: {bindings:?}"
             );
             assert!(
-                bindings.iter().all(|b| b.module_id != implementation),
+                bindings.iter().all(|b| b.key != implementation),
                 "{implementation}: {bindings:?}"
             );
         }
@@ -715,15 +618,15 @@ mod tests {
             roots,
             [
                 ServiceRoot {
-                    module_id: "headwaters".into(),
+                    key: "headwaters".into(),
                     url: "https://br-main-headwaters.compute.fake.neon.tech/".into()
                 },
                 ServiceRoot {
-                    module_id: "olai-pdp".into(),
+                    key: "olai-pdp".into(),
                     url: "https://br-main-authz.compute.fake.neon.tech/".into()
                 },
                 ServiceRoot {
-                    module_id: "unity-catalog".into(),
+                    key: "unity-catalog".into(),
                     url: "https://br-main-unitycatalog.compute.fake.neon.tech/".into()
                 },
             ]
@@ -734,7 +637,7 @@ mod tests {
         let at = |key: &str| {
             gateway
                 .iter()
-                .find(|r| r.module_id == key)
+                .find(|r| r.key == key)
                 .map(|r| r.url.clone())
                 .unwrap_or_else(|| panic!("{key} not on the gateway: {gateway:?}"))
         };
@@ -793,10 +696,7 @@ mod tests {
             .unwrap();
         assert_eq!(started.branch.unwrap().name, "main");
         let roots = f.runner.function_roots(&started.id).await.unwrap();
-        assert!(
-            roots.iter().any(|r| r.module_id == "unity-catalog"),
-            "{roots:?}"
-        );
+        assert!(roots.iter().any(|r| r.key == "unity-catalog"), "{roots:?}");
     }
 
     #[tokio::test]
@@ -923,6 +823,36 @@ mod tests {
         );
     }
 
+    /// The smoke test's second revision: headwaters added and started next to #1, on its
+    /// own slot, binds its own services there.
+    #[tokio::test]
+    async fn a_second_revision_binds_its_own_services_on_its_own_slot() {
+        let f = fixture();
+        f.state.commit(&f.dev).unwrap();
+        let first = f.runner.start(&f.dev, false, None).await.unwrap();
+        let mut selection = f.state.workspace(&f.workspace).unwrap().environments[0]
+            .selection
+            .clone();
+        let modules = selection.0["modules"].as_array_mut().unwrap();
+        if !modules.iter().any(|m| m == "headwaters") {
+            modules.push("headwaters".into());
+        }
+        f.state.set_selection(&f.dev, selection).unwrap();
+        f.state.commit(&f.dev).unwrap();
+        let second = f.runner.start(&f.dev, false, None).await.unwrap();
+        assert_ne!(first.id, second.id);
+        let bindings = f.runner.bindings(&second.id).unwrap();
+        let at = |key: &str| {
+            bindings
+                .iter()
+                .find(|b| b.key == key)
+                .map(|b| b.url.clone())
+                .unwrap_or_else(|| panic!("no {key} in {bindings:?} (slot {:?})", second.slot))
+        };
+        assert_eq!(at("unity-catalog"), "http://localhost:10080/");
+        assert_eq!(at("headwaters"), "http://localhost:10080/lineage/");
+    }
+
     #[tokio::test]
     async fn a_running_instance_binds_each_service_at_its_own_root_on_the_gateway() {
         let f = fixture();
@@ -939,7 +869,7 @@ mod tests {
         let bindings = f.runner.bindings(&started.id).unwrap();
         let uc = bindings
             .iter()
-            .find(|b| b.module_id == "unity-catalog")
+            .find(|b| b.key == "unity-catalog")
             .unwrap_or_else(|| panic!("unity-catalog in {bindings:?}"));
         assert_eq!(
             uc.url, "http://localhost:9080/",
@@ -948,11 +878,11 @@ mod tests {
         // headwaters serves itself under /lineage behind the gateway: that's its root.
         let headwaters = bindings
             .iter()
-            .find(|b| b.module_id == "headwaters")
+            .find(|b| b.key == "headwaters")
             .unwrap_or_else(|| panic!("headwaters in {bindings:?}"));
         assert_eq!(headwaters.url, "http://localhost:9080/lineage/");
         // RustFS has its own (S3) listener.
-        let rustfs = bindings.iter().find(|b| b.module_id == "rustfs");
+        let rustfs = bindings.iter().find(|b| b.key == "rustfs");
         assert!(
             rustfs.is_some_and(|b| b.url.starts_with("http://localhost:") && b.url != uc.url),
             "{bindings:?}"
@@ -981,7 +911,7 @@ mod tests {
         let at = |key: &str| {
             bindings
                 .iter()
-                .find(|b| b.module_id == key)
+                .find(|b| b.key == key)
                 .map(|b| b.url.clone())
                 .unwrap_or_else(|| panic!("{key} not bound: {bindings:?}"))
         };
@@ -1513,12 +1443,5 @@ mod tests {
             }
         }
         out
-    }
-
-    #[test]
-    fn host_labels_are_dns_labels() {
-        assert_eq!(dns_label("local-dev-r1"), "local-dev-r1");
-        assert_eq!(dns_label("My_WS-dev-r2"), "my-ws-dev-r2");
-        assert_eq!(dns_label("--"), "trestle");
     }
 }

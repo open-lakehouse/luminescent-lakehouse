@@ -702,7 +702,15 @@ in-process (`Proxy::with_in_process`, through `Router::oneshot`), with no port,
 ahead of the directory, and lists it as `local`. The reference factory is the
 only one (below).
 
-`LUMINESCENT_SERVICES=module=url[,module=url…]` binds modules by hand, ahead of
+The directory, the keys and the proxy are olai-stack-host's `services`
+(trestle#511), as the CLI's `trestle services <ws>/<env>` lists them: a running
+instance's gateway roots (`Host::service_roots`), its branch's functions
+(`Host::function_roots`), and its UIs (`Host::service_uis`, of which the app opens
+`WINDOWED_UIS`). shell-core's `services` re-exports them with the app's two
+variables below; what the UI gets of a service is its key and placement
+(`ServiceInfo`), never a URL or a credential.
+
+`LUMINESCENT_SERVICES=key=url[,key=url…]` binds services by hand, ahead of
 the current environment's. A loopback URL is `local`, any other `remote`:
 
 ```bash

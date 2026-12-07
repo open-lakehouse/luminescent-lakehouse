@@ -50,7 +50,7 @@ describe("serviceFetch", () => {
       { method: "POST", headers: { accept: "application/json" }, body: "{}" },
     );
     expect(sent?.request).toEqual({
-      moduleId: "unity-catalog",
+      key: "unity-catalog",
       method: "POST",
       path: "/api/2.1/unity-catalog/catalogs?max_results=1",
       headers: expect.arrayContaining([["accept", "application/json"]]),
@@ -76,7 +76,7 @@ describe("serviceFetch", () => {
 
   test("an unbound module is ServiceUnavailableError", async () => {
     mockIPC(async () => {
-      throw { kind: "unbound", moduleId: "unity-catalog" };
+      throw { kind: "unbound", key: "unity-catalog" };
     });
     const error = await serviceFetch("unity-catalog")("/").catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ServiceUnavailableError);

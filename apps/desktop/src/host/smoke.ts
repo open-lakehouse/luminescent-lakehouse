@@ -538,7 +538,7 @@ const checks: [string, () => Promise<unknown>][] = [
       const { Channel } = await import("@tauri-apps/api/core");
       const result = await commands.serviceFetch(
         0,
-        { moduleId: UNBOUND, method: "GET", path: "/", headers: [], body: null },
+        { key: UNBOUND, method: "GET", path: "/", headers: [], body: null },
         new Channel(),
       );
       if (result.status !== "error" || result.error.kind !== "unbound") {
@@ -844,7 +844,7 @@ const dockerStartChecks: [string, () => Promise<unknown>][] = [
     "the started instance is the current environment, its gateway's services bound",
     async () => {
       await waitCurrentRevision(1, 5000);
-      const bound = (await commands.listServices()).map((s) => s.moduleId);
+      const bound = (await commands.listServices()).map((s) => s.key);
       if (!bound.includes(UNITY_CATALOG)) throw new Error(`bound: ${bound.join(", ")}`);
       return bound.join(", ");
     },
@@ -931,6 +931,33 @@ const dockerStartChecks: [string, () => Promise<unknown>][] = [
         }
         await new Promise((r) => setTimeout(r, 100));
       }
+    },
+  ],
+  [
+    "dev #1's MLflow API answers through the proxy, and the webview sees no URL or credential",
+    async () => {
+      if (!window.__LL_SMOKE_UIS__) return "skipped (LUMINESCENT_SMOKE_UIS unset)";
+      const res = await hostFetch("mlflow")("/api/2.0/mlflow/experiments/search?max_results=1");
+      const body = await res.text();
+      if (!res.ok) throw new Error(`MLflow: ${res.status} ${body.slice(0, 200)}`);
+      if (!JSON.parse(body).experiments) throw new Error(`MLflow: ${body.slice(0, 200)}`);
+      // What the UI sees of the directory: a key and a placement, nothing else.
+      const services = await commands.listServices();
+      for (const s of services) {
+        const fields = Object.keys(s).sort().join(",");
+        if (fields !== "key,placement") throw new Error(`a service shows ${fields}`);
+      }
+      const seen = [
+        JSON.stringify(services),
+        JSON.stringify([...res.headers.entries()]),
+        body,
+      ].join("\n");
+      // No base URL, and no token the app was given (LUMINESCENT_SERVICE_TOKENS).
+      const leaks = [/:\/\/(localhost|127\.0\.0\.1|envoy)/, /olk_/, /bearer /i].filter((re) =>
+        re.test(seen),
+      );
+      if (leaks.length > 0) throw new Error(`the webview saw ${leaks.join(", ")}`);
+      return `${services.map((s) => `${s.key} (${s.placement})`).join(", ")}; no URL or token`;
     },
   ],
   [
@@ -1200,9 +1227,7 @@ function neonChecks(branch: string): [string, () => Promise<unknown>][] {
         const bound = await (async () => {
           const until = Date.now() + TIMEOUT_MS;
           for (;;) {
-            const now = (await commands.listServices()).map(
-              (s) => `${s.moduleId} (${s.placement})`,
-            );
+            const now = (await commands.listServices()).map((s) => `${s.key} (${s.placement})`);
             if (now.some((b) => b.startsWith(`${UNITY_CATALOG} (remote`))) return now;
             if (Date.now() > until) throw new Error(`bound: ${now.join(", ")}`);
             await new Promise((r) => setTimeout(r, 100));
