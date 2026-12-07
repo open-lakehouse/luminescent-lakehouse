@@ -61,11 +61,6 @@ pub(crate) mod test_support {
         (dir, builder.build(), keychain)
     }
 
-    /// The directory the host's database is in (`TRESTLE_HOME`), where instances render.
-    pub(crate) fn home(host: &Host) -> std::path::PathBuf {
-        host.store().path().parent().unwrap().to_path_buf()
-    }
-
     /// Set environment `id`'s draft selection at its current version.
     pub(crate) async fn set_selection(host: &Host, id: &str, selection: Json) -> u64 {
         let expected = host
