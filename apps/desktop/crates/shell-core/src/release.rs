@@ -1,6 +1,7 @@
-//! The release this app ships with: the product defaults of olai-stack-host's release
-//! client ([`ReleaseDefaults`]), which plans an environment on Neon from its release's
-//! distribution manifest (docs/desktop.md, "Neon branch").
+//! The app's product defaults for the host: the release this app ships with, the defaults of
+//! olai-stack-host's release client ([`ReleaseDefaults`]), which plans an environment on Neon
+//! from its release's distribution manifest (docs/desktop.md, "Neon branch"); and the Neon
+//! project a workspace without one of its own uses ([`project_defaults`]).
 //!
 //! An environment that goes onto Neon is pinned to [`DEFAULT_VERSION`] of [`REPOSITORY`], the
 //! release this app ships with (Configure → Neon changes it). The client, its fetch, cache and
@@ -8,6 +9,7 @@
 
 use std::sync::Arc;
 
+use olai_stack_host::neon::ProjectDefaults;
 use olai_stack_host::release::{ReleaseDefaults, Releases};
 
 /// The release an environment that goes onto Neon is pinned to: the one this app ships with.
@@ -35,9 +37,45 @@ pub fn releases() -> Arc<Releases> {
     Arc::new(Releases::github(defaults()))
 }
 
+/// The project the app lists when the workspace names none: the one `neon.ts`
+/// deploys to.
+pub const DEFAULT_PROJECT: &str = "cool-poetry-28343550";
+
+/// Overrides [`DEFAULT_PROJECT`] (not a workspace's own project).
+pub const PROJECT_VAR: &str = "LUMINESCENT_NEON_PROJECT";
+
+/// Where a workspace without a project of its own (`trestle ws set-neon`) takes one from:
+/// [`PROJECT_VAR`], else [`DEFAULT_PROJECT`].
+pub fn project_defaults() -> ProjectDefaults {
+    ProjectDefaults {
+        env_var: Some(PROJECT_VAR.to_owned()),
+        fallback: Some(DEFAULT_PROJECT.to_owned()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_workspace_without_a_project_takes_the_default() {
+        use olai_stack_host::neon::ProjectSource;
+        let dir = tempfile::tempdir().unwrap();
+        let host = crate::test_support::builder_on(dir.path(), Default::default())
+            .neon(
+                Arc::new(olai_stack_runtime::neon::FakeNeon::new("p")),
+                project_defaults(),
+            )
+            .build();
+        let ws = host.store().create_workspace("local", false).unwrap();
+        let (project, source) = host.neon_project(&ws.id.0).unwrap();
+        if std::env::var(PROJECT_VAR).is_err() {
+            assert_eq!(
+                (project.as_str(), source),
+                (DEFAULT_PROJECT, ProjectSource::Default)
+            );
+        }
+    }
 
     #[test]
     fn the_app_ships_with_the_root_placeholder_s_release() {

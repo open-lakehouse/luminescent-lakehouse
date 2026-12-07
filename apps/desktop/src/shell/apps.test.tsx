@@ -136,7 +136,7 @@ test("the menu's Apps opens the instance's Catalog, which makes it current", asy
   const shell = await renderFrame();
   await commit(shell);
   // Started earlier (the CLI, or before a restart): running, but not current.
-  const started = await shell.state.runStart(shell.dev);
+  const started = await shell.state.start(shell.dev);
   if (started.status !== "ok") throw new Error("start");
   await waitFor(() => expect(envState()).toBe("running"));
   expect(shell.host.environment.current()).toBeNull();
@@ -165,7 +165,7 @@ test("the menu's Apps opens the instance's Catalog, which makes it current", asy
 test("Query is an app of an instance that serves Unity Catalog, and ⌘K reaches it", async () => {
   const shell = await renderFrame();
   await commit(shell);
-  const started = await shell.state.runStart(shell.dev);
+  const started = await shell.state.start(shell.dev);
   if (started.status !== "ok") throw new Error("start");
   await waitFor(() => expect(envState()).toBe("running"));
 
@@ -184,7 +184,7 @@ test("Query is an app of an instance that serves Unity Catalog, and ⌘K reaches
 test("a starting instance is listed, and its apps wait until it is up", async () => {
   const shell = await renderFrame();
   await commit(shell);
-  const started = await shell.state.runStart(shell.dev);
+  const started = await shell.state.start(shell.dev);
   if (started.status !== "ok") throw new Error("start");
   await waitFor(() => expect(envState()).toBe("running"));
   const all = (over: Partial<ServiceRow>) =>
@@ -205,11 +205,11 @@ test("a starting instance is listed, and its apps wait until it is up", async ()
 test("two environments running: the selector moves the apps to the one picked", async () => {
   const shell = await renderFrame();
   await commit(shell);
-  const prod = await shell.state.stateCreateEnvironment(shell.workspaceId, "prod", null);
+  const prod = await shell.state.createEnvironment(shell.workspaceId, "prod", null);
   if (prod.status !== "ok") throw new Error("prod");
   await commit(shell, prod.data.id);
-  const dev = await shell.state.runStart(shell.dev);
-  const prodRun = await shell.state.runStart(prod.data.id);
+  const dev = await shell.state.start(shell.dev);
+  const prodRun = await shell.state.start(prod.data.id);
   if (dev.status !== "ok" || prodRun.status !== "ok") throw new Error("start");
   await waitFor(() => expect(envState()).toBe("running"));
 
@@ -236,7 +236,7 @@ test("MLflow shows in place, hides under an overlay, pops out and comes back", a
     onEmbed: (instance, module, bounds) => embeds.push([instance, module, bounds]),
   });
   await commit(shell);
-  const started = await shell.state.runStart(shell.dev);
+  const started = await shell.state.start(shell.dev);
   if (started.status !== "ok") throw new Error("start");
   const id = started.data.id;
   await waitFor(() => expect(envState()).toBe("running"));
@@ -293,7 +293,7 @@ test("where the host can't embed (Linux), MLflow opens in a window", async () =>
     onEmbed: (...call) => embeds.push(call),
   });
   await commit(shell);
-  const started = await shell.state.runStart(shell.dev);
+  const started = await shell.state.start(shell.dev);
   if (started.status !== "ok") throw new Error("start");
   await waitFor(() => expect(envState()).toBe("running"));
   await clickMenuAction("Apps");

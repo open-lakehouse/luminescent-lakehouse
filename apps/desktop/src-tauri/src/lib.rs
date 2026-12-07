@@ -2,23 +2,21 @@
 //!
 //! Kept thin on purpose: anything testable without a webview lives in `shell-core`.
 
-mod agent;
-mod commands;
+mod app;
+mod host_api;
 mod mcp_app;
-mod query;
-mod run;
-mod workgraph_agents;
-mod workspace;
 
 use std::sync::Arc;
 use std::time::Duration;
 
+use app::{agent, instances, query, services, shell, workgraph_agents};
+use host_api::{machine, models, neon, planner, state, vars};
+use olai_stack_host::run::{CurrentEnvironment, ReconcileReport};
+use olai_stack_host::services::{CurrentDirectory, Proxy, ServiceTokens, StaticDirectory};
+use olai_stack_host::toolchain;
 use serde::Serialize;
 use shell_core::factory;
-use shell_core::services::CurrentDirectory;
-use shell_core::services::{Proxy, SERVICES_VAR, ServiceTokens, StaticDirectory, TOKENS_VAR};
 use shell_core::settings::SettingsFile;
-use shell_core::toolchain;
 use tauri::webview::PageLoadEvent;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_specta::{Builder, Event, collect_commands, collect_events};
@@ -44,34 +42,38 @@ const SMOKE_UC_VAR: &str = "LUMINESCENT_SMOKE_UC";
 const SMOKE_LINEAGE_VAR: &str = "LUMINESCENT_SMOKE_LINEAGE";
 /// `1`: the Docker smoke adds MLflow to dev and checks its embed in dev's tab.
 const SMOKE_UIS_VAR: &str = "LUMINESCENT_SMOKE_UIS";
+/// Binds services to fixed URLs, for development and the smoke test, ahead of what the
+/// current environment binds: `key=url[,key=url…]` (`StaticDirectory::parse`).
+const SERVICES_VAR: &str = "LUMINESCENT_SERVICES";
+/// Bearer tokens for remote services, until the shell signs in with Neon Auth:
+/// `key=token[,key=token…]` (`ServiceTokens::parse`), e.g. a service account's `olk_` API
+/// key for `unity-catalog` (docs/desktop.md).
+const TOKENS_VAR: &str = "LUMINESCENT_SERVICE_TOKENS";
 /// Where the app's settings live, instead of its data directory.
 const SETTINGS_DIR_VAR: &str = "LUMINESCENT_SETTINGS_DIR";
 
 /// Shared state behind the commands.
 pub struct AppState {
     proxy: Proxy,
-    inflight: commands::Inflight,
+    inflight: services::Inflight,
     /// Log streams, by the UI's stream id, so the viewer can stop one.
-    logs: commands::Inflight,
+    logs: services::Inflight,
     /// Started with `--smoke`: the UI runs its smoke checks and reports back.
     smoke: bool,
-    /// trestle's shared state store (`$TRESTLE_HOME/state.db`), shared with the CLI.
-    store: workspace::SharedStore,
-    /// Starts and stops instances on Docker, as the CLI does.
-    runner: run::SharedRunner,
+    /// The app's host (shell-core's `Runner`): trestle's shared state store
+    /// (`$TRESTLE_HOME/state.db`, shared with the CLI), instances on Docker, Neon branches.
+    runner: instances::SharedRunner,
     /// What the proxy resolves modules against: bound by hand, then the current
     /// environment's.
     directory: Arc<CurrentDirectory>,
-    /// Lists Neon branches and binds their functions.
-    neon: run::SharedNeon,
     /// The current environment (a running instance or a Neon branch), if any.
-    current: run::Current,
+    current: instances::Current,
     /// What the launch's reconcile found, once it ran.
-    reconciled: std::sync::Mutex<Option<shell_core::instances::ReconcileReport>>,
+    reconciled: std::sync::Mutex<Option<ReconcileReport>>,
     /// Instances started from the app in this session.
-    started: run::Started,
+    started: instances::Started,
     /// The service UIs open, in windows or embedded.
-    windows: run::ServiceWindows,
+    windows: instances::ServiceWindows,
     /// The query engines of the instances queried, and the queries running (none
     /// without the `query` feature).
     query: query::QueryHost,
@@ -86,17 +88,16 @@ pub struct AppState {
 #[serde(rename_all = "camelCase")]
 pub struct EnvironmentChanged {
     pub key: String,
-    pub current: Option<shell_core::instances::CurrentEnvironment>,
+    pub current: Option<CurrentEnvironment>,
 }
 
 impl EnvironmentChanged {
     /// `current` with its key: one per instance or branch, `none` without one.
-    pub fn of(current: Option<shell_core::instances::CurrentEnvironment>) -> Self {
+    pub fn of(current: Option<CurrentEnvironment>) -> Self {
         EnvironmentChanged {
-            key: current.as_ref().map_or_else(
-                || "none".into(),
-                shell_core::instances::CurrentEnvironment::key,
-            ),
+            key: current
+                .as_ref()
+                .map_or_else(|| "none".into(), CurrentEnvironment::key),
             current,
         }
     }
@@ -106,73 +107,75 @@ impl EnvironmentChanged {
 pub fn specta_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new()
         .commands(collect_commands![
-            commands::doctor,
-            commands::list_services,
-            commands::service_fetch,
-            commands::service_fetch_cancel,
-            commands::smoke_report,
-            commands::open_external,
-            workspace::state_location,
-            workspace::state_workspaces,
-            workspace::state_create_workspace,
-            workspace::state_workspace,
-            workspace::state_create_environment,
-            workspace::state_delete_environment,
-            workspace::state_set_selection,
-            workspace::state_release,
-            workspace::state_set_release,
-            workspace::state_rename_environment,
-            workspace::state_revisions,
-            workspace::state_revision,
-            workspace::state_commit,
-            workspace::state_import,
-            workspace::state_export_workspace,
-            workspace::state_export_revision,
-            workspace::pick_directory,
-            workspace::planner_catalog,
-            workspace::planner_plan,
-            workspace::planner_bundle,
-            run::run_workspace,
-            run::run_start,
+            // The Host API's operations (docs/environment-host.md, "Host API").
+            machine::doctor,
+            machine::databricks_profiles,
+            state::workspaces,
+            state::create_workspace,
+            state::workspace_snapshot,
+            state::create_environment,
+            state::delete_environment,
+            state::set_selection,
+            state::rename_environment,
+            state::draft_release,
+            state::set_release,
+            state::revisions,
+            state::revision,
+            state::commit,
+            state::import,
+            state::export_workspace,
+            state::export_revision,
+            planner::catalog,
+            planner::plan,
+            planner::bundle,
+            vars::vars,
+            vars::set_vars,
+            vars::unset_vars,
+            vars::effective_view,
+            host_api::run::workspace_run,
+            host_api::run::start,
+            host_api::run::stop_environment,
+            host_api::run::stop_instance,
+            host_api::run::logs,
+            host_api::run::logs_stop,
+            host_api::run::missing_secrets,
+            host_api::run::neon_needs,
+            host_api::run::connect_agent,
+            neon::neon_projects,
+            neon::neon_branches,
+            neon::create_neon_branch,
+            neon::delete_neon_branch,
+            neon::reset_neon_branch,
+            models::models,
+            models::set_models,
+            models::models_neon_gateway,
+            // The app's own.
+            shell::state_location,
+            shell::pick_directory,
+            shell::open_external,
+            shell::smoke_report,
+            services::list_services,
+            services::service_fetch,
+            services::service_fetch_cancel,
+            instances::use_instance,
+            instances::current_environment,
+            instances::reconciled,
+            instances::neon_target_set,
+            instances::settings_get,
+            instances::settings_set_quit,
+            instances::settings_set_one_at_a_time,
+            instances::windowed_uis,
+            instances::open_service_window,
+            instances::service_embeds_supported,
+            instances::embed_service_ui,
+            instances::service_embed,
+            instances::service_window,
+            instances::smoke_embed_cookies,
             workgraph_agents::agents_get,
             workgraph_agents::agents_enable,
             workgraph_agents::agents_disable,
             workgraph_agents::agents_rotate,
             workgraph_agents::agents_set_key,
-            run::run_stop,
-            run::run_stop_instance,
-            run::run_use,
-            run::run_current,
-            run::run_reconciled,
-            run::run_service_uis,
-            run::open_service_window,
-            run::service_embeds_supported,
-            run::embed_service_ui,
-            run::service_embed,
-            run::service_window,
-            run::smoke_embed_cookies,
-            run::instance_logs,
-            run::instance_logs_stop,
-            run::settings_get,
-            run::settings_set_quit,
-            run::settings_set_one_at_a_time,
-            run::neon_branches,
-            run::neon_projects,
-            run::databricks_profiles,
-            run::run_missing_secrets,
-            run::run_connect_agent,
-            run::models_neon_gateway,
-            workspace::models_get,
-            workspace::models_set,
-            workspace::vars_get,
-            workspace::vars_set,
-            workspace::vars_unset,
-            run::run_effective_env,
-            run::neon_target_set,
-            run::neon_needs,
-            run::neon_create_branch,
-            run::neon_delete_branch,
-            run::neon_reset_branch,
             query::query_run,
             query::query_cancel,
             agent::agent_status,
@@ -184,9 +187,9 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         ])
         .events(collect_events![
             EnvironmentChanged,
-            workspace::StateChanged,
-            run::InstanceChanged,
-            run::Reconciled
+            shell::StateChanged,
+            instances::InstanceChanged,
+            instances::Reconciled
         ])
 }
 
@@ -247,11 +250,10 @@ pub fn run() {
     adopt_login_shell_path();
     let smoke = std::env::args().any(|arg| arg == "--smoke");
     let builder = specta_builder();
-    let store = workspace::open_store();
+    let runner = instances::open_runner();
     let (directory, in_process_factory) = service_directory();
     let proxy = service_proxy(directory.clone(), in_process_factory);
-    let neon = run::neon_for(&store);
-    if let Err(e) = &store {
+    if let Err(e) = &runner {
         eprintln!("the shared state store is unavailable: {e}");
     }
 
@@ -268,9 +270,7 @@ pub fn run() {
             inflight: Default::default(),
             logs: Default::default(),
             smoke,
-            runner: run::runner_for(&store, &neon),
-            neon,
-            store: store.clone(),
+            runner: runner.clone(),
         })
         .invoke_handler(builder.invoke_handler())
         // The MCP Apps sandbox proxy, on an origin of its own (src/mcp_app.rs).
@@ -287,19 +287,18 @@ pub fn run() {
                 Some(dir) => dir.into(),
                 None => app.path().app_data_dir()?,
             };
-            app.manage::<run::SharedSettings>(Arc::new(SettingsFile::load(&settings_dir)));
-            workspace::watch(app.handle().clone(), &store);
-            let runner = app.state::<AppState>().runner.clone();
-            run::watch_instances(app.handle().clone(), &runner);
-            run::reconcile_at_launch(app.handle().clone(), &runner);
+            app.manage::<instances::SharedSettings>(Arc::new(SettingsFile::load(&settings_dir)));
+            shell::watch_state(app.handle().clone(), &runner);
+            instances::watch_instances(app.handle().clone(), &runner);
+            instances::reconcile_at_launch(app.handle().clone(), &runner);
             // The window is built here rather than in tauri.conf.json, so a smoke run can
             // flag itself to the UI before any script runs.
             let mut window =
-                WebviewWindowBuilder::new(app, run::MAIN_WINDOW, WebviewUrl::default())
+                WebviewWindowBuilder::new(app, instances::MAIN_WINDOW, WebviewUrl::default())
                     // A (re)load starts with no tab open: no embedded service UI either.
                     .on_page_load(|window, payload| {
                         if payload.event() == PageLoadEvent::Started {
-                            run::close_embeds(window.app_handle());
+                            instances::close_embeds(window.app_handle());
                         }
                     })
                     .title("Luminescent Lakehouse")
@@ -351,7 +350,7 @@ pub fn run() {
         .run(|app, event| {
             // Stop on quit: the exit waits for the stops (the second request goes through).
             if let tauri::RunEvent::ExitRequested { api, .. } = event
-                && run::stop_on_quit(app)
+                && instances::stop_on_quit(app)
             {
                 api.prevent_exit();
             }

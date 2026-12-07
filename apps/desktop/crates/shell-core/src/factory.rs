@@ -1,7 +1,7 @@
 //! The agentic factory's API as an in-process service: `factory_server::router()` over
 //! the built-in extension (the reference kind set), on an in-memory work graph seeded with
 //! the demo plan, with no reconciler, so nothing is dispatched. The proxy serves it under
-//! [`FACTORY`] without a port ([`crate::services::Proxy::with_in_process`]).
+//! [`FACTORY`] without a port ([`olai_stack_host::services::Proxy::with_in_process`]).
 //!
 //! It also serves the factory's MCP server (`workgraph-mcp`) at [`MCP_PATH`], for the
 //! Agent view's own connection: the MCP Apps' views (plan review) and their app-only
@@ -17,7 +17,7 @@ use std::sync::Arc;
 use factory_core::{FactoryBuilder, Registry, olai};
 use workgraph_mcp::{Grant, ToolPolicy, WorkgraphMcp};
 
-use crate::services::ServiceDirectory;
+use olai_stack_host::services::ServiceDirectory;
 
 /// The key the control room addresses the factory by (factory-client's
 /// `FACTORY_SERVICE_KEY`).
@@ -68,7 +68,7 @@ mod tests {
     use futures::TryStreamExt;
 
     use super::*;
-    use crate::services::{Placement, Proxy, ProxyRequest, StaticDirectory};
+    use olai_stack_host::services::{Placement, Proxy, ProxyRequest, StaticDirectory};
 
     #[test]
     fn a_hand_binding_replaces_the_in_process_factory() {

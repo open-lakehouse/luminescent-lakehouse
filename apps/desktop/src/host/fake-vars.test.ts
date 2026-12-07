@@ -4,9 +4,9 @@ import { createFakeVars, MASK } from "./fake-vars";
 
 async function setup() {
   const state = createFakeState({ modules: [] });
-  const ws = await state.stateCreateWorkspace("local", false, "dev");
+  const ws = await state.createWorkspace("local", false, "dev");
   if (ws.status === "error") throw new Error("no workspace");
-  const snapshot = await state.stateWorkspace(ws.data.id);
+  const snapshot = await state.workspaceSnapshot(ws.data.id);
   if (snapshot.status === "error") throw new Error("no snapshot");
   const env = snapshot.data.environments[0]?.id ?? "";
   return { state, vars: createFakeVars(state), ws: ws.data.id, env };
@@ -47,8 +47,8 @@ describe("fake vars", () => {
     await vars.set({ scope: "workspace", workspace: ws }, "A", { kind: "literal", value: "ws" });
     await vars.set({ scope: "draft", environment: env }, "A", { kind: "literal", value: "rev" });
     await vars.set({ scope: "local", environment: env }, "S", { kind: "secret", value: "x" });
-    await state.stateCommit(env);
-    const started = await state.runStart(env, false, { kind: "existing", branch: "main" });
+    await state.commit(env);
+    const started = await state.start(env, false, { kind: "existing", branch: "main" });
     if (started.status === "error") throw new Error("no start");
     const id = started.data.id;
     await vars.set({ scope: "instance", instance: id }, "A", { kind: "literal", value: "mine" });

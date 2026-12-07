@@ -18,9 +18,8 @@ import {
   type CurrentEnvironment,
   commands,
   events,
+  type HostError,
   type LogMessage,
-  type RunError,
-  type StateError,
 } from "./bindings";
 import { createNativePlanner } from "./native-planner";
 import { hostQueryRunner } from "./query";
@@ -32,7 +31,9 @@ import {
   subscribeWith,
 } from "./workspace-store";
 
-function unwrapRun<T>(result: { status: "ok"; data: T } | { status: "error"; error: RunError }): T {
+function unwrapRun<T>(
+  result: { status: "ok"; data: T } | { status: "error"; error: HostError },
+): T {
   if (result.status === "error") throw runFailure(result.error);
   return result.data;
 }
@@ -54,7 +55,7 @@ function unwrapString<T>(
   return result.data;
 }
 
-function unwrap<T>(result: { status: "ok"; data: T } | { status: "error"; error: StateError }): T {
+function unwrap<T>(result: { status: "ok"; data: T } | { status: "error"; error: HostError }): T {
   if (result.status === "error") throw new Error(stateErrorMessage(result.error));
   return result.data;
 }
@@ -93,7 +94,7 @@ export function toRef(current: CurrentEnvironment | null): EnvironmentRef | null
  */
 async function liveEnvironment(directory: { refresh(): Promise<void> }): Promise<EnvironmentScope> {
   // The key comes from Rust (`CurrentEnvironment::key`), here and in every event.
-  const initial = await commands.runCurrent();
+  const initial = await commands.currentEnvironment();
   let current = toRef(initial.current ?? null);
   let key = initial.key;
   const listeners = new Set<() => void>();
@@ -131,9 +132,7 @@ export async function createDesktopHosts(): Promise<DesktopHosts> {
     },
     shell: {
       async doctor() {
-        const result = await commands.doctor();
-        if (result.status === "error") throw new Error(result.error);
-        return result.data;
+        return unwrapRun(await commands.doctor());
       },
       planner: createNativePlanner(),
       // `mcp-app://localhost/sandbox.html` (`http://mcp-app.localhost/…` on Windows),
@@ -173,37 +172,36 @@ export async function createDesktopHosts(): Promise<DesktopHosts> {
       },
       workspaces: {
         location: async () => unwrap(await commands.stateLocation()),
-        list: async () => unwrap(await commands.stateWorkspaces()),
+        list: async () => unwrap(await commands.workspaces()),
         create: async (name, firstEnv) =>
-          unwrap(await commands.stateCreateWorkspace(name, false, firstEnv)),
+          unwrap(await commands.createWorkspace(name, false, firstEnv)),
         store: (id, options) =>
           createStateWorkspaceStore(id, commands, listenStateChanged, options),
         subscribe: (onChange) => subscribeWith(listenStateChanged, onChange),
         environments: async (id) =>
-          unwrap(await commands.stateWorkspace(id)).environments.map(({ id, name, head }) => ({
+          unwrap(await commands.workspaceSnapshot(id)).environments.map(({ id, name, head }) => ({
             id,
             name,
             head,
           })),
         pickDirectory: (title) => commands.pickDirectory(title),
-        import: async (dir, workspace) => unwrap(await commands.stateImport(dir, workspace, null)),
-        exportWorkspace: async (id, parent) =>
-          unwrap(await commands.stateExportWorkspace(id, parent)),
+        import: async (dir, workspace) => unwrap(await commands.import(dir, workspace, null)),
+        exportWorkspace: async (id, parent) => unwrap(await commands.exportWorkspace(id, parent)),
         exportRevision: async (environment, revision, parent) =>
-          unwrap(await commands.stateExportRevision(environment, revision, parent)),
+          unwrap(await commands.exportRevision(environment, revision, parent)),
       },
       run: {
-        workspace: async (id) => unwrapRun(await commands.runWorkspace(id)),
-        start: async (environment) => unwrapRun(await commands.runStart(environment)),
+        workspace: async (id) => unwrapRun(await commands.workspaceRun(id)),
+        start: async (environment) => unwrapRun(await commands.start(environment)),
         neonNeeds: async (environment) => unwrapRun(await commands.neonNeeds(environment)),
         stop: async (environment) => {
-          unwrapRun(await commands.runStop(environment));
+          unwrapRun(await commands.stopEnvironment(environment));
         },
         stopInstance: async (instance) => {
-          unwrapRun(await commands.runStopInstance(instance));
+          unwrapRun(await commands.stopInstance(instance));
         },
         use: async (instance) => {
-          unwrapRun(await commands.runUse(instance));
+          unwrapRun(await commands.useInstance(instance));
         },
         subscribe: (onChange) =>
           subscribeWith(
@@ -217,17 +215,17 @@ export async function createDesktopHosts(): Promise<DesktopHosts> {
           channel.onmessage = (message) => {
             if (!stopped) onMessage(message);
           };
-          void commands.instanceLogs(id, instance, tail, follow, channel).then((result) => {
+          void commands.logs(id, instance, tail, follow, channel).then((result) => {
             if (result.status === "error")
               onMessage({ kind: "error", message: runFailure(result.error).message });
           });
           return () => {
             stopped = true;
-            void commands.instanceLogsStop(id);
+            void commands.logsStop(id);
           };
         },
-        serviceUis: async (instance) => unwrapRun(await commands.runServiceUis(instance)),
-        connectAgent: async (instance) => unwrapRun(await commands.runConnectAgent(instance)),
+        serviceUis: async (instance) => unwrapRun(await commands.windowedUis(instance)),
+        connectAgent: async (instance) => unwrapRun(await commands.connectAgent(instance)),
         openServiceWindow: async (instance, module) => {
           unwrapRun(await commands.openServiceWindow(instance, module));
         },
@@ -235,7 +233,7 @@ export async function createDesktopHosts(): Promise<DesktopHosts> {
         embedServiceUi: async (instance, module, bounds) => {
           unwrapRun(await commands.embedServiceUi(instance, module, bounds));
         },
-        reconciled: () => commands.runReconciled(),
+        reconciled: () => commands.reconciled(),
         onReconciled: (onDone) =>
           subscribeWith((cb) => events.reconciled.listen(() => cb()), onDone),
         settings: () => commands.settingsGet(),
@@ -249,12 +247,12 @@ export async function createDesktopHosts(): Promise<DesktopHosts> {
         projects: async () => unwrapRun(await commands.neonProjects()),
         setTarget: async (environment, target) =>
           unwrapString(await commands.neonTargetSet(environment, target)),
-        release: async (environment) => unwrap(await commands.stateRelease(environment)),
+        release: async (environment) => unwrap(await commands.draftRelease(environment)),
         setRelease: async (environment, version) =>
-          unwrap(await commands.stateSetRelease(environment, version)).release,
+          unwrap(await commands.setRelease(environment, version)).release,
         createBranch: async (workspace, name, options) =>
           unwrapRun(
-            await commands.neonCreateBranch(
+            await commands.createNeonBranch(
               workspace,
               options?.project ?? null,
               name,
@@ -262,19 +260,19 @@ export async function createDesktopHosts(): Promise<DesktopHosts> {
             ),
           ),
         deleteBranch: async (workspace, branch) =>
-          unwrapRun(await commands.neonDeleteBranch(workspace, branch)),
+          unwrapRun(await commands.deleteNeonBranch(workspace, branch)),
         resetBranch: async (workspace, branch) => {
-          unwrapRun(await commands.neonResetBranch(workspace, branch));
+          unwrapRun(await commands.resetNeonBranch(workspace, branch));
         },
       },
       models: {
-        get: async (environment) => unwrap(await commands.modelsGet(environment)),
-        set: async (environment, choice) => unwrap(await commands.modelsSet(environment, choice)),
+        get: async (environment) => unwrap(await commands.models(environment)),
+        set: async (environment, choice) => unwrap(await commands.setModels(environment, choice)),
         neonGateway: async (environment) =>
           unwrapRun(await commands.modelsNeonGateway(environment)),
         profiles: async () => unwrapRun(await commands.databricksProfiles()),
         missingSecrets: async (environment) =>
-          unwrapRun(await commands.runMissingSecrets(environment)),
+          unwrapRun(await commands.missingSecrets(environment)),
       },
       workgraphAgents: {
         get: async (environment) => unwrapRun(await commands.agentsGet(environment)),
@@ -287,12 +285,12 @@ export async function createDesktopHosts(): Promise<DesktopHosts> {
           unwrapRun(await commands.agentsSetKey(environment, role, value)),
       },
       vars: {
-        get: async (environment, instance) => unwrap(await commands.varsGet(environment, instance)),
-        set: async (target, key, input) => unwrap(await commands.varsSet(target, key, input)),
+        get: async (environment, instance) => unwrap(await commands.vars(environment, instance)),
+        set: async (target, key, input) => unwrap(await commands.setVars(target, [[key, input]])),
         unset: async (target, key) => {
-          unwrap(await commands.varsUnset(target, key));
+          unwrap(await commands.unsetVars(target, [key]));
         },
-        effective: async (instance) => unwrapRun(await commands.runEffectiveEnv(instance)),
+        effective: async (instance) => unwrapRun(await commands.effectiveView(instance)),
       },
       query: {
         runner: (instance) => hostQueryRunner(instance),

@@ -29,7 +29,7 @@ export async function renderFrame(
     ...options,
   });
   const ws = await shell.workspaces.create("local", "dev");
-  const snapshot = await shell.state.stateWorkspace(ws.id);
+  const snapshot = await shell.state.workspaceSnapshot(ws.id);
   if (snapshot.status !== "ok") throw new Error("snapshot");
   const dev = snapshot.data.environments[0]?.id ?? "";
   render(
@@ -173,7 +173,7 @@ export const queryTab = (name: string) =>
   within(subTabs() as HTMLElement).queryByRole("tab", { name });
 
 export async function commit(shell: Harness, env = shell.dev) {
-  const committed = await shell.state.stateCommit(env);
+  const committed = await shell.state.commit(env);
   if (committed.status !== "ok") throw new Error("commit");
 }
 

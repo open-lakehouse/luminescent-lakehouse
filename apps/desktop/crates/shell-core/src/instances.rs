@@ -1,50 +1,32 @@
-//! Running environments: an environment's head revision as a Docker Compose instance, on
-//! olai-stack-host's runner ([`olai_stack_host::run`]), the one `trestle up` / `trestle down`
-//! run on too. The app and the CLI share the instances (the store records them and their
-//! slots), so either stops what the other started, and both mint the same secrets and make
-//! keyrings by the same rule.
+//! Running environments, as the app runs them: one olai-stack-host [`Host`], built with the
+//! app's seams ([`Runner::builder`]). The app and the `trestle` CLI share the store, its
+//! instances and their slots, so either stops what the other started, and both mint the same
+//! secrets and make keyrings by the same rule.
 //!
-//! What runs comes from Docker (`compose ps`), as `trestle ps` / `trestle health` report it;
-//! the store only records what is wanted. [`Runner::changes`] follows Docker's events for
-//! every instance, so the UI refreshes when a container starts, dies or changes health,
-//! whoever started it.
+//! The commands call the host's operations directly ([`Runner::host`]). The runner adds only
+//! the app's own parts, through the host's seams:
 //!
-//! The runner adds the app's own parts: the work graph's route check before a start
-//! ([`crate::workgraph_agents::check_routes`]), and which service UIs open in a window of
-//! their own ([`WINDOWED_UIS`]). Where each service is reached (its gateway root, or its
-//! function on the instance's branch) is the host's service directory
-//! ([`olai_stack_host::services`]), by the keys the views address them by.
+//! - the work graph's route check before a start
+//!   ([`crate::workgraph_agents::check_routes`], the host's `StartCheck`);
+//! - which service UIs open in a window of their own ([`WINDOWED_UIS`], the host's
+//!   `ServiceUiFilter`), and their names ([`Runner::windowed_uis`]);
+//! - the release this app ships with and the Neon project it defaults to ([`crate::release`]).
 
 use std::path::Path;
 use std::sync::Arc;
 
-use futures::Stream;
-use olai_stack_host::Host;
-use olai_stack_host::run::StartOptions;
-pub use olai_stack_host::run::{
-    CurrentEnvironment, EnvironmentRun, InstanceChange, InstanceLabel, InstanceStatus,
-    KEYCHAIN_SERVICE, LogEntry, ReconcileReport, RunError, START_TIMEOUT, SecretNeed, SecretNeeds,
-    ServiceRow, WorkspaceRun,
-};
-use olai_stack_runtime::neon::NeonBinding;
+use olai_stack_host::{Host, HostBuilder, Result};
+use olai_stack_runtime::neon::NeonCli;
 use olai_stack_runtime::{
-    ComposeEngine, DockerCli, EnvProvider, KeychainProvider, LogOptions, SecretProviders,
+    ComposeEngine, DockerCli, EnvProvider, KeychainProvider, SecretProviders,
 };
 use olai_stack_state::Store;
 use serde::Serialize;
 
-pub use olai_stack_host::models::AgentConnect;
-pub use olai_stack_host::services::ServiceRoot;
-use olai_stack_topology::Vantage;
-
-use crate::neon::{NeonEnvironments, NeonNeeds, NeonTarget, SecretSink};
-use crate::token_endpoint::TokenEndpoints;
-use crate::vars;
-
-type Result<T> = std::result::Result<T, RunError>;
+pub use olai_stack_host::run::{KEYCHAIN_SERVICE, START_TIMEOUT};
 
 /// The service UIs that open in a window of their own (they keep a cookie session,
-/// which an iframe under the app's origin can't), by module, with their names.
+/// which an iframe under the app's origin can't), by service key, with their names.
 pub const WINDOWED_UIS: &[(&str, &str)] = &[
     ("mlflow", "MLflow"),
     ("jaeger", "Jaeger"),
@@ -64,260 +46,71 @@ pub struct ServiceUi {
     pub url: String,
 }
 
-/// The host as the app runs it: no route carrying the apps token.
-fn for_the_app(host: Host) -> Host {
-    host.with_start_check(Arc::new(|revision| {
-        crate::workgraph_agents::check_routes(&revision.manifest().selection)
-    }))
-}
-
-/// Starts, stops and reports instances: olai-stack-host's runner, with the app's parts.
+/// The app's host (see the [module docs](self)).
+#[derive(Clone)]
 pub struct Runner {
     host: Host,
 }
 
 impl Runner {
-    /// On the `docker` on `PATH`, with secrets from the process environment and the keychain
-    /// (as the CLI resolves them, and where Start mints them), the Databricks token endpoints,
-    /// and Neon branches through `neon` when the Neon CLI is installed.
-    pub fn docker(store: Arc<Store>, home: &Path, neon: Option<Arc<NeonEnvironments>>) -> Self {
+    /// A host over `store` and `engine` with the app's seams: the route check, the windowed
+    /// UIs, its releases and the start timeout. The caller adds the machine's parts (secrets,
+    /// Neon) and builds it.
+    pub fn builder(store: impl Into<Arc<Store>>, engine: Arc<dyn ComposeEngine>) -> HostBuilder {
+        Host::builder(store, engine)
+            .start_check(Arc::new(|revision| {
+                crate::workgraph_agents::check_routes(&revision.manifest().selection)
+            }))
+            .service_uis(Arc::new(|key| WINDOWED_UIS.iter().any(|(k, _)| *k == key)))
+            .releases(crate::release::releases())
+            .start_timeout(START_TIMEOUT)
+    }
+
+    /// The app's host on this machine: the store the `trestle` CLI uses (`$TRESTLE_HOME`, else
+    /// the platform data dir), or the one under `home` (a separate demo home); the `docker` on
+    /// `PATH`; secrets from the process environment and the keychain, where Start mints them
+    /// and the variable editors keep them, as the CLI does; and Neon branches through the Neon
+    /// CLI when it is installed, a workspace without a project taking the app's default.
+    pub fn open(home: Option<&Path>) -> Result<Runner> {
+        let store = olai_stack_host::state::open_store(home)?;
         let providers = SecretProviders::new()
             .with(EnvProvider)
             .with(KeychainProvider::new(KEYCHAIN_SERVICE));
-        let host = Host::new(store, Arc::new(DockerCli::new()))
-            .with_home(home)
-            .with_start_timeout(START_TIMEOUT)
-            .with_secrets(Arc::new(KeychainProvider::new(KEYCHAIN_SERVICE)), providers);
-        let host = match neon {
-            Some(neon) => host.with_neon_environments(neon),
-            None => host,
-        };
-        Runner {
-            host: for_the_app(host),
+        let mut builder = Self::builder(store, Arc::new(DockerCli::new()))
+            .secrets(Arc::new(KeychainProvider::new(KEYCHAIN_SERVICE)), providers);
+        match NeonCli::new() {
+            Ok(cli) => builder = builder.neon(Arc::new(cli), crate::release::project_defaults()),
+            Err(e) => tracing::info!("no Neon binding: {e}"),
         }
+        Ok(Runner::new(builder.build()))
     }
 
-    /// On `engine`, with no secret providers beyond the process environment and no host-port
-    /// probe (tests).
-    pub fn with_engine(
-        store: Arc<Store>,
-        engine: impl ComposeEngine + 'static,
-        home: &Path,
-    ) -> Self {
-        let host = Host::new(store, Arc::new(engine))
-            .with_home(home)
-            .without_port_probe()
-            .with_start_timeout(START_TIMEOUT);
-        Runner {
-            host: for_the_app(host),
-        }
+    /// The runner over `host`, built with [`builder`](Self::builder) (tests, a fake engine).
+    pub fn new(host: Host) -> Self {
+        Runner { host }
     }
 
-    /// Serve the token endpoints of instances that use a Databricks profile from `endpoints`
-    /// (tests: one on loopback).
-    pub fn with_endpoints(self, endpoints: TokenEndpoints) -> Self {
-        Runner {
-            host: self.host.with_token_endpoints(endpoints),
-        }
-    }
-
-    /// The token endpoints.
-    pub fn endpoints(&self) -> Option<&TokenEndpoints> {
-        Some(self.host.token_endpoints())
-    }
-
-    /// Mint keys into `secrets`, and resolve the instances' secrets with `providers`, which
-    /// must read what `secrets` writes (tests).
-    pub fn with_secrets(self, secrets: Arc<dyn SecretSink>, providers: SecretProviders) -> Self {
-        Runner {
-            host: self.host.with_secrets(secrets, providers),
-        }
-    }
-
-    /// Neon branches through `neon` (tests).
-    pub fn with_neon(self, neon: Arc<NeonEnvironments>) -> Self {
-        Runner {
-            host: self.host.with_neon_environments(neon),
-        }
-    }
-
-    /// The host the runner runs on.
+    /// The host: what the commands call.
     pub fn host(&self) -> &Host {
         &self.host
     }
 
-    /// The secrets the head revision of `env_id` declares that nothing sets yet
-    /// ([`Host::missing_secrets`]).
-    pub fn missing_secrets(&self, env_id: &str) -> Result<SecretNeeds> {
-        self.host.missing_secrets(env_id)
-    }
-
-    /// What the environment's head revision needs of a Neon branch.
-    pub fn neon_needs(&self, env_id: &str) -> Result<NeonNeeds> {
-        self.host.neon_needs(env_id)
-    }
-
-    /// The URLs of the functions the instance's branch runs for it, by the key the views
-    /// address them by (none when it isn't bound to one).
-    pub async fn function_roots(&self, instance_id: &str) -> Result<Vec<ServiceRoot>> {
-        self.host.function_roots(instance_id).await
-    }
-
-    /// Before branch `branch_id` goes: unbind the workspace's stopped instances on it.
-    pub async fn release_branch(&self, workspace_id: &str, branch_id: &str) -> Result<()> {
-        self.host.release_branch(workspace_id, branch_id).await
-    }
-
-    /// The branch the environment's instances are bound to.
-    pub fn branch_binding(&self, env_id: &str) -> Result<Option<NeonBinding>> {
-        self.host.branch_binding(env_id)
-    }
-
-    /// Undo the instance's branch binding (its credentials revoked).
-    pub async fn unbind(&self, instance_id: &str) -> Result<()> {
-        self.host.unbind(instance_id).await
-    }
-
-    /// The instance's effective environment, as it launches (or launched) with it, secrets
-    /// masked, as the view shows it: the host's [`Host::effective_view`], over the one
-    /// resolver a start launches through too.
-    pub async fn effective_env(&self, instance_id: &str) -> Result<vars::EffectiveView> {
-        self.host.effective_view(instance_id).await
-    }
-
-    /// Start the environment's head revision ([`Host::start`]), stopping the workspace's
-    /// other instances first with `one_at_a_time`, bound to `target` first when given.
-    pub async fn start(
-        &self,
-        env_id: &str,
-        one_at_a_time: bool,
-        target: Option<&NeonTarget>,
-    ) -> Result<InstanceStatus> {
-        let started = self
-            .host
-            .start(
-                env_id,
-                StartOptions {
-                    revision: None,
-                    one_at_a_time,
-                    bind: target.map(Into::into),
-                    ..StartOptions::default()
-                },
-            )
-            .await?;
-        for note in &started.notes {
-            tracing::info!(env = %env_id, "{note}");
-        }
-        Ok(started.status)
-    }
-
-    /// Hand a rotated egress credential to the environment's running instances.
-    pub async fn recreate_secret_server(&self, env_id: &str) -> Result<Vec<String>> {
-        self.host.recreate_secret_server(env_id).await
-    }
-
-    /// Stop the environment's instances, then drop an idle mesh.
-    pub async fn stop(&self, env_id: &str) -> Result<()> {
-        self.host.stop(env_id).await
-    }
-
-    /// Stop one instance, then drop an idle mesh.
-    pub async fn stop_instance(&self, instance_id: &str) -> Result<()> {
-        self.host.stop_instance(instance_id).await
-    }
-
-    /// Drop the token endpoints of instances that no longer run.
-    pub async fn prune_endpoints(&self) -> Result<()> {
-        self.host.prune_endpoints().await
-    }
-
-    /// Every instance's container changes from now on ([`Host::changes`]).
-    pub async fn changes(&self) -> Result<impl Stream<Item = InstanceChange> + Send + 'static> {
-        self.host.changes().await
-    }
-
-    /// Match what Docker runs against the store, as at launch ([`Host::reconcile`]).
-    pub async fn reconcile(&self) -> Result<ReconcileReport> {
-        self.host.reconcile().await
-    }
-
-    /// The instance's logs: the last `tail` lines of each service, then, with `follow`, what
-    /// they log from now on.
-    pub async fn logs(
-        &self,
-        instance_id: &str,
-        tail: Option<u32>,
-        follow: bool,
-    ) -> Result<impl Stream<Item = std::result::Result<LogEntry, String>> + Send + 'static> {
-        let opts = LogOptions {
-            follow,
-            tail,
-            services: Vec::new(),
-        };
-        self.host.logs(instance_id, opts).await
-    }
-
-    /// The id of the environment's workspace.
-    pub fn workspace_of(&self, env_id: &str) -> Result<String> {
-        self.host.workspace_of(env_id)
-    }
-
-    /// Whether the instance's project runs in Docker.
-    pub async fn is_running(&self, instance_id: &str) -> Result<bool> {
-        self.host.is_running(instance_id).await
-    }
-
-    /// The workspace's environments, each with its instances and their containers.
-    pub async fn workspace(&self, workspace_id: &str) -> Result<WorkspaceRun> {
-        self.host.workspace(workspace_id).await
-    }
-
-    /// The instance, as the current environment.
-    pub fn describe(&self, instance_id: &str) -> Result<CurrentEnvironment> {
-        self.host.describe(instance_id)
-    }
-
-    /// What the instance's gateway exposes from this machine, by the key the views address
-    /// each service by: each service's root on the gateway listener that serves it, under
-    /// the base path it serves itself at (headwaters' `/lineage`, so its UI's links resolve
-    /// behind the gateway). The services' clients send their own paths under that root, as
-    /// they do to a Neon Function's URL ([`Host::service_roots`]).
-    pub fn bindings(&self, instance_id: &str) -> Result<Vec<ServiceRoot>> {
-        self.host.service_roots(instance_id, &Vantage::Host)
-    }
-
-    /// The instance's service UIs that open in their own window ([`WINDOWED_UIS`]), at
-    /// their gateway roots on the instance's own host name ([`Host::service_uis`]).
-    pub fn service_uis(&self, instance_id: &str) -> Result<Vec<ServiceUi>> {
+    /// The instance's service UIs that open in their own window ([`WINDOWED_UIS`], in that
+    /// order), with their names, at their gateway roots on the instance's own host name
+    /// ([`Host::service_uis`]).
+    pub fn windowed_uis(&self, instance_id: &str) -> Result<Vec<ServiceUi>> {
         let uis = self.host.service_uis(instance_id)?;
         Ok(WINDOWED_UIS
             .iter()
-            .filter_map(|(module, name)| {
-                let ui = uis.iter().find(|ui| ui.key == *module)?;
+            .filter_map(|(key, name)| {
+                let ui = uis.iter().find(|ui| ui.key == *key)?;
                 Some(ServiceUi {
-                    module_id: (*module).to_owned(),
+                    module_id: (*key).to_owned(),
                     name: (*name).to_owned(),
                     url: ui.url.clone(),
                 })
             })
             .collect())
-    }
-
-    /// How an agent on the laptop reaches the instance's MLflow AI Gateway, once its
-    /// tree is rendered (`None` without MLflow): the snippet on the MLflow tab.
-    pub fn connect_agent(&self, instance_id: &str) -> Result<Option<AgentConnect>> {
-        self.host.connect_agent(instance_id)
-    }
-
-    /// The Neon AI Gateway of the environment's branch, for its Models choice: the branch an
-    /// instance is bound to, else `target`'s (see `Host::models_neon_gateway`).
-    pub async fn models_neon_gateway(
-        &self,
-        env_id: &str,
-        target: Option<&NeonTarget>,
-        models: &dyn crate::gateway::ModelsApi,
-    ) -> Result<crate::gateway::NeonGateway> {
-        self.host.models_neon_gateway(env_id, target, models).await
     }
 }
 
@@ -325,10 +118,13 @@ impl Runner {
 mod tests {
     use std::collections::BTreeMap;
 
-    use crate::databricks;
-    use crate::neon::binding_of;
     use crate::workgraph_agents::WorkgraphState;
+    use olai_stack_host::databricks;
+    use olai_stack_host::neon::{NeonTarget, binding_of};
+    use olai_stack_host::run::{InstanceStatus, StartOptions};
+    use olai_stack_host::{Error as RunError, Json};
     use olai_stack_runtime::{FakeCall, FakeEngine, Health};
+    use olai_stack_topology::Vantage;
     use olai_stack_topology::manifest::EnvManifest;
 
     use super::*;
@@ -347,6 +143,7 @@ mod tests {
 
     struct Fixture {
         _dir: tempfile::TempDir,
+        /// The runner's host (the same one, cloned).
         state: Host,
         engine: FakeEngine,
         runner: Runner,
@@ -354,9 +151,31 @@ mod tests {
         workspace: String,
     }
 
-    fn fixture() -> Fixture {
+    impl Fixture {
+        /// Start the environment's head as the app's Start does.
+        async fn start(
+            &self,
+            env: &str,
+            one_at_a_time: bool,
+            target: Option<&NeonTarget>,
+        ) -> olai_stack_host::Result<InstanceStatus> {
+            let opts = StartOptions {
+                one_at_a_time,
+                bind: target.cloned(),
+                ..StartOptions::default()
+            };
+            Ok(self.runner.host().start(env, opts).await?.status)
+        }
+    }
+
+    /// Workspace `local` with environment `dev` on the app's host over a fake engine, built
+    /// with `extra` (a keychain, Neon).
+    fn fixture_with(extra: impl FnOnce(HostBuilder) -> HostBuilder) -> Fixture {
         let dir = tempfile::tempdir().unwrap();
-        let state = crate::test_support::state_at(dir.path());
+        let engine = FakeEngine::new();
+        let builder = crate::test_support::builder_on(dir.path(), engine.clone());
+        let runner = Runner::new(extra(builder).build());
+        let state = runner.host().clone();
         let ws = state.create_workspace("local", false, "dev").unwrap();
         let dev = state
             .workspace_snapshot(&ws.id)
@@ -364,12 +183,6 @@ mod tests {
             .environments
             .remove(0)
             .id;
-        let engine = FakeEngine::new();
-        let runner = Runner::with_engine(
-            Arc::clone(state.store()),
-            engine.clone(),
-            &crate::test_support::home(&state),
-        );
         Fixture {
             _dir: dir,
             state,
@@ -378,6 +191,10 @@ mod tests {
             dev,
             workspace: ws.id,
         }
+    }
+
+    fn fixture() -> Fixture {
+        fixture_with(|b| b)
     }
 
     /// A keychain in memory that the runtime also resolves `keychain` secrets from.
@@ -409,26 +226,15 @@ mod tests {
 
     /// The fixture with a keychain in memory.
     fn keychain_fixture() -> (Fixture, Keychain) {
-        let f = fixture();
         let keychain = Keychain::default();
-        let runner = Runner::with_engine(
-            Arc::clone(f.state.store()),
-            f.engine.clone(),
-            &crate::test_support::home(&f.state),
-        )
-        .with_secrets(
-            keychain.0.clone(),
-            SecretProviders::new().with(keychain.clone()),
-        );
-        let state = f.state.with_secrets(
-            keychain.0.clone(),
-            SecretProviders::new().with(keychain.clone()),
-        );
-        (Fixture { runner, state, ..f }, keychain)
+        let k = keychain.clone();
+        let f =
+            fixture_with(move |b| b.secrets(k.0.clone(), SecretProviders::new().with(k.clone())));
+        (f, keychain)
     }
 
     /// Replace the environment's Unity Catalog with `implementation`, in a container.
-    fn run_unity_catalog(f: &Fixture, implementation: &str) {
+    async fn run_unity_catalog(f: &Fixture, implementation: &str) {
         let mut selection = f
             .state
             .workspace_snapshot(&f.workspace)
@@ -439,7 +245,7 @@ mod tests {
         let modules = selection.0["modules"].as_array_mut().unwrap();
         modules.retain(|m| !m.as_str().is_some_and(|m| m.starts_with("unity-catalog")));
         modules.push(implementation.into());
-        crate::test_support::set_selection(&f.state, &f.dev, selection);
+        crate::test_support::set_selection(&f.state, &f.dev, selection).await;
     }
 
     /// The environment passed to the last `up`.
@@ -465,36 +271,33 @@ mod tests {
     fn neon_fixture_with(
         env_project: Option<&str>,
     ) -> (Fixture, Arc<olai_stack_runtime::neon::FakeNeon>) {
-        let f = fixture();
         let fake = Arc::new(olai_stack_runtime::neon::FakeNeon::new("p"));
         fake.deploy_function("main", "unitycatalog");
         fake.deploy_function("main", "headwaters");
         fake.deploy_function("main", "authz");
-        let neon = Arc::new(NeonEnvironments::new(
-            Arc::clone(f.state.store()),
-            fake.clone(),
-            Arc::new(olai_stack_host::testing::MemorySecrets::default()),
-            crate::neon::ProjectDefaults {
-                env_var: None,
-                fallback: Some(
-                    env_project
-                        .unwrap_or(crate::neon::DEFAULT_PROJECT)
-                        .to_owned(),
-                ),
-            },
-        ));
-        let runner = Runner::with_engine(
-            Arc::clone(f.state.store()),
-            f.engine.clone(),
-            &crate::test_support::home(&f.state),
-        )
-        .with_neon(neon);
-        (Fixture { runner, ..f }, fake)
+        let defaults = olai_stack_host::neon::ProjectDefaults {
+            env_var: None,
+            fallback: Some(
+                env_project
+                    .unwrap_or(crate::release::DEFAULT_PROJECT)
+                    .to_owned(),
+            ),
+        };
+        let control = fake.clone();
+        let f = fixture_with(move |b| {
+            let sink = Arc::new(olai_stack_host::testing::MemorySecrets::default());
+            b.secrets(
+                sink.clone(),
+                SecretProviders::new().with(olai_stack_host::testing::MemoryProvider(sink)),
+            )
+            .neon(control, defaults)
+        });
+        (f, fake)
     }
 
     /// `modules`, each of `functions` hosted as a Neon Function. With a Unity Catalog
     /// function comes olai-pdp's (`authz`), which the release's `unitycatalog` requires.
-    fn on_neon(modules: &[&str], functions: &[&str]) -> crate::Json {
+    fn on_neon(modules: &[&str], functions: &[&str]) -> Json {
         let uc = functions.iter().any(|m| m.starts_with("unity-catalog"));
         let mut modules = modules.to_vec();
         let mut functions = functions.to_vec();
@@ -531,24 +334,23 @@ mod tests {
         // Read back as the store reads a stored draft.
         draft.manifest = EnvManifest::from_toml(&stored.to_toml().unwrap()).unwrap();
         store.update_draft(&id, &draft).unwrap();
-        f.state.commit(&f.dev).unwrap();
-        let needs = f.runner.neon_needs(&f.dev).unwrap();
+        f.state.commit(&f.dev, None).await.unwrap();
+        let needs = f.runner.host().neon_needs(&f.dev).unwrap();
         assert_eq!(needs.functions, ["olai-pdp", "unity-catalog"]);
         let started = f
-            .runner
             .start(
                 &f.dev,
                 false,
                 Some(&NeonTarget {
                     project: None,
-                    branch: crate::neon::BranchChoice::Existing {
+                    branch: olai_stack_host::neon::BranchChoice::Existing {
                         branch: "main".into(),
                     },
                 }),
             )
             .await
             .unwrap();
-        let roots = f.runner.function_roots(&started.id).await.unwrap();
+        let roots = f.runner.host().function_roots(&started.id).await.unwrap();
         assert_eq!(roots.len(), 2, "{roots:?}");
         assert_eq!(roots[1].key, "unity-catalog");
     }
@@ -557,17 +359,21 @@ mod tests {
     async fn either_unity_catalog_is_bound_as_unity_catalog() {
         for implementation in ["unity-catalog-oss", "unity-catalog-rs"] {
             let (f, _keychain) = keychain_fixture();
-            run_unity_catalog(&f, implementation);
-            f.state.commit(&f.dev).unwrap();
+            run_unity_catalog(&f, implementation).await;
+            f.state.commit(&f.dev, None).await.unwrap();
             f.engine
                 .script("local_dev_r1", [("unitycatalog", Health::Healthy)]);
-            let started = f.runner.start(&f.dev, false, None).await.unwrap();
+            let started = f.start(&f.dev, false, None).await.unwrap();
             assert_eq!(
                 started.services[0].module.as_deref(),
                 Some("unity-catalog"),
                 "{implementation}"
             );
-            let bindings = f.runner.bindings(&started.id).unwrap();
+            let bindings = f
+                .runner
+                .host()
+                .service_roots(&started.id, &Vantage::Host)
+                .unwrap();
             assert!(
                 bindings.iter().any(|b| b.key == "unity-catalog"),
                 "{implementation}: {bindings:?}"
@@ -609,15 +415,16 @@ mod tests {
                 &["unity-catalog-rs", "headwaters"],
                 &["unity-catalog-rs", "headwaters"],
             ),
-        );
-        f.state.commit(&f.dev).unwrap();
+        )
+        .await;
+        f.state.commit(&f.dev, None).await.unwrap();
         let choice = NeonTarget {
             project: None,
-            branch: crate::neon::BranchChoice::Existing {
+            branch: olai_stack_host::neon::BranchChoice::Existing {
                 branch: "main".into(),
             },
         };
-        let started = f.runner.start(&f.dev, false, Some(&choice)).await.unwrap();
+        let started = f.start(&f.dev, false, Some(&choice)).await.unwrap();
         let branch = started.branch.clone().unwrap();
         assert_eq!(branch.name, "main");
         assert_eq!(
@@ -631,19 +438,19 @@ mod tests {
         let compose = std::fs::read_to_string(dir.join("compose.yaml")).unwrap();
         assert!(!compose.contains("unitycatalog:"), "{compose}");
         // The views reach the functions at their URLs.
-        let roots = f.runner.function_roots(&started.id).await.unwrap();
+        let roots = f.runner.host().function_roots(&started.id).await.unwrap();
         assert_eq!(
             roots,
             [
-                ServiceRoot {
+                olai_stack_host::services::ServiceRoot {
                     key: "headwaters".into(),
                     url: "https://br-main-headwaters.compute.fake.neon.tech/".into()
                 },
-                ServiceRoot {
+                olai_stack_host::services::ServiceRoot {
                     key: "olai-pdp".into(),
                     url: "https://br-main-authz.compute.fake.neon.tech/".into()
                 },
-                ServiceRoot {
+                olai_stack_host::services::ServiceRoot {
                     key: "unity-catalog".into(),
                     url: "https://br-main-unitycatalog.compute.fake.neon.tech/".into()
                 },
@@ -651,7 +458,11 @@ mod tests {
         );
         // The gateway fronts them too: each has its root there, headwaters under the base
         // path its container serves at (the gateway cuts it on the way to the function).
-        let gateway = f.runner.bindings(&started.id).unwrap();
+        let gateway = f
+            .runner
+            .host()
+            .service_roots(&started.id, &Vantage::Host)
+            .unwrap();
         let at = |key: &str| {
             gateway
                 .iter()
@@ -671,15 +482,15 @@ mod tests {
             "{envoy}"
         );
         // It stays bound: the next start needs no branch.
-        f.runner.stop(&f.dev).await.unwrap();
-        let again = f.runner.start(&f.dev, false, None).await.unwrap();
+        f.runner.host().stop_environment(&f.dev).await.unwrap();
+        let again = f.start(&f.dev, false, None).await.unwrap();
         assert_eq!(again.id, started.id);
         assert_eq!(again.branch.map(|b| b.name).as_deref(), Some("main"));
         // Unbinding a stopped instance drops it.
-        f.runner.stop(&f.dev).await.unwrap();
-        f.runner.unbind(&started.id).await.unwrap();
+        f.runner.host().stop_environment(&f.dev).await.unwrap();
+        f.runner.host().unbind(&started.id).await.unwrap();
         assert!(matches!(
-            f.runner.start(&f.dev, false, None).await,
+            f.start(&f.dev, false, None).await,
             Err(RunError::NeedsBranch { .. })
         ));
     }
@@ -692,27 +503,22 @@ mod tests {
             &f.state,
             &f.dev,
             on_neon(&["unity-catalog-rs"], &["unity-catalog-rs"]),
-        );
-        f.state.commit(&f.dev).unwrap();
+        )
+        .await;
+        f.state.commit(&f.dev, None).await.unwrap();
         let main = |project: Option<&str>| NeonTarget {
             project: project.map(Into::into),
-            branch: crate::neon::BranchChoice::Existing {
+            branch: olai_stack_host::neon::BranchChoice::Existing {
                 branch: "main".into(),
             },
         };
-        assert!(
-            f.runner
-                .start(&f.dev, false, Some(&main(None)))
-                .await
-                .is_err()
-        );
+        assert!(f.start(&f.dev, false, Some(&main(None))).await.is_err());
         let started = f
-            .runner
             .start(&f.dev, false, Some(&main(Some("p"))))
             .await
             .unwrap();
         assert_eq!(started.branch.unwrap().name, "main");
-        let roots = f.runner.function_roots(&started.id).await.unwrap();
+        let roots = f.runner.host().function_roots(&started.id).await.unwrap();
         assert!(roots.iter().any(|r| r.key == "unity-catalog"), "{roots:?}");
     }
 
@@ -723,16 +529,17 @@ mod tests {
             &f.state,
             &f.dev,
             on_neon(&["unity-catalog-rs"], &["unity-catalog-rs"]),
-        );
-        f.state.commit(&f.dev).unwrap();
+        )
+        .await;
+        f.state.commit(&f.dev, None).await.unwrap();
         let choice = NeonTarget {
             project: None,
-            branch: crate::neon::BranchChoice::Existing {
+            branch: olai_stack_host::neon::BranchChoice::Existing {
                 branch: "nope".into(),
             },
         };
         assert!(matches!(
-            f.runner.start(&f.dev, false, Some(&choice)).await,
+            f.start(&f.dev, false, Some(&choice)).await,
             Err(RunError::Neon { .. })
         ));
         assert!(f.engine.calls().is_empty());
@@ -740,7 +547,7 @@ mod tests {
 
     /// The environment's draft with one egress route to `upstream`, its credential from
     /// `secret`, consumed by Unity Catalog.
-    fn route_to(f: &Fixture, upstream: &str, secret: &str) {
+    async fn route_to(f: &Fixture, upstream: &str, secret: &str) {
         let mut selection = f
             .state
             .workspace_snapshot(&f.workspace)
@@ -762,17 +569,17 @@ mod tests {
             "consumers": [consumer],
             "credential": { "kind": "bearer", "secret": secret },
         }]});
-        crate::test_support::set_selection(&f.state, &f.dev, selection);
-        f.state.commit(&f.dev).unwrap();
+        crate::test_support::set_selection(&f.state, &f.dev, selection).await;
+        f.state.commit(&f.dev, None).await.unwrap();
     }
 
     #[tokio::test]
     async fn start_refuses_a_route_carrying_the_apps_token() {
         let f = fixture();
-        route_to(&f, "https://tickets.example", "FACTORY_MCP_APP_TOKENS");
-        let refused = f.runner.start(&f.dev, false, None).await.unwrap_err();
+        route_to(&f, "https://tickets.example", "FACTORY_MCP_APP_TOKENS").await;
+        let refused = f.start(&f.dev, false, None).await.unwrap_err();
         assert!(
-            matches!(&refused, RunError::Other { message } if message.contains("approve its own plan")),
+            matches!(&refused, RunError::Invalid { message } if message.contains("approve its own plan")),
             "{refused:?}"
         );
         assert!(f.engine.calls().is_empty(), "nothing ran");
@@ -783,7 +590,7 @@ mod tests {
     #[tokio::test]
     async fn a_route_key_stays_out_of_the_instance_directory() {
         let (f, keychain) = keychain_fixture();
-        route_to(&f, "https://tickets.example", "TICKETS_API_KEY");
+        route_to(&f, "https://tickets.example", "TICKETS_API_KEY").await;
         let key =
             "olk_0123456789abcdef_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
         f.state
@@ -791,7 +598,7 @@ mod tests {
             .unwrap();
         // In the keychain the editor's host and the runner share.
         assert!(keychain.0.values.lock().unwrap().values().any(|v| v == key));
-        f.runner.start(&f.dev, false, None).await.unwrap();
+        f.start(&f.dev, false, None).await.unwrap();
         let (dir, launch) = last_up(&f.engine);
         assert_eq!(launch.get("TICKETS_API_KEY").map(String::as_str), Some(key));
         let mut files = vec![dir.clone()];
@@ -820,7 +627,7 @@ mod tests {
     #[tokio::test]
     async fn each_container_names_the_module_it_belongs_to() {
         let f = fixture();
-        f.state.commit(&f.dev).unwrap();
+        f.state.commit(&f.dev, None).await.unwrap();
         // Compose names a service after its spec, not its module: Unity Catalog's is
         // `unitycatalog`.
         f.engine.script(
@@ -830,7 +637,7 @@ mod tests {
                 ("not-in-the-plan", Health::Healthy),
             ],
         );
-        let started = f.runner.start(&f.dev, false, None).await.unwrap();
+        let started = f.start(&f.dev, false, None).await.unwrap();
         let modules: Vec<(&str, Option<&str>)> = started
             .services
             .iter()
@@ -850,8 +657,8 @@ mod tests {
     #[tokio::test]
     async fn a_second_revision_binds_its_own_services_on_its_own_slot() {
         let f = fixture();
-        f.state.commit(&f.dev).unwrap();
-        let first = f.runner.start(&f.dev, false, None).await.unwrap();
+        f.state.commit(&f.dev, None).await.unwrap();
+        let first = f.start(&f.dev, false, None).await.unwrap();
         let mut selection = f
             .state
             .workspace_snapshot(&f.workspace)
@@ -863,11 +670,15 @@ mod tests {
         if !modules.iter().any(|m| m == "headwaters") {
             modules.push("headwaters".into());
         }
-        crate::test_support::set_selection(&f.state, &f.dev, selection);
-        f.state.commit(&f.dev).unwrap();
-        let second = f.runner.start(&f.dev, false, None).await.unwrap();
+        crate::test_support::set_selection(&f.state, &f.dev, selection).await;
+        f.state.commit(&f.dev, None).await.unwrap();
+        let second = f.start(&f.dev, false, None).await.unwrap();
         assert_ne!(first.id, second.id);
-        let bindings = f.runner.bindings(&second.id).unwrap();
+        let bindings = f
+            .runner
+            .host()
+            .service_roots(&second.id, &Vantage::Host)
+            .unwrap();
         let at = |key: &str| {
             bindings
                 .iter()
@@ -893,10 +704,14 @@ mod tests {
         if !modules.iter().any(|m| m == "headwaters") {
             modules.push("headwaters".into());
         }
-        crate::test_support::set_selection(&f.state, &f.dev, selection);
-        f.state.commit(&f.dev).unwrap();
-        let started = f.runner.start(&f.dev, false, None).await.unwrap();
-        let bindings = f.runner.bindings(&started.id).unwrap();
+        crate::test_support::set_selection(&f.state, &f.dev, selection).await;
+        f.state.commit(&f.dev, None).await.unwrap();
+        let started = f.start(&f.dev, false, None).await.unwrap();
+        let bindings = f
+            .runner
+            .host()
+            .service_roots(&started.id, &Vantage::Host)
+            .unwrap();
         let uc = bindings
             .iter()
             .find(|b| b.key == "unity-catalog")
@@ -924,7 +739,7 @@ mod tests {
     #[tokio::test]
     async fn the_agent_services_are_bound_where_the_agent_app_reaches_them() {
         let (f, _keychain) = keychain_fixture();
-        run_unity_catalog(&f, "unity-catalog-rs");
+        run_unity_catalog(&f, "unity-catalog-rs").await;
         let mut selection = f
             .state
             .workspace_snapshot(&f.workspace)
@@ -938,10 +753,14 @@ mod tests {
                 modules.push(module.into());
             }
         }
-        crate::test_support::set_selection(&f.state, &f.dev, selection);
-        f.state.commit(&f.dev).unwrap();
-        let started = f.runner.start(&f.dev, false, None).await.unwrap();
-        let bindings = f.runner.bindings(&started.id).unwrap();
+        crate::test_support::set_selection(&f.state, &f.dev, selection).await;
+        f.state.commit(&f.dev, None).await.unwrap();
+        let started = f.start(&f.dev, false, None).await.unwrap();
+        let bindings = f
+            .runner
+            .host()
+            .service_roots(&started.id, &Vantage::Host)
+            .unwrap();
         let at = |key: &str| {
             bindings
                 .iter()
@@ -953,7 +772,7 @@ mod tests {
         let uc_mcp = reqwest::Url::parse(&at("uc-mcp")).unwrap();
         assert_eq!(uc_mcp.as_str(), "http://localhost:9080/");
         assert_eq!(
-            crate::services::join_under(&uc_mcp, "/uc-mcp/mcp")
+            olai_stack_host::services::join_under(&uc_mcp, "/uc-mcp/mcp")
                 .unwrap()
                 .as_str(),
             "http://localhost:9080/uc-mcp/mcp"
@@ -964,7 +783,7 @@ mod tests {
         // label, must be on the allowlist the stack gives it (`*.localhost` on the port).
         let ui = f
             .runner
-            .service_uis(&started.id)
+            .windowed_uis(&started.id)
             .unwrap()
             .into_iter()
             .find(|ui| ui.module_id == "omnigent")
@@ -1001,10 +820,10 @@ mod tests {
                 modules.push(m.into());
             }
         }
-        crate::test_support::set_selection(&f.state, &f.dev, selection);
-        f.state.commit(&f.dev).unwrap();
-        let started = f.runner.start(&f.dev, false, None).await.unwrap();
-        let uis = f.runner.service_uis(&started.id).unwrap();
+        crate::test_support::set_selection(&f.state, &f.dev, selection).await;
+        f.state.commit(&f.dev, None).await.unwrap();
+        let started = f.start(&f.dev, false, None).await.unwrap();
+        let uis = f.runner.windowed_uis(&started.id).unwrap();
         let mlflow = uis
             .iter()
             .find(|u| u.module_id == "mlflow")
@@ -1025,33 +844,25 @@ mod tests {
     /// Neon (project `p`, branch `main` with its AI Gateway on) and a keychain in memory
     /// that both the bindings write and the runtime reads.
     fn gateway_fixture() -> (Fixture, Arc<olai_stack_runtime::neon::FakeNeon>, Keychain) {
-        let f = fixture();
         let fake = Arc::new(olai_stack_runtime::neon::FakeNeon::new("p"));
         fake.set_ai_gateway("main", true);
         let keychain = Keychain::default();
-        let providers = SecretProviders::new().with(keychain.clone());
-        let neon = Arc::new(NeonEnvironments::new(
-            Arc::clone(f.state.store()),
-            fake.clone(),
-            keychain.0.clone(),
-            crate::neon::ProjectDefaults {
-                env_var: None,
-                fallback: Some("p".into()),
-            },
-        ));
-        let runner = Runner::with_engine(
-            Arc::clone(f.state.store()),
-            f.engine.clone(),
-            &crate::test_support::home(&f.state),
-        )
-        .with_secrets(keychain.0.clone(), providers.clone())
-        .with_neon(neon);
-        let state = f.state.with_secrets(keychain.0.clone(), providers);
-        (Fixture { runner, state, ..f }, fake, keychain)
+        let (k, control) = (keychain.clone(), fake.clone());
+        let f = fixture_with(move |b| {
+            b.secrets(k.0.clone(), SecretProviders::new().with(k.clone()))
+                .neon(
+                    control,
+                    olai_stack_host::neon::ProjectDefaults {
+                        env_var: None,
+                        fallback: Some("p".into()),
+                    },
+                )
+        });
+        (f, fake, keychain)
     }
 
     /// The baseline plus `extra`, MLflow's models from the Neon AI Gateway, committed.
-    fn commit_on_the_gateway(f: &Fixture, extra: &[&str]) {
+    async fn commit_on_the_gateway(f: &Fixture, extra: &[&str]) {
         let mut selection = f
             .state
             .workspace_snapshot(&f.workspace)
@@ -1069,14 +880,14 @@ mod tests {
             modules.push((*m).into());
         }
         selection.0["knob_overrides"]["mlflow"]["upstream"] = "neon".into();
-        crate::test_support::set_selection(&f.state, &f.dev, selection);
-        f.state.commit(&f.dev).unwrap();
+        crate::test_support::set_selection(&f.state, &f.dev, selection).await;
+        f.state.commit(&f.dev, None).await.unwrap();
     }
 
     fn main_branch() -> NeonTarget {
         NeonTarget {
             project: None,
-            branch: crate::neon::BranchChoice::Existing {
+            branch: olai_stack_host::neon::BranchChoice::Existing {
                 branch: "main".into(),
             },
         }
@@ -1085,18 +896,14 @@ mod tests {
     #[tokio::test]
     async fn the_gateway_is_bound_with_the_branch_and_reaches_only_the_launch() {
         let (f, fake, keychain) = gateway_fixture();
-        commit_on_the_gateway(&f, &[]);
+        commit_on_the_gateway(&f, &[]).await;
         // The gateway's token comes from a branch: no Start without one.
-        assert!(f.runner.neon_needs(&f.dev).unwrap().needed);
+        assert!(f.runner.host().neon_needs(&f.dev).unwrap().needed);
         assert!(matches!(
-            f.runner.start(&f.dev, false, None).await,
+            f.start(&f.dev, false, None).await,
             Err(RunError::NeedsBranch { .. })
         ));
-        let started = f
-            .runner
-            .start(&f.dev, false, Some(&main_branch()))
-            .await
-            .unwrap();
+        let started = f.start(&f.dev, false, Some(&main_branch())).await.unwrap();
         let instance = f
             .state
             .store()
@@ -1141,8 +948,8 @@ mod tests {
             );
         }
         // Unbinding revokes it and forgets the token.
-        f.runner.stop(&f.dev).await.unwrap();
-        f.runner.unbind(&started.id).await.unwrap();
+        f.runner.host().stop_environment(&f.dev).await.unwrap();
+        f.runner.host().unbind(&started.id).await.unwrap();
         assert!(fake.credentials("main").is_empty());
         assert!(
             keychain
@@ -1158,12 +965,8 @@ mod tests {
     #[tokio::test]
     async fn an_instance_bound_before_the_gateway_gets_its_credential_at_start() {
         let (f, fake, _keychain) = gateway_fixture();
-        commit_on_the_gateway(&f, &[]);
-        let started = f
-            .runner
-            .start(&f.dev, false, Some(&main_branch()))
-            .await
-            .unwrap();
+        commit_on_the_gateway(&f, &[]).await;
+        let started = f.start(&f.dev, false, Some(&main_branch())).await.unwrap();
         // As if it were bound by a desktop (or trestle) that didn't know the gateway.
         let store = f.state.store();
         let id = InstanceId(started.id.clone());
@@ -1187,17 +990,14 @@ mod tests {
                 ],
             )
             .unwrap();
-        f.runner.stop(&f.dev).await.unwrap();
+        f.runner.host().stop_environment(&f.dev).await.unwrap();
         // Started again, with no target and with one.
         for target in [None, Some(main_branch())] {
-            f.runner
-                .start(&f.dev, false, target.as_ref())
-                .await
-                .unwrap();
+            f.start(&f.dev, false, target.as_ref()).await.unwrap();
             let binding = binding_of(&store.instance(&id).unwrap()).unwrap();
             let credential = binding.ai_gateway_credential.unwrap();
             assert_eq!(fake.credentials("main"), [credential.token_id]);
-            f.runner.stop(&f.dev).await.unwrap();
+            f.runner.host().stop_environment(&f.dev).await.unwrap();
         }
     }
 
@@ -1205,9 +1005,8 @@ mod tests {
     async fn a_branch_without_the_gateway_leaves_no_credential_behind() {
         let (f, fake, keychain) = gateway_fixture();
         fake.set_ai_gateway("main", false);
-        commit_on_the_gateway(&f, &["neon-storage"]);
+        commit_on_the_gateway(&f, &["neon-storage"]).await;
         let err = f
-            .runner
             .start(&f.dev, false, Some(&main_branch()))
             .await
             .unwrap_err();
@@ -1241,14 +1040,11 @@ mod tests {
     #[tokio::test]
     async fn an_agent_connects_to_the_instance_s_mlflow_gateway() {
         let (f, _fake, _keychain) = gateway_fixture();
-        commit_on_the_gateway(&f, &[]);
-        let started = f
-            .runner
-            .start(&f.dev, false, Some(&main_branch()))
-            .await
-            .unwrap();
+        commit_on_the_gateway(&f, &[]).await;
+        let started = f.start(&f.dev, false, Some(&main_branch())).await.unwrap();
         let connect = f
             .runner
+            .host()
             .connect_agent(&started.id)
             .unwrap()
             .expect("MLflow runs");
@@ -1256,7 +1052,7 @@ mod tests {
         assert_eq!(connect.upstream, "neon");
         assert_eq!(connect.branch.as_deref(), Some("main"));
         assert_eq!(connect.profile, None);
-        assert_eq!(connect.models, crate::models::NEON_SEEDED_MODELS);
+        assert_eq!(connect.models, olai_stack_host::models::NEON_SEEDED_MODELS);
 
         // A Databricks profile's endpoints drop the serving endpoints' prefix.
         let (f, _keychain) = keychain_fixture();
@@ -1271,20 +1067,20 @@ mod tests {
             .as_array_mut()
             .unwrap()
             .push("mlflow".into());
-        crate::test_support::set_selection(&f.state, &f.dev, selection);
-        f.state.commit(&f.dev).unwrap();
-        crate::models::set_models(
-            &f.state,
-            &f.dev,
-            &crate::models::ModelsChoice::DatabricksProfile {
-                profile: "work".into(),
-                host: "https://dbc-1.cloud.databricks.com".into(),
-            },
-            false,
-        )
-        .unwrap();
-        let started = f.runner.start(&f.dev, false, None).await.unwrap();
-        let connect = f.runner.connect_agent(&started.id).unwrap().unwrap();
+        crate::test_support::set_selection(&f.state, &f.dev, selection).await;
+        f.state.commit(&f.dev, None).await.unwrap();
+        f.state
+            .set_models(
+                &f.dev,
+                &olai_stack_host::models::ModelsChoice::DatabricksProfile {
+                    profile: "work".into(),
+                    host: "https://dbc-1.cloud.databricks.com".into(),
+                },
+                None,
+            )
+            .unwrap();
+        let started = f.start(&f.dev, false, None).await.unwrap();
+        let connect = f.runner.host().connect_agent(&started.id).unwrap().unwrap();
         assert_eq!(connect.upstream, "databricks");
         assert_eq!(connect.profile.as_deref(), Some("work"));
         assert_eq!(
@@ -1294,9 +1090,9 @@ mod tests {
 
         // Without MLflow there is no gateway to connect to.
         let f = fixture();
-        f.state.commit(&f.dev).unwrap();
-        let started = f.runner.start(&f.dev, false, None).await.unwrap();
-        assert_eq!(f.runner.connect_agent(&started.id).unwrap(), None);
+        f.state.commit(&f.dev, None).await.unwrap();
+        let started = f.start(&f.dev, false, None).await.unwrap();
+        assert_eq!(f.runner.host().connect_agent(&started.id).unwrap(), None);
     }
 
     /// The view and the launch go through one resolver (`Instances::effective_env`): what
@@ -1304,10 +1100,12 @@ mod tests {
     /// secrets reach the launch and no file.
     #[tokio::test]
     async fn the_view_shows_what_the_launch_gets_and_no_editor_secret_reaches_a_file() {
-        use crate::vars::{VarInput, VarTarget};
+        use olai_stack_host::vars::{VarInput, VarTarget};
         let (f, _fake, _keychain) = gateway_fixture();
         let set = |target: VarTarget, key: &str, input: VarInput| {
-            f.state.set_var(target, key, input).unwrap();
+            f.state
+                .set_vars(target, vec![(key.to_owned(), input)], Default::default())
+                .unwrap();
         };
         let ws = || VarTarget::Workspace {
             workspace: f.workspace.clone(),
@@ -1338,21 +1136,17 @@ mod tests {
         }
         set(local(), "LOCAL_ONLY", VarInput::Literal("one".into()));
         // The draft's vars go into revision 1.
-        commit_on_the_gateway(&f, &[]);
-        let started = f
-            .runner
-            .start(&f.dev, false, Some(&main_branch()))
-            .await
-            .unwrap();
+        commit_on_the_gateway(&f, &[]).await;
+        let started = f.start(&f.dev, false, Some(&main_branch())).await.unwrap();
         let instance = || VarTarget::Instance {
             instance: started.id.clone(),
         };
         set(instance(), secrets[4].0, secret(4));
         set(instance(), "SHARED", VarInput::Literal("instance".into()));
-        f.runner.stop(&f.dev).await.unwrap();
-        f.runner.start(&f.dev, false, None).await.unwrap();
+        f.runner.host().stop_environment(&f.dev).await.unwrap();
+        f.start(&f.dev, false, None).await.unwrap();
 
-        let view = f.runner.effective_env(&started.id).await.unwrap();
+        let view = f.runner.host().effective_view(&started.id).await.unwrap();
         let (dir, launch) = last_up(&f.engine);
         assert_eq!(view.instance, started.id);
         for e in &view.entries {
@@ -1424,9 +1218,9 @@ mod tests {
         }
         // An edit reaches both at the next start.
         set(local(), "LOCAL_ONLY", VarInput::Literal("two".into()));
-        f.runner.stop(&f.dev).await.unwrap();
-        f.runner.start(&f.dev, false, None).await.unwrap();
-        let view = f.runner.effective_env(&started.id).await.unwrap();
+        f.runner.host().stop_environment(&f.dev).await.unwrap();
+        f.start(&f.dev, false, None).await.unwrap();
+        let view = f.runner.host().effective_view(&started.id).await.unwrap();
         let launched = last_up(&f.engine).1;
         let value = view.entries.iter().find(|e| e.key == "LOCAL_ONLY").unwrap();
         assert_eq!(value.value, "two");
@@ -1441,32 +1235,30 @@ mod tests {
     #[ignore = "by hand: needs TRESTLE_PARITY_HOME, TRESTLE_PARITY_INSTANCE and TRESTLE_FAKE_KEYCHAIN"]
     async fn print_the_effective_view_for_the_cli_parity_check() {
         let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is unset"));
-        let state = crate::open_state(Some(Path::new(&var("TRESTLE_PARITY_HOME")))).unwrap();
         let secrets: BTreeMap<String, String> =
             serde_json::from_str(&std::fs::read_to_string(var("TRESTLE_FAKE_KEYCHAIN")).unwrap())
                 .unwrap();
         let keychain = Keychain::default();
         keychain.0.values.lock().unwrap().extend(secrets);
-        let runner = Runner::with_engine(
-            Arc::clone(state.store()),
-            FakeEngine::new(),
-            &crate::test_support::home(&state),
-        )
-        .with_secrets(
+        let home = var("TRESTLE_PARITY_HOME");
+        let builder = crate::test_support::builder_on(Path::new(&home), FakeEngine::new()).secrets(
             keychain.0.clone(),
             SecretProviders::new().with(keychain.clone()),
         );
+        let state = builder.build();
         let instance = var("TRESTLE_PARITY_INSTANCE");
         // The CLI sets no override: `KEY=VALUE` here sets one, as the editor would.
         if let Ok(over) = std::env::var("TRESTLE_PARITY_OVERRIDE") {
             let (key, value) = over.split_once('=').expect("KEY=VALUE");
-            let target = crate::vars::VarTarget::Instance {
+            let target = olai_stack_host::vars::VarTarget::Instance {
                 instance: instance.clone(),
             };
-            let input = crate::vars::VarInput::Literal(value.into());
-            state.set_var(target, key, input).unwrap();
+            let input = olai_stack_host::vars::VarInput::Literal(value.into());
+            state
+                .set_vars(target, vec![(key.to_owned(), input)], Default::default())
+                .unwrap();
         }
-        let view = runner.effective_env(&instance).await.unwrap();
+        let view = state.effective_view(&instance).await.unwrap();
         let out: BTreeMap<&str, serde_json::Value> = view
             .entries
             .iter()

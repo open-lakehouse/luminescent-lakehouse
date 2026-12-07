@@ -97,11 +97,11 @@ export function createFakeVars(state: FakeState): FakeVars {
   };
 
   const envs = async (): Promise<EnvInfo[]> => {
-    const list = await state.stateWorkspaces();
+    const list = await state.workspaces();
     if (list.status === "error") return [];
     const out: EnvInfo[] = [];
     for (const ws of list.data) {
-      const snapshot = await state.stateWorkspace(ws.id);
+      const snapshot = await state.workspaceSnapshot(ws.id);
       if (snapshot.status === "error") continue;
       for (const e of snapshot.data.environments) {
         out.push({
@@ -138,7 +138,7 @@ export function createFakeVars(state: FakeState): FakeVars {
     const out: InstanceInfo[] = [];
     const workspaces = new Set((await envs()).map((e) => e.workspace));
     for (const ws of workspaces) {
-      const run = await state.runWorkspace(ws);
+      const run = await state.workspaceRun(ws);
       if (run.status === "error") continue;
       for (const e of run.data.environments) {
         for (const i of e.instances) {

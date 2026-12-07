@@ -5,8 +5,9 @@
 //! No command returns a key. The keys go from the branch's `authz` (or a paste) straight
 //! into the keychain; the views say only whether each route's key is set.
 
+use olai_stack_host::{Error as RunError, Host};
+use olai_stack_runtime::neon::NeonCli;
 use serde::Serialize;
-use shell_core::instances::RunError;
 use shell_core::workgraph_agents::{
     self as agents, AgentIdentity, BranchRef, CatalogRole, RoleCatalog, RouteView, RoutesApplied,
     WorkgraphState,
@@ -14,7 +15,18 @@ use shell_core::workgraph_agents::{
 use tauri::State;
 
 use crate::AppState;
-use crate::run::SharedSettings;
+use crate::app::instances::SharedSettings;
+
+/// The app's host, or why there is none.
+fn host_of(state: &AppState) -> Result<Host, RunError> {
+    Ok(state.runner.clone()?.host().clone())
+}
+
+/// The Neon CLI, for what the agents do on their branch itself: its `workgraph` function's
+/// URL, and its `authz` over a direct connection.
+fn neon_cli() -> Result<NeonCli, RunError> {
+    Ok(NeonCli::new()?)
+}
 
 fn other(message: impl std::fmt::Display) -> RunError {
     RunError::Other {
@@ -54,21 +66,20 @@ pub struct AgentsApplied {
 }
 
 fn env_name(state: &AppState, env: &str) -> Result<String, RunError> {
-    let store = state.store.clone().map_err(other)?;
+    let store = host_of(state)?;
     store.environment_name(env).map_err(other)
 }
 
 fn branch(state: &AppState, settings: &SharedSettings, env: &str) -> Result<BranchRef, RunError> {
     let runner = state.runner.clone()?;
-    let neon = state.neon.clone()?;
     let target = settings.get().neon_targets.get(env).cloned();
-    agents::branch_of(&runner, &neon, target.as_ref(), env)
+    agents::branch_of(runner.host(), target.as_ref(), env)
         .map_err(|message| RunError::Neon { message })
 }
 
-async fn catalog(state: &AppState, branch: &BranchRef) -> Result<RoleCatalog, RunError> {
-    let neon = state.neon.clone()?;
-    let url = agents::function_url(neon.control().as_ref(), branch)
+async fn catalog(branch: &BranchRef) -> Result<RoleCatalog, RunError> {
+    let neon = neon_cli()?;
+    let url = agents::function_url(&neon, branch)
         .await
         .map_err(|message| RunError::Neon { message })?;
     agents::fetch_roles(&agents::http_client(), &url)
@@ -81,7 +92,7 @@ async fn view(
     settings: &SharedSettings,
     env: &str,
 ) -> Result<AgentsView, RunError> {
-    let store = state.store.clone().map_err(other)?;
+    let store = host_of(state)?;
     let selection = store.draft_selection(env).map_err(other)?;
     let is_set = |var: &str| store.var_is_set(env, var).unwrap_or(false);
     let routes = agents::route_views(&selection, is_set);
@@ -90,7 +101,7 @@ async fn view(
         Err(e) => (None, Some(e.to_string()), None, None),
         Ok(b) => {
             let name = Some(b.branch.clone());
-            match catalog(state, &b).await {
+            match catalog(&b).await {
                 Ok(c) => (name, None, Some(c), None),
                 Err(e) => (name, None, None, Some(e.to_string())),
             }
@@ -159,7 +170,7 @@ pub async fn agents_enable(
     roles: Vec<String>,
 ) -> Result<AgentsApplied, RunError> {
     let env = environment.as_str();
-    let store = state.store.clone().map_err(other)?;
+    let store = host_of(&state)?;
     if !store
         .draft_selection(env)
         .map_err(other)?
@@ -172,7 +183,7 @@ pub async fn agents_enable(
         ));
     }
     let branch = branch(&state, &settings, env)?;
-    let catalog = catalog(&state, &branch).await?;
+    let catalog = catalog(&branch).await?;
     let mut chosen: Vec<CatalogRole> = Vec::new();
     for role in &roles {
         let found = catalog
@@ -183,8 +194,8 @@ pub async fn agents_enable(
         chosen.push(found.clone());
     }
     let name = env_name(&state, env)?;
-    let neon = state.neon.clone()?;
-    let admin = agents::connect_admin(neon.control().as_ref(), &branch)
+    let neon = neon_cli()?;
+    let admin = agents::connect_admin(&neon, &branch)
         .await
         .map_err(|message| RunError::Neon { message })?;
     let existing = settings
@@ -230,7 +241,7 @@ pub async fn agents_disable(
     environment: String,
 ) -> Result<AgentsApplied, RunError> {
     let env = environment.as_str();
-    let store = state.store.clone().map_err(other)?;
+    let store = host_of(&state)?;
     let identities = settings
         .get()
         .workgraph_agents
@@ -239,8 +250,8 @@ pub async fn agents_disable(
         .unwrap_or_default();
     if !identities.is_empty() {
         let branch = branch(&state, &settings, env)?;
-        let neon = state.neon.clone()?;
-        let admin = agents::connect_admin(neon.control().as_ref(), &branch)
+        let neon = neon_cli()?;
+        let admin = agents::connect_admin(&neon, &branch)
             .await
             .map_err(|message| RunError::Neon { message })?;
         let name = env_name(&state, env)?;
@@ -276,7 +287,7 @@ pub async fn agents_rotate(
     role: String,
 ) -> Result<AgentsApplied, RunError> {
     let env = environment.as_str();
-    let store = state.store.clone().map_err(other)?;
+    let store = host_of(&state)?;
     let mut identities = settings
         .get()
         .workgraph_agents
@@ -289,8 +300,8 @@ pub async fn agents_rotate(
         .ok_or_else(|| other(format!("the environment has no {role} agent")))?;
     let old = identities[index].clone();
     let branch = branch(&state, &settings, env)?;
-    let neon = state.neon.clone()?;
-    let admin = agents::connect_admin(neon.control().as_ref(), &branch)
+    let neon = neon_cli()?;
+    let admin = agents::connect_admin(&neon, &branch)
         .await
         .map_err(|message| RunError::Neon { message })?;
     let name = env_name(&state, env)?;
@@ -312,7 +323,13 @@ pub async fn agents_rotate(
     identities[index] = rotated;
     remember(&settings, env, identities)?;
     // The old key stays live until the secret server serves the new one.
-    let recreated = match state.runner.clone()?.recreate_secret_server(env).await {
+    let recreated = match state
+        .runner
+        .clone()?
+        .host()
+        .recreate_secret_server(env)
+        .await
+    {
         Ok(r) => r,
         Err(e) => {
             admin.close().await;
@@ -342,12 +359,17 @@ pub async fn agents_set_key(
     value: String,
 ) -> Result<AgentsApplied, RunError> {
     let env = environment.as_str();
-    let store = state.store.clone().map_err(other)?;
+    let store = host_of(&state)?;
     store
         .store_route_key(env, &agents::secret_var(&role), value.trim())
         .map_err(other)?;
     drop(value);
-    let recreated = state.runner.clone()?.recreate_secret_server(env).await?;
+    let recreated = state
+        .runner
+        .clone()?
+        .host()
+        .recreate_secret_server(env)
+        .await?;
     let mut identities = settings
         .get()
         .workgraph_agents
@@ -359,8 +381,8 @@ pub async fn agents_set_key(
     {
         // Best effort: the branch may be gone, and the key replaced either way.
         if let Ok(branch) = branch(&state, &settings, env) {
-            let neon = state.neon.clone()?;
-            if let Ok(admin) = agents::connect_admin(neon.control().as_ref(), &branch).await {
+            let neon = neon_cli()?;
+            if let Ok(admin) = agents::connect_admin(&neon, &branch).await {
                 if let Err(e) = agents::retire(&admin, Some(&old)).await {
                     eprintln!("revoking the {role} agent's earlier key: {e}");
                 }

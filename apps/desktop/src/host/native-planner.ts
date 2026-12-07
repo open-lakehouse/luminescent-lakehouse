@@ -4,31 +4,30 @@
 // wasm planner.
 
 import type { CatalogDto, Planner, PlanResult } from "@open-lakehouse/env-editor";
-import { commands, type PlanError } from "./bindings";
+import { hostErrorMessage } from "../shell/shell-host";
+import { commands, type HostError } from "./bindings";
 
 type Bundle = Awaited<ReturnType<NonNullable<Planner["bundle"]>>>;
 
 /** The commands the planner uses (all of `commands` in the app; a fake in tests). */
-export type PlannerApi = Pick<typeof commands, "plannerCatalog" | "plannerPlan" | "plannerBundle">;
+export type PlannerApi = Pick<typeof commands, "catalog" | "plan" | "bundle">;
 
-function unwrap<T>(result: { status: "ok"; data: T } | { status: "error"; error: PlanError }): T {
-  if (result.status === "error") throw new Error(result.error.message);
+function unwrap<T>(result: { status: "ok"; data: T } | { status: "error"; error: HostError }): T {
+  if (result.status === "error") throw new Error(hostErrorMessage(result.error));
   return result.data;
 }
 
 export function createNativePlanner(api: PlannerApi = commands): Planner {
   return {
     async catalog() {
-      return (await api.plannerCatalog()) as CatalogDto;
+      return (await api.catalog()) as CatalogDto;
     },
     async plan(selection, target, context) {
-      return unwrap(
-        await api.plannerPlan(selection, target ?? null, context ?? null),
-      ) as PlanResult;
+      return unwrap(await api.plan(selection, target ?? null, context ?? null)) as PlanResult;
     },
     async bundle(selection, target, credentials, context) {
       return unwrap(
-        await api.plannerBundle(selection, target ?? null, credentials, context ?? null),
+        await api.bundle(selection, target ?? null, credentials, context ?? null),
       ) as Bundle;
     },
   };

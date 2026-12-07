@@ -19,19 +19,19 @@ async function commitWithMlflow(page: Page, { onNeon = false } = {}) {
     const state = (
       window as unknown as {
         __LL_FAKE_STATE__: {
-          stateWorkspaces(): Promise<{ data: { id: string }[] }>;
-          stateWorkspace(id: string): Promise<{
+          workspaces(): Promise<{ data: { id: string }[] }>;
+          workspaceSnapshot(id: string): Promise<{
             data: { environments: { id: string; selection: { modules: string[] } }[] };
           }>;
-          stateSetSelection(id: string, selection: unknown): Promise<unknown>;
+          setSelection(id: string, selection: unknown): Promise<unknown>;
         };
       }
     ).__LL_FAKE_STATE__;
-    const [ws] = (await state.stateWorkspaces()).data;
-    const [env] = (await state.stateWorkspace(ws?.id ?? "")).data.environments;
+    const [ws] = (await state.workspaces()).data;
+    const [env] = (await state.workspaceSnapshot(ws?.id ?? "")).data.environments;
     if (!env) throw new Error("no environment");
     const fn = { vendor: "neon-function", connection: { kind: "function" } };
-    await state.stateSetSelection(env.id, {
+    await state.setSelection(env.id, {
       ...env.selection,
       modules: [...env.selection.modules, "mlflow", ...(onNeon ? ["unity-catalog-rs"] : [])],
       ...(onNeon ? { hosted: { "unity-catalog-rs": fn } } : {}),
@@ -83,13 +83,13 @@ test("a profile with no host is named as a missing secret before the Start, and 
     const models = window as unknown as {
       __LL_MODELS__: { set(env: string, choice: unknown): Promise<unknown> };
       __LL_FAKE_STATE__: {
-        stateWorkspaces(): Promise<{ data: { id: string }[] }>;
-        stateWorkspace(id: string): Promise<{ data: { environments: { id: string }[] } }>;
+        workspaces(): Promise<{ data: { id: string }[] }>;
+        workspaceSnapshot(id: string): Promise<{ data: { environments: { id: string }[] } }>;
       };
     };
     const state = models.__LL_FAKE_STATE__;
-    const [ws] = (await state.stateWorkspaces()).data;
-    const [env] = (await state.stateWorkspace(ws?.id ?? "")).data.environments;
+    const [ws] = (await state.workspaces()).data;
+    const [env] = (await state.workspaceSnapshot(ws?.id ?? "")).data.environments;
     await models.__LL_MODELS__.set(env?.id ?? "", {
       kind: "databricksProfile",
       profile: "work",

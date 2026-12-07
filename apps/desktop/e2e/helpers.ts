@@ -64,16 +64,16 @@ export async function startAgentEnvironment(page: Page) {
     const state = (
       window as unknown as {
         __LL_FAKE_STATE__: {
-          stateWorkspaces(): Promise<{ data: { id: string }[] }>;
-          runWorkspace(id: string): Promise<{
+          workspaces(): Promise<{ data: { id: string }[] }>;
+          workspaceRun(id: string): Promise<{
             data: { environments: { instances: { id: string; services: Row[] }[] }[] };
           }>;
           setServices(instance: string, services: Row[]): void;
         };
       }
     ).__LL_FAKE_STATE__;
-    const [ws] = (await state.stateWorkspaces()).data;
-    const run = (await state.runWorkspace(ws?.id ?? "")).data;
+    const [ws] = (await state.workspaces()).data;
+    const run = (await state.workspaceRun(ws?.id ?? "")).data;
     const instance = run.environments.flatMap((e) => e.instances)[0];
     if (!instance) throw new Error("no instance");
     const row = (service: string, module: string) => ({

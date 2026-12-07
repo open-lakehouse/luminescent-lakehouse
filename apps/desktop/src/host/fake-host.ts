@@ -16,12 +16,11 @@ import {
 import type {
   AgentConnect_Serialize as AgentConnect,
   EmbedBounds,
+  HostError,
   Json,
   ReconcileReport,
-  RunError,
   ServiceUi,
   Settings_Serialize as Settings,
-  StateError,
 } from "./bindings";
 import { createFakeAgent, type FakeAgent } from "./fake-agent";
 import { fakeMcpAppSandboxUrl } from "./fake-mcp-app";
@@ -37,12 +36,14 @@ import {
 import { hostQueryRunner } from "./query";
 import { createStateWorkspaceStore, stateErrorMessage, subscribeWith } from "./workspace-store";
 
-function unwrap<T>(result: { status: "ok"; data: T } | { status: "error"; error: StateError }): T {
+function unwrap<T>(result: { status: "ok"; data: T } | { status: "error"; error: HostError }): T {
   if (result.status === "error") throw new Error(stateErrorMessage(result.error));
   return result.data;
 }
 
-function unwrapRun<T>(result: { status: "ok"; data: T } | { status: "error"; error: RunError }): T {
+function unwrapRun<T>(
+  result: { status: "ok"; data: T } | { status: "error"; error: HostError },
+): T {
   if (result.status === "error") throw runFailure(result.error);
   return result.data;
 }
@@ -138,9 +139,9 @@ export function createFakeShellHost(
   let neon =
     options.neon instanceof Error ? options.neon : structuredClone(options.neon ?? FAKE_NEON);
   const workspaceOf = async (environment: string) => {
-    const list = unwrap(await state.stateWorkspaces());
+    const list = unwrap(await state.workspaces());
     for (const ws of list) {
-      const snapshot = unwrap(await state.stateWorkspace(ws.id));
+      const snapshot = unwrap(await state.workspaceSnapshot(ws.id));
       if (snapshot.environments.some((e) => e.id === environment)) return ws.id;
     }
     return null;
@@ -159,25 +160,24 @@ export function createFakeShellHost(
     mcpAppSandboxUrl: options.mcpAppSandboxUrl ?? fakeMcpAppSandboxUrl,
     workspaces: {
       location: async () => unwrap(await state.stateLocation()),
-      list: async () => unwrap(await state.stateWorkspaces()),
-      create: async (name, firstEnv) =>
-        unwrap(await state.stateCreateWorkspace(name, false, firstEnv)),
+      list: async () => unwrap(await state.workspaces()),
+      create: async (name, firstEnv) => unwrap(await state.createWorkspace(name, false, firstEnv)),
       store: (id, storeOptions) => createStateWorkspaceStore(id, state, state.listen, storeOptions),
       subscribe: (onChange) => subscribeWith(state.listen, onChange),
       environments: async (id) =>
-        unwrap(await state.stateWorkspace(id)).environments.map(({ id, name, head }) => ({
+        unwrap(await state.workspaceSnapshot(id)).environments.map(({ id, name, head }) => ({
           id,
           name,
           head,
         })),
       pickDirectory: async (title) => (options.pickDirectory ?? (() => null))(title),
-      import: async (dir, workspace) => unwrap(await state.stateImport(dir, workspace, null)),
-      exportWorkspace: async (id, parent) => unwrap(await state.stateExportWorkspace(id, parent)),
+      import: async (dir, workspace) => unwrap(await state.import(dir, workspace, null)),
+      exportWorkspace: async (id, parent) => unwrap(await state.exportWorkspace(id, parent)),
       exportRevision: async (environment, revision, parent) =>
-        unwrap(await state.stateExportRevision(environment, revision, parent)),
+        unwrap(await state.exportRevision(environment, revision, parent)),
     },
     run: {
-      workspace: async (id) => unwrapRun(await state.runWorkspace(id)),
+      workspace: async (id) => unwrapRun(await state.workspaceRun(id)),
       start: async (environment) => {
         // As in the app: on the environment's Neon target, a new branch then becoming
         // the one made; what starts becomes the current environment.
@@ -186,7 +186,7 @@ export function createFakeShellHost(
         const target = settings.neonTargets[environment];
         if (target) options.onStartOn?.(environment, target);
         const started = unwrapRun(
-          await state.runStart(environment, oneAtATime, target?.branch ?? null),
+          await state.start(environment, oneAtATime, target?.branch ?? null),
         );
         if (target?.branch.kind === "new" && started.branch) {
           settings = {
@@ -205,10 +205,10 @@ export function createFakeShellHost(
       },
       neonNeeds: async (environment) => unwrapRun(await state.neonNeeds(environment)),
       stop: async (environment) => {
-        unwrapRun(await state.runStop(environment));
+        unwrapRun(await state.stopEnvironment(environment));
       },
       stopInstance: async (instance) => {
-        unwrapRun(await state.runStopInstance(instance));
+        unwrapRun(await state.stopInstance(instance));
       },
       use: async (instance) => {
         options.onUse?.(instance);
@@ -255,9 +255,9 @@ export function createFakeShellHost(
         if (neon instanceof Error) throw neon;
         return FAKE_PROJECTS;
       },
-      release: async (environment) => unwrap(await state.stateRelease(environment)),
+      release: async (environment) => unwrap(await state.draftRelease(environment)),
       setRelease: async (environment, version) =>
-        unwrap(await state.stateSetRelease(environment, version)).release,
+        unwrap(await state.setRelease(environment, version)).release,
       setTarget: async (environment, target) => {
         const { [environment]: _, ...rest } = settings.neonTargets;
         settings = { ...settings, neonTargets: target ? { ...rest, [environment]: target } : rest };

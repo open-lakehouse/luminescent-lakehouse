@@ -8,9 +8,167 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 export const commands = {
 	/**
 	 *  Probe Docker, Compose, the daemon and the Neon and Databricks CLIs, and list the
-	 *  running instances whose Databricks profile can't mint tokens.
+	 *  running instances whose Databricks profile can't mint tokens. Without the shared
+	 *  state (no host), the machine's tools alone.
 	 */
-	doctor: () => typedError<DoctorReport_Serialize, string>(__TAURI_INVOKE("doctor")),
+	doctor: () => typedError<DoctorReport_Serialize, HostError>(__TAURI_INVOKE("doctor")),
+	/**  The Databricks CLI's profiles, for an environment's Models choice. */
+	databricksProfiles: () => typedError<DatabricksProfile_Serialize[], HostError>(__TAURI_INVOKE("databricks_profiles")),
+	workspaces: () => typedError<WorkspaceInfo[], HostError>(__TAURI_INVOKE("workspaces")),
+	/**  A new workspace with one environment (`first_env`) on the baseline selection. */
+	createWorkspace: (name: string, mesh: boolean, firstEnv: string) => typedError<WorkspaceInfo, HostError>(__TAURI_INVOKE("create_workspace", { name, mesh, firstEnv })),
+	workspaceSnapshot: (id: string) => typedError<WorkspaceSnapshot_Serialize, HostError>(__TAURI_INVOKE("workspace_snapshot", { id })),
+	createEnvironment: (workspace: string, name: string, selection: Json | null) => typedError<EnvironmentDraft_Serialize, HostError>(__TAURI_INVOKE("create_environment", { workspace, name, selection })),
+	deleteEnvironment: (id: string) => typedError<null, HostError>(__TAURI_INVOKE("delete_environment", { id })),
+	/**
+	 *  Replace the draft's selection if it is still at `expected`, the `draftVersion` the
+	 *  editor loaded; returns the new version, a `conflict` when it was edited since.
+	 *  Versions cross as `u32` (specta exports no `u64`; they count edits).
+	 */
+	setSelection: (id: string, selection: Json, expected: number) => typedError<number, HostError>(__TAURI_INVOKE("set_selection", { id, selection, expected })),
+	renameEnvironment: (id: string, name: string) => typedError<null, HostError>(__TAURI_INVOKE("rename_environment", { id, name })),
+	/**  The release the draft pins (`null`: none, it runs nothing on Neon yet). */
+	draftRelease: (id: string) => typedError<ReleaseInfo | null, HostError>(__TAURI_INVOKE("draft_release", { id })),
+	/**
+	 *  Pin the draft's Neon Functions to release `version` and fetch its manifest
+	 *  (Configure → Neon); a `release` error, and nothing written, when it can't be fetched.
+	 */
+	setRelease: (id: string, version: string) => typedError<EnvironmentDraft_Serialize, HostError>(__TAURI_INVOKE("set_release", { id, version })),
+	revisions: (id: string) => typedError<RevisionInfo_Serialize[], HostError>(__TAURI_INVOKE("revisions", { id })),
+	revision: (id: string, number: number) => typedError<RevisionInfo_Serialize | null, HostError>(__TAURI_INVOKE("revision", { id, number })),
+	commit: (id: string, message: string | null) => typedError<RevisionInfo_Serialize, HostError>(__TAURI_INVOKE("commit", { id, message })),
+	/**
+	 *  Import a workspace directory (`trestle-workspace.toml`) as a new workspace, or an
+	 *  environment directory (`env.toml`) as a new environment of `workspace`, named `name`
+	 *  or after the directory.
+	 */
+	import: (dir: string, workspace: string | null, name: string | null) => typedError<Imported_Serialize, HostError>(__TAURI_INVOKE("import", { dir, workspace, name })),
+	/**  Export the workspace's head revisions to `<parent>/<workspace>`; returns that path. */
+	exportWorkspace: (id: string, parent: string) => typedError<string, HostError>(__TAURI_INVOKE("export_workspace", { id, parent })),
+	/**  Export a revision to `<parent>/<environment>-r<number>`; returns that path. */
+	exportRevision: (id: string, number: number, parent: string) => typedError<string, HostError>(__TAURI_INVOKE("export_revision", { id, number, parent })),
+	/**  The editor's `Planner.catalog()`. */
+	catalog: () => __TAURI_INVOKE<Json>("catalog"),
+	/**
+	 *  The editor's `Planner.plan()`. Without the shared state, it plans without a release
+	 *  lookup.
+	 */
+	plan: (selection: Json, target: string | null, context: Json | null) => typedError<Json, HostError>(__TAURI_INVOKE("plan", { selection, target, context })),
+	/**  The editor's `Planner.bundle()`, as [`plan`] plans. */
+	bundle: (selection: Json, target: string | null, credentials: { [key in string]: string }, context: Json | null) => typedError<Json, HostError>(__TAURI_INVOKE("bundle", { selection, target, credentials, context })),
+	/**
+	 *  The environment's var sets (workspace, environment, draft, this machine's, the head
+	 *  revision's), and `instance`'s overrides: literals' values, secrets' references only.
+	 */
+	vars: (environment: string, instance: string | null) => typedError<VarsView_Serialize, HostError>(__TAURI_INVOKE("vars", { environment, instance })),
+	/**
+	 *  Set each of `vars` in `target`, in one write: a secret's value goes to the keychain
+	 *  (where `trestle var set --secret` puts it), the var set holds its reference. Returns
+	 *  where they went (a secret on a team's environment stays on this machine).
+	 */
+	setVars: (target: VarTarget, vars: ([string, VarInput])[]) => typedError<VarTarget, HostError>(__TAURI_INVOKE("set_vars", { target, vars })),
+	/**
+	 *  Unset each of `keys` in `target` (a secret's keychain entry too, once nothing refers to
+	 *  it). Returns the keys that weren't set.
+	 */
+	unsetVars: (target: VarTarget, keys: string[]) => typedError<string[], HostError>(__TAURI_INVOKE("unset_vars", { target, keys })),
+	/**
+	 *  The instance's effective environment from the host's vantage, secrets masked: what it
+	 *  launches with, each variable's layer and the layers it shadows. It resolves as a launch
+	 *  does (the instance's Neon branch is asked over the Neon CLI).
+	 */
+	effectiveView: (instance: string) => typedError<EffectiveView_Serialize, HostError>(__TAURI_INVOKE("effective_view", { instance })),
+	/**  The workspace's environments with their instances and containers. */
+	workspaceRun: (workspace: string) => typedError<WorkspaceRun_Serialize, HostError>(__TAURI_INVOKE("workspace_run", { workspace })),
+	/**
+	 *  Start the environment's head revision, wait for it to be healthy, and make it the
+	 *  current environment. One at a time when the workspace is set so (the app's settings);
+	 *  on its Neon target, if it has one (`neon_target_set`), as `trestle up --neon-branch`
+	 *  binds it. A target asking for a new branch becomes the branch made for it, so the next
+	 *  Start reuses that.
+	 */
+	start: (environment: string) => typedError<InstanceStatus_Serialize, HostError>(__TAURI_INVOKE("start", { environment })),
+	/**
+	 *  Stop the environment's instances (data volumes kept). If the current environment was
+	 *  one of them, there is none any more.
+	 */
+	stopEnvironment: (environment: string) => typedError<null, HostError>(__TAURI_INVOKE("stop_environment", { environment })),
+	/**
+	 *  Stop one instance (data volumes kept), e.g. one of two revisions running side by side.
+	 *  If it was the current environment, there is none any more.
+	 */
+	stopInstance: (instance: string) => typedError<null, HostError>(__TAURI_INVOKE("stop_instance", { instance })),
+	/**
+	 *  Stream an instance's logs to `on_lines`: the last `tail` lines per service, then (with
+	 *  `follow`) new ones as they come, in batches. Stops at the end, or on [`logs_stop`] with
+	 *  the same `stream_id`.
+	 */
+	logs: (streamId: number, instance: string, tail: number | null, follow: boolean, onLines: Channel<LogMessage_Deserialize>) => typedError<null, HostError>(__TAURI_INVOKE("logs", { streamId, instance, tail, follow, onLines })),
+	/**  Stop streaming the logs of `stream_id` (the viewer closed): [`logs`]'s other half. */
+	logsStop: (streamId: number) => __TAURI_INVOKE<void>("logs_stop", { streamId }),
+	/**
+	 *  The secrets the environment's head revision declares that nothing sets: what a Start
+	 *  would fail on (`required`), and what it would leave out (`optional`).
+	 */
+	missingSecrets: (environment: string) => typedError<SecretNeeds_Serialize, HostError>(__TAURI_INVOKE("missing_secrets", { environment })),
+	/**  What the environment's head revision needs of a Neon branch: whether Start asks for one. */
+	neonNeeds: (environment: string) => typedError<NeonNeeds, HostError>(__TAURI_INVOKE("neon_needs", { environment })),
+	/**
+	 *  How an agent on the laptop reaches the instance's MLflow AI Gateway (`None` without
+	 *  MLflow, or before its tree is rendered): the MLflow tab's snippet.
+	 */
+	connectAgent: (instance: string) => typedError<AgentConnect_Serialize | null, HostError>(__TAURI_INVOKE("connect_agent", { instance })),
+	/**
+	 *  Every project of the organizations the Neon CLI is signed in to: what an environment's
+	 *  target can point at.
+	 */
+	neonProjects: () => typedError<NeonProject[], HostError>(__TAURI_INVOKE("neon_projects")),
+	/**
+	 *  The workspace's Neon project (`trestle ws set-neon`, else the default) and its
+	 *  branches, or `project`'s.
+	 */
+	neonBranches: (workspace: string, project: string | null) => typedError<NeonBranches_Serialize, HostError>(__TAURI_INVOKE("neon_branches", { workspace, project })),
+	/**
+	 *  Make a branch now (in `project`, else the workspace's, from its parent), owned by
+	 *  trestle and expiring after `ttl_hours`: an environment's target can then point at it.
+	 */
+	createNeonBranch: (workspace: string, project: string | null, name: string, ttlHours: number | null) => typedError<NeonBranch_Serialize, HostError>(__TAURI_INVOKE("create_neon_branch", { workspace, project, name, ttlHours })),
+	/**
+	 *  Delete a branch trestle created, once no running instance is on it (the stopped ones
+	 *  are unbound first, their storage credentials revoked). Environments whose target named
+	 *  it forget it.
+	 */
+	deleteNeonBranch: (workspace: string, branch: string) => typedError<NeonBranch_Serialize, HostError>(__TAURI_INVOKE("delete_neon_branch", { workspace, branch })),
+	/**  Reset a branch trestle created to its parent's data. */
+	resetNeonBranch: (workspace: string, branch: string) => typedError<null, HostError>(__TAURI_INVOKE("reset_neon_branch", { workspace, branch })),
+	/**  The environment's Models choice. */
+	models: (id: string) => typedError<ModelsInfo_Serialize, HostError>(__TAURI_INVOKE("models", { id })),
+	/**
+	 *  Choose the environment's Models: its variables, and the `upstream` knob, committed when
+	 *  the draft is the head apart from it.
+	 */
+	setModels: (id: string, choice: ModelsChoice) => typedError<ModelsApplied_Serialize, HostError>(__TAURI_INVOKE("set_models", { id, choice })),
+	/**
+	 *  The Neon AI Gateway of the environment's branch, for its Models choice: the branch an
+	 *  instance is bound to, else its target's (a branch still to be made reads as the one it
+	 *  would be made from). Its plan, region and credit problems, and the models it serves,
+	 *  listed with a credential revoked again at once.
+	 */
+	modelsNeonGateway: (environment: string) => typedError<NeonGateway_Serialize, HostError>(__TAURI_INVOKE("models_neon_gateway", { environment })),
+	/**  Where the store is, for the UI to show (`$TRESTLE_HOME/state.db`). */
+	stateLocation: () => typedError<string, HostError>(__TAURI_INVOKE("state_location")),
+	/**
+	 *  Ask for a directory with the native picker (a sheet on the window); `None` when
+	 *  cancelled. The import and export commands take its path.
+	 */
+	pickDirectory: (title: string) => __TAURI_INVOKE<string | null>("pick_directory", { title }),
+	/**
+	 *  Open `url` in the system's browser: an MCP App's link (`ui/open-link`). Web links
+	 *  only ([`shell_core::external::external_url`]).
+	 */
+	openExternal: (url: string) => typedError<null, string>(__TAURI_INVOKE("open_external", { url })),
+	/**  End a `--smoke` run: print the report and exit 0 (all passed) or 1. */
+	smokeReport: (report: SmokeReport) => typedError<null, string>(__TAURI_INVOKE("smoke_report", { report })),
 	/**  The services the current environment binds (no URLs). */
 	listServices: () => __TAURI_INVOKE<ServiceInfo[]>("list_services"),
 	/**
@@ -20,121 +178,27 @@ export const commands = {
 	serviceFetch: (requestId: number, request: ProxyRequest_Deserialize, onBody: Channel<BodyMessageShape>) => typedError<ResponseHead, ProxyError>(__TAURI_INVOKE("service_fetch", { requestId, request, onBody })),
 	/**  Stop streaming a proxied body (the UI's `AbortSignal`, or a cancelled `ReadableStream`). */
 	serviceFetchCancel: (requestId: number) => __TAURI_INVOKE<void>("service_fetch_cancel", { requestId }),
-	/**  End a `--smoke` run: print the report and exit 0 (all passed) or 1. */
-	smokeReport: (report: SmokeReport) => typedError<null, string>(__TAURI_INVOKE("smoke_report", { report })),
-	/**
-	 *  Open `url` in the system's browser: an MCP App's link (`ui/open-link`). Web links
-	 *  only ([`shell_core::external::external_url`]).
-	 */
-	openExternal: (url: string) => typedError<null, string>(__TAURI_INVOKE("open_external", { url })),
-	/**  Where the store is, for the UI to show (`$TRESTLE_HOME/state.db`). */
-	stateLocation: () => typedError<string, StateError>(__TAURI_INVOKE("state_location")),
-	stateWorkspaces: () => typedError<WorkspaceInfo[], StateError>(__TAURI_INVOKE("state_workspaces")),
-	/**  A new workspace with one environment (`first_env`) on the baseline selection. */
-	stateCreateWorkspace: (name: string, mesh: boolean, firstEnv: string) => typedError<WorkspaceInfo, StateError>(__TAURI_INVOKE("state_create_workspace", { name, mesh, firstEnv })),
-	stateWorkspace: (id: string) => typedError<WorkspaceSnapshot_Serialize, StateError>(__TAURI_INVOKE("state_workspace", { id })),
-	stateCreateEnvironment: (workspace: string, name: string, selection: Json | null) => typedError<EnvironmentDraft_Serialize, StateError>(__TAURI_INVOKE("state_create_environment", { workspace, name, selection })),
-	stateDeleteEnvironment: (id: string) => typedError<null, StateError>(__TAURI_INVOKE("state_delete_environment", { id })),
-	/**
-	 *  Replace the draft's selection if it is still at `expected`, the `draftVersion` the
-	 *  editor loaded; returns the new version, a `conflict` when it was edited since.
-	 *  Versions cross as `u32` (specta exports no `u64`; they count edits).
-	 */
-	stateSetSelection: (id: string, selection: Json, expected: number) => typedError<number, StateError>(__TAURI_INVOKE("state_set_selection", { id, selection, expected })),
-	/**  The release the draft pins (`null`: none, it runs nothing on Neon yet). */
-	stateRelease: (id: string) => typedError<ReleaseInfo | null, StateError>(__TAURI_INVOKE("state_release", { id })),
-	/**
-	 *  Pin the draft's Neon Functions to release `version` and fetch its manifest
-	 *  (Configure → Neon); a `release` error, and nothing written, when it can't be fetched.
-	 */
-	stateSetRelease: (id: string, version: string) => typedError<EnvironmentDraft_Serialize, StateError>(__TAURI_INVOKE("state_set_release", { id, version })),
-	stateRenameEnvironment: (id: string, name: string) => typedError<null, StateError>(__TAURI_INVOKE("state_rename_environment", { id, name })),
-	stateRevisions: (id: string) => typedError<RevisionInfo_Serialize[], StateError>(__TAURI_INVOKE("state_revisions", { id })),
-	stateRevision: (id: string, number: number) => typedError<RevisionInfo_Serialize | null, StateError>(__TAURI_INVOKE("state_revision", { id, number })),
-	stateCommit: (id: string, message: string | null) => typedError<RevisionInfo_Serialize, StateError>(__TAURI_INVOKE("state_commit", { id, message })),
-	/**
-	 *  Import a workspace directory (`trestle-workspace.toml`) as a new workspace, or an
-	 *  environment directory (`env.toml`) as a new environment of `workspace`, named `name`
-	 *  or after the directory.
-	 */
-	stateImport: (dir: string, workspace: string | null, name: string | null) => typedError<Imported_Serialize, StateError>(__TAURI_INVOKE("state_import", { dir, workspace, name })),
-	/**  Export the workspace's head revisions to `<parent>/<workspace>`; returns that path. */
-	stateExportWorkspace: (id: string, parent: string) => typedError<string, StateError>(__TAURI_INVOKE("state_export_workspace", { id, parent })),
-	/**  Export a revision to `<parent>/<environment>-r<number>`; returns that path. */
-	stateExportRevision: (id: string, number: number, parent: string) => typedError<string, StateError>(__TAURI_INVOKE("state_export_revision", { id, number, parent })),
-	/**
-	 *  Ask for a directory with the native picker (a sheet on the window); `None` when
-	 *  cancelled. The import and export commands take its path.
-	 */
-	pickDirectory: (title: string) => __TAURI_INVOKE<string | null>("pick_directory", { title }),
-	/**  The editor's `Planner.catalog()`. */
-	plannerCatalog: () => __TAURI_INVOKE<Json>("planner_catalog"),
-	/**  The editor's `Planner.plan()`. */
-	plannerPlan: (selection: Json, target: string | null, context: Json | null) => typedError<Json, PlanError>(__TAURI_INVOKE("planner_plan", { selection, target, context })),
-	/**  The editor's `Planner.bundle()`. */
-	plannerBundle: (selection: Json, target: string | null, credentials: { [key in string]: string }, context: Json | null) => typedError<Json, PlanError>(__TAURI_INVOKE("planner_bundle", { selection, target, credentials, context })),
-	/**  The workspace's environments with their instances and containers. */
-	runWorkspace: (workspace: string) => typedError<WorkspaceRun_Serialize, RunError>(__TAURI_INVOKE("run_workspace", { workspace })),
-	/**
-	 *  Start the environment's head revision, wait for it to be healthy, and make it the
-	 *  current environment. On its Neon target, if it has one (`neon_target_set`), as
-	 *  `trestle up --neon-branch` binds it; a target asking for a new branch becomes the
-	 *  branch made for it, so the next Start reuses that.
-	 */
-	runStart: (environment: string) => typedError<InstanceStatus_Serialize, RunError>(__TAURI_INVOKE("run_start", { environment })),
-	/**
-	 *  The environment's egress routes and work-graph agents, with the roles its branch's
-	 *  function grants.
-	 */
-	agentsGet: (environment: string) => typedError<AgentsView_Serialize, RunError>(__TAURI_INVOKE("agents_get", { environment })),
-	/**
-	 *  Give the environment an agent for each of `roles` (of its branch's function's
-	 *  catalog): a service account in the role's group and a key in the keychain, and a
-	 *  route each into the draft, committed when the routes are all it changes. A role no
-	 *  longer chosen loses its route, key and group membership.
-	 */
-	agentsEnable: (environment: string, roles: string[]) => typedError<AgentsApplied_Serialize, RunError>(__TAURI_INVOKE("agents_enable", { environment, roles })),
-	/**
-	 *  Take the environment's work-graph agents away: their routes out of the draft, their
-	 *  keys revoked and forgotten, their accounts out of the roles' groups.
-	 */
-	agentsDisable: (environment: string) => typedError<AgentsApplied_Serialize, RunError>(__TAURI_INVOKE("agents_disable", { environment })),
-	/**
-	 *  Rotate `role`'s key: issue a new one into the keychain, recreate the running
-	 *  instances' `secret-server` with it (the egress gateway keeps running), then revoke the
-	 *  old one.
-	 */
-	agentsRotate: (environment: string, role: string) => typedError<AgentsApplied_Serialize, RunError>(__TAURI_INVOKE("agents_rotate", { environment, role })),
-	/**
-	 *  Set `role`'s key to `value`, a service account's `olk_` key made elsewhere (pasted
-	 *  once; it is never shown again), and hand it to the running instances. An earlier key
-	 *  the app issued is revoked once the secret server serves the new one.
-	 */
-	agentsSetKey: (environment: string, role: string, value: string) => typedError<AgentsApplied_Serialize, RunError>(__TAURI_INVOKE("agents_set_key", { environment, role, value })),
-	/**
-	 *  Stop the environment's instances (data volumes kept). If the current environment
-	 *  was one of them, there is none any more.
-	 */
-	runStop: (environment: string) => typedError<null, RunError>(__TAURI_INVOKE("run_stop", { environment })),
-	/**
-	 *  Stop one instance (data volumes kept), e.g. one of two revisions running side by
-	 *  side. If it was the current environment, there is none any more.
-	 */
-	runStopInstance: (instance: string) => typedError<null, RunError>(__TAURI_INVOKE("run_stop_instance", { instance })),
 	/**  Make a running instance the current environment. */
-	runUse: (instance: string) => typedError<CurrentEnvironment, RunError>(__TAURI_INVOKE("run_use", { instance })),
+	useInstance: (instance: string) => typedError<CurrentEnvironment, HostError>(__TAURI_INVOKE("use_instance", { instance })),
 	/**
 	 *  The current environment, if any, with the key the UI remounts on: what
 	 *  `environment-changed` carries, so the UI never builds a key itself.
 	 */
-	runCurrent: () => __TAURI_INVOKE<EnvironmentChanged_Serialize>("run_current"),
+	currentEnvironment: () => __TAURI_INVOKE<EnvironmentChanged_Serialize>("current_environment"),
 	/**  What the launch's reconcile found, once it ran (`reconciled` says when). */
-	runReconciled: () => __TAURI_INVOKE<ReconcileReport | null>("run_reconciled"),
+	reconciled: () => __TAURI_INVOKE<ReconcileReport | null>("reconciled"),
+	/**  Set (or clear) where an environment runs on Neon: what its next Start binds. */
+	neonTargetSet: (environment: string, target: NeonTarget_Deserialize | null) => typedError<Settings_Serialize, string>(__TAURI_INVOKE("neon_target_set", { environment, target })),
+	settingsGet: () => __TAURI_INVOKE<Settings_Serialize>("settings_get"),
+	/**  Keep the app's instances running on quit, or stop them. */
+	settingsSetQuit: (quit: QuitPolicy) => typedError<Settings_Serialize, string>(__TAURI_INVOKE("settings_set_quit", { quit })),
+	/**  Start the workspace's environments one at a time, or side by side. */
+	settingsSetOneAtATime: (workspace: string, on: boolean) => typedError<Settings_Serialize, string>(__TAURI_INVOKE("settings_set_one_at_a_time", { workspace, on })),
 	/**
 	 *  The instance's service UIs with a session of their own (MLflow, Jaeger, marimo,
 	 *  Omnigent), on its own host name: embedded in the main window, or in their own.
 	 */
-	runServiceUis: (instance: string) => typedError<ServiceUi[], RunError>(__TAURI_INVOKE("run_service_uis", { instance })),
+	windowedUis: (instance: string) => typedError<ServiceUi[], HostError>(__TAURI_INVOKE("windowed_uis", { instance })),
 	/**
 	 *  Open (or focus) the window of one service UI of the instance: a top-level webview
 	 *  on `<host label>.localhost`, which keeps the UI's cookie session apart from other
@@ -142,7 +206,7 @@ export const commands = {
 	 *  no capability lists under `remote`, so it gets no IPC access. A UI shows in one
 	 *  place at a time: its embed, if any, closes (this is the embed's Pop out).
 	 */
-	openServiceWindow: (instance: string, module: string) => typedError<null, RunError>(__TAURI_INVOKE("open_service_window", { instance, module })),
+	openServiceWindow: (instance: string, module: string) => typedError<null, HostError>(__TAURI_INVOKE("open_service_window", { instance, module })),
 	/**
 	 *  Whether service UIs can show inside the main window. Not on Linux: there tauri packs
 	 *  a child webview into the window's `gtk::Box` beside the main one, where neither its
@@ -157,12 +221,12 @@ export const commands = {
 	 *  a remote origin with no IPC access. Created on first use, then moved, shown and
 	 *  hidden; a UI shows in one place at a time, so its window, if open, closes.
 	 */
-	embedServiceUi: (instance: string, module: string, bounds: EmbedBounds | null) => typedError<null, RunError>(__TAURI_INVOKE("embed_service_ui", { instance, module, bounds })),
+	embedServiceUi: (instance: string, module: string, bounds: EmbedBounds | null) => typedError<null, HostError>(__TAURI_INVOKE("embed_service_ui", { instance, module, bounds })),
 	/**
 	 *  The instance's embedded `module` UI, if one exists (shown or hidden): for the
 	 *  smoke run, which checks the real webview against the tab's area.
 	 */
-	serviceEmbed: (instance: string, module: string) => typedError<ServiceEmbed | null, RunError>(__TAURI_INVOKE("service_embed", { instance, module })),
+	serviceEmbed: (instance: string, module: string) => typedError<ServiceEmbed | null, HostError>(__TAURI_INVOKE("service_embed", { instance, module })),
 	/**
 	 *  Whether the instance's `module` UI is open in its own window: for the smoke run,
 	 *  which checks the window fallback where the host can't embed.
@@ -173,99 +237,36 @@ export const commands = {
 	 *  its page first sets `ll_smoke_probe` from script. Then the cookie names its URL
 	 *  has, and those of the same URL on another host label. Only under `--smoke`.
 	 */
-	smokeEmbedCookies: (instance: string, module: string, set: boolean) => typedError<EmbedCookies, RunError>(__TAURI_INVOKE("smoke_embed_cookies", { instance, module, set })),
+	smokeEmbedCookies: (instance: string, module: string, set: boolean) => typedError<EmbedCookies, HostError>(__TAURI_INVOKE("smoke_embed_cookies", { instance, module, set })),
 	/**
-	 *  Stream an instance's logs to `on_lines`: the last `tail` lines per service, then
-	 *  (with `follow`) new ones as they come, in batches. Stops at the end, or on
-	 *  [`instance_logs_stop`] with the same `stream_id`.
+	 *  The environment's egress routes and work-graph agents, with the roles its branch's
+	 *  function grants.
 	 */
-	instanceLogs: (streamId: number, instance: string, tail: number | null, follow: boolean, onLines: Channel<LogMessage_Deserialize>) => typedError<null, RunError>(__TAURI_INVOKE("instance_logs", { streamId, instance, tail, follow, onLines })),
-	/**  Stop streaming the logs of `stream_id` (the viewer closed). */
-	instanceLogsStop: (streamId: number) => __TAURI_INVOKE<void>("instance_logs_stop", { streamId }),
-	settingsGet: () => __TAURI_INVOKE<Settings_Serialize>("settings_get"),
-	/**  Keep the app's instances running on quit, or stop them. */
-	settingsSetQuit: (quit: QuitPolicy) => typedError<Settings_Serialize, string>(__TAURI_INVOKE("settings_set_quit", { quit })),
-	/**  Start the workspace's environments one at a time, or side by side. */
-	settingsSetOneAtATime: (workspace: string, on: boolean) => typedError<Settings_Serialize, string>(__TAURI_INVOKE("settings_set_one_at_a_time", { workspace, on })),
+	agentsGet: (environment: string) => typedError<AgentsView_Serialize, HostError>(__TAURI_INVOKE("agents_get", { environment })),
 	/**
-	 *  The workspace's Neon project (`trestle ws set-neon`, else the default) and its
-	 *  branches.
+	 *  Give the environment an agent for each of `roles` (of its branch's function's
+	 *  catalog): a service account in the role's group and a key in the keychain, and a
+	 *  route each into the draft, committed when the routes are all it changes. A role no
+	 *  longer chosen loses its route, key and group membership.
 	 */
-	neonBranches: (workspace: string, project: string | null) => typedError<NeonBranches_Serialize, RunError>(__TAURI_INVOKE("neon_branches", { workspace, project })),
+	agentsEnable: (environment: string, roles: string[]) => typedError<AgentsApplied_Serialize, HostError>(__TAURI_INVOKE("agents_enable", { environment, roles })),
 	/**
-	 *  Every project of the organizations the Neon CLI is signed in to: what an
-	 *  environment's target can point at.
+	 *  Take the environment's work-graph agents away: their routes out of the draft, their
+	 *  keys revoked and forgotten, their accounts out of the roles' groups.
 	 */
-	neonProjects: () => typedError<NeonProject[], RunError>(__TAURI_INVOKE("neon_projects")),
-	/**  The Databricks CLI's profiles, for an environment's Models choice. */
-	databricksProfiles: () => typedError<DatabricksProfile_Serialize[], RunError>(__TAURI_INVOKE("databricks_profiles")),
+	agentsDisable: (environment: string) => typedError<AgentsApplied_Serialize, HostError>(__TAURI_INVOKE("agents_disable", { environment })),
 	/**
-	 *  The secrets the environment's head revision declares that nothing sets: what a
-	 *  Start would fail on (`required`), and what it would leave out (`optional`).
+	 *  Rotate `role`'s key: issue a new one into the keychain, recreate the running
+	 *  instances' `secret-server` with it (the egress gateway keeps running), then revoke the
+	 *  old one.
 	 */
-	runMissingSecrets: (environment: string) => typedError<SecretNeeds_Serialize, RunError>(__TAURI_INVOKE("run_missing_secrets", { environment })),
+	agentsRotate: (environment: string, role: string) => typedError<AgentsApplied_Serialize, HostError>(__TAURI_INVOKE("agents_rotate", { environment, role })),
 	/**
-	 *  How an agent on the laptop reaches the instance's MLflow AI Gateway (`None`
-	 *  without MLflow, or before its tree is rendered): the MLflow tab's snippet.
+	 *  Set `role`'s key to `value`, a service account's `olk_` key made elsewhere (pasted
+	 *  once; it is never shown again), and hand it to the running instances. An earlier key
+	 *  the app issued is revoked once the secret server serves the new one.
 	 */
-	runConnectAgent: (instance: string) => typedError<AgentConnect_Serialize | null, RunError>(__TAURI_INVOKE("run_connect_agent", { instance })),
-	/**
-	 *  The Neon AI Gateway of the environment's branch, for its Models choice: the branch
-	 *  an instance is bound to, else its target's (a branch still to be made reads as the
-	 *  one it would be made from). Its plan, region and credit problems, and the models it
-	 *  serves, listed with a credential revoked again at once (olai-stack-host's
-	 *  `Host::models_neon_gateway`).
-	 */
-	modelsNeonGateway: (environment: string) => typedError<NeonGateway_Serialize, RunError>(__TAURI_INVOKE("models_neon_gateway", { environment })),
-	/**
-	 *  The environment's Models choice (provider keys, a Databricks profile, the Neon AI
-	 *  Gateway).
-	 */
-	modelsGet: (id: string) => typedError<ModelsInfo_Serialize, StateError>(__TAURI_INVOKE("models_get", { id })),
-	/**
-	 *  Choose the environment's Models: its variables, and the `upstream` knob, committed
-	 *  when the draft is the head apart from it.
-	 */
-	modelsSet: (id: string, choice: ModelsChoice) => typedError<ModelsApplied_Serialize, StateError>(__TAURI_INVOKE("models_set", { id, choice })),
-	/**
-	 *  The environment's var sets (workspace, environment, draft, this machine's, the head
-	 *  revision's), and `instance`'s overrides: literals' values, secrets' references only.
-	 */
-	varsGet: (environment: string, instance: string | null) => typedError<VarsView_Serialize, StateError>(__TAURI_INVOKE("vars_get", { environment, instance })),
-	/**
-	 *  Set `key` in `target`: a secret's value goes to the keychain (where `trestle var set
-	 *  --secret` puts it), the var set holds its reference. Returns where it went (a secret on a
-	 *  team's environment stays on this machine).
-	 */
-	varsSet: (target: VarTarget, key: string, input: VarInput) => typedError<VarTarget, StateError>(__TAURI_INVOKE("vars_set", { target, key, input })),
-	/**  Unset `key` in `target` (its keychain entry too, once nothing refers to it). */
-	varsUnset: (target: VarTarget, key: string) => typedError<null, StateError>(__TAURI_INVOKE("vars_unset", { target, key })),
-	/**
-	 *  The instance's effective environment from the host's vantage, secrets masked: what it
-	 *  launches with, each variable's layer and the layers it shadows. It resolves as a launch
-	 *  does (the instance's Neon branch is asked over the Neon CLI).
-	 */
-	runEffectiveEnv: (instance: string) => typedError<EffectiveView_Serialize, RunError>(__TAURI_INVOKE("run_effective_env", { instance })),
-	/**  Set (or clear) where an environment runs on Neon: what its next Start binds. */
-	neonTargetSet: (environment: string, target: NeonTarget_Deserialize | null) => typedError<Settings_Serialize, string>(__TAURI_INVOKE("neon_target_set", { environment, target })),
-	/**
-	 *  What the environment's head revision needs of a Neon branch: whether Start asks
-	 *  for one.
-	 */
-	neonNeeds: (environment: string) => typedError<NeonNeeds, RunError>(__TAURI_INVOKE("neon_needs", { environment })),
-	/**
-	 *  Make a branch now (in `project`, else the workspace's, from its parent), owned by
-	 *  trestle and expiring after `ttl_hours`: an environment's target can then point at it.
-	 */
-	neonCreateBranch: (workspace: string, project: string | null, name: string, ttlHours: number | null) => typedError<NeonBranch_Serialize, RunError>(__TAURI_INVOKE("neon_create_branch", { workspace, project, name, ttlHours })),
-	/**
-	 *  Delete a branch trestle created, once no running instance is on it: the stopped
-	 *  ones are unbound first (their storage credentials revoked), and environments that
-	 *  last started on it forget it.
-	 */
-	neonDeleteBranch: (workspace: string, branch: string) => typedError<NeonBranch_Serialize, RunError>(__TAURI_INVOKE("neon_delete_branch", { workspace, branch })),
-	/**  Reset a branch trestle created to its parent's data. */
-	neonResetBranch: (workspace: string, branch: string) => typedError<null, RunError>(__TAURI_INVOKE("neon_reset_branch", { workspace, branch })),
+	agentsSetKey: (environment: string, role: string, value: string) => typedError<AgentsApplied_Serialize, HostError>(__TAURI_INVOKE("agents_set_key", { environment, role, value })),
 	/**
 	 *  Run `request` against `instance`'s Unity Catalog (the current environment's when
 	 *  `None`). Resolves once the query planned; its result follows on `on_chunk`, ending
@@ -490,6 +491,8 @@ export type BodyMessageShape = unknown;
 
 /**  The branch an instance is bound to, as its status shows it. */
 export type BoundBranch = {
+	/**  The Neon project it is a branch of. */
+	project: string,
 	id: string,
 	name: string,
 	/**  What it runs as functions for the instance, by their [`FunctionKeys`] key. */
@@ -852,7 +855,7 @@ export type EnvironmentDraft_Deserialize = {
 	selection: Json,
 	/**
 	 *  How many times its draft was edited, as read with it: what
-	 *  [`Host::set_selection_if`] checks so it doesn't overwrite an edit made since (by the
+	 *  [`Host::set_selection`] checks so it doesn't overwrite an edit made since (by the
 	 *  CLI, another window, a colleague). A JS number: it counts edits.
 	 */
 	draftVersion: number,
@@ -873,7 +876,7 @@ export type EnvironmentDraft_Serialize = {
 	selection: Json,
 	/**
 	 *  How many times its draft was edited, as read with it: what
-	 *  [`Host::set_selection_if`] checks so it doesn't overwrite an edit made since (by the
+	 *  [`Host::set_selection`] checks so it doesn't overwrite an edit made since (by the
 	 *  CLI, another window, a colleague). A JS number: it counts edits.
 	 */
 	draftVersion: number,
@@ -943,6 +946,80 @@ export type GatewayProblem_Serialize =
 { kind: "noModels"; reason: string | null } | 
 /**  The gateway didn't answer as expected. */
 { kind: "unreachable"; message: string };
+
+/**
+ *  Why a [`Host`](crate::Host) operation failed. A front end switches on its
+ *  [`kind`](Error::kind) (in TypeScript, on the `kind` tag of the serialized error) and shows
+ *  its message.
+ */
+export type HostError = 
+/**  A workspace, environment, revision, instance or branch that isn't there. */
+{ kind: "notFound"; message: string } | 
+/**  A name already taken. */
+{ kind: "duplicate"; message: string } | 
+/**
+ *  A request the host refuses: a bad name, a selection or a draft that doesn't plan, a
+ *  choice the environment can't take, a revision the front end's start check refuses.
+ */
+{ kind: "invalid"; message: string } | 
+/**  Committing a draft that equals its head revision. */
+{ kind: "noChanges"; head: number } | 
+/**
+ *  The draft was edited since it was read (by the CLI, another window, a colleague):
+ *  nothing was written. Reload and edit again.
+ */
+{ kind: "conflict"; message: string } | 
+/**  Start runs a revision; the environment has none yet. */
+{ kind: "noRevision"; env: string } | 
+/**  The revision runs on Neon (`needs`) and the instance is bound to no branch. */
+{ kind: "needsBranch"; env: string; needs: string } | 
+/**
+ *  The revision runs on the Kubernetes target and the instance is bound to no kube
+ *  context.
+ */
+{ kind: "needsKubeContext"; env: string } | 
+/**
+ *  Required secrets the plan declares are set nowhere (no variable, not in the process
+ *  environment), so the stack wouldn't start.
+ */
+{ kind: "missingSecrets"; names: string[] } | 
+/**  Host ports the instance needs are taken. */
+{ kind: "portsBusy"; ports: string[] } | 
+/**
+ *  A tool the operation needs isn't there: `docker` (or its daemon isn't running), `neon`,
+ *  `databricks`.
+ */
+{ kind: "unavailable"; tool: string; message: string } | 
+/**  A tool's CLI isn't signed in: `neon`, `databricks`. */
+{ kind: "notSignedIn"; tool: string; message: string } | 
+/**  The host was built without a Neon binding (no Neon CLI on this machine). */
+{ kind: "noNeon" } | 
+/**
+ *  Neither the workspace nor the front end's
+ *  [`ProjectDefaults`](crate::neon::ProjectDefaults) name a Neon project.
+ */
+{ kind: "noProject"; workspace: string } | 
+/**  `docker compose` failed; `output` is what it printed. */
+{ kind: "compose"; message: string; output: string } | 
+/**
+ *  What a start on a kube context needs isn't there: the doctor's `kubectl`, `helm` or
+ *  `kind`, or the context itself.
+ */
+{ kind: "toolchain"; problems: string[] } | 
+/**  A kube binding doesn't fit the revision. */
+{ kind: "kubernetes"; message: string } | 
+/**  A Neon call failed. */
+{ kind: "neon"; message: string } | 
+/**  A Databricks CLI call failed. */
+{ kind: "databricks"; message: string } | 
+/**  A secret couldn't be stored, read or forgotten (the keychain refused, say). */
+{ kind: "secret"; message: string } | 
+/**  The release an environment plans or deploys from couldn't be fetched or read. */
+{ kind: "release"; message: string } | 
+/**  A deploy step failed. The message is the whole chain of causes. */
+{ kind: "deploy"; message: string } | 
+/**  The state store failed. */
+{ kind: "store"; message: string } | { kind: "other"; message: string };
 
 /**  What [`Host::import`] made of a directory. */
 export type Imported = Imported_Serialize | Imported_Deserialize;
@@ -1109,33 +1186,27 @@ export type LogMessage_Serialize = { kind: "lines"; lines: LogEntry_Serialize[] 
 /**  The containers stopped logging (they exited, or `follow` was off). */
 { kind: "end" } | { kind: "error"; message: string };
 
-/**  What [`set_models`] did. */
+/**  What [`Host::set_models`] did. */
 export type ModelsApplied = ModelsApplied_Serialize | ModelsApplied_Deserialize;
 
-/**  What [`set_models`] did. */
+/**  What [`Host::set_models`] did. */
 export type ModelsApplied_Deserialize = {
-	/**
-	 *  The revision it committed, if the knob changed and the draft was otherwise
-	 *  the head.
-	 */
+	/**  The revision it committed, if the knob changed and the draft was otherwise the head. */
 	committed?: RevisionInfo_Deserialize | null,
 	/**
-	 *  The draft has the knob, but other changes too: commit it before the next Start
-	 *  picks the choice up (its variables apply at once).
+	 *  The draft has the knob, but other changes too: commit it before the next start picks
+	 *  the choice up (its variables apply at once).
 	 */
 	needsCommit: boolean,
 };
 
-/**  What [`set_models`] did. */
+/**  What [`Host::set_models`] did. */
 export type ModelsApplied_Serialize = {
-	/**
-	 *  The revision it committed, if the knob changed and the draft was otherwise
-	 *  the head.
-	 */
+	/**  The revision it committed, if the knob changed and the draft was otherwise the head. */
 	committed: RevisionInfo_Serialize | null,
 	/**
-	 *  The draft has the knob, but other changes too: commit it before the next Start
-	 *  picks the choice up (its variables apply at once).
+	 *  The draft has the knob, but other changes too: commit it before the next start picks
+	 *  the choice up (its variables apply at once).
 	 */
 	needsCommit: boolean,
 };
@@ -1333,14 +1404,6 @@ export type Placement =
 /**  A function on a site outside the machine (a Neon branch). */
 "remote";
 
-/**
- *  Why planning failed: bad input, or the planner's own error (unknown, conflicting or cyclic
- *  modules, …), whose message the editor shows.
- */
-export type PlanError = { kind: "input"; message: string } | { kind: "plan"; message: string } | 
-/**  The release an environment on Neon plans from couldn't be fetched. */
-{ kind: "release"; message: string };
-
 /**  An instance whose profile can't mint tokens, as the doctor lists it. */
 export type ProfileProblem = {
 	instance: string,
@@ -1471,7 +1534,7 @@ export type ReconcileReport = {
 	orphans: string[],
 };
 
-/**  The launch's reconcile finished ([`run_reconciled`] has its report). */
+/**  The launch's reconcile finished ([`reconciled`] has its report). */
 export type Reconciled = {
 	report: ReconcileReport,
 };
@@ -1608,40 +1671,6 @@ export type RoutesApplied_Serialize = {
 	/**  The draft has the routes, and other changes too: commit it before Start. */
 	needsCommit: boolean,
 };
-
-/**  Why starting, stopping or asking about an instance failed. */
-export type RunError = 
-/**  Start runs a revision; the environment has none yet. */
-{ kind: "noRevision"; env: string } | 
-/**  Docker isn't there or the daemon isn't running. */
-{ kind: "unavailable"; message: string } | 
-/**  Host ports the instance needs are taken. */
-{ kind: "portsBusy"; ports: string[] } | 
-/**  `docker compose` failed; `output` is what it printed. */
-{ kind: "compose"; message: string; output: string } | 
-/**  The Neon CLI isn't there, isn't signed in, or a call failed. */
-{ kind: "neon"; message: string } | 
-/**  The revision runs on Neon (`needs`) and the instance is bound to no branch. */
-{ kind: "needsBranch"; env: string; needs: string } | 
-/**
- *  Required secrets the plan declares are set nowhere (no variable, not in the process
- *  environment), so the stack wouldn't start.
- */
-{ kind: "missingSecrets"; names: string[] } | 
-/**
- *  The revision runs on the Kubernetes target and the instance is bound to no kube
- *  context.
- */
-{ kind: "needsKubeContext"; env: string } | 
-/**
- *  What a start on a kube context needs isn't there: the doctor's `kubectl`, `helm` or
- *  `kind`, or the context itself.
- */
-{ kind: "toolchain"; problems: string[] } | 
-/**  A kube binding doesn't fit the revision. */
-{ kind: "kubernetes"; message: string } | 
-/**  The Databricks CLI isn't there, or a call failed. */
-{ kind: "databricks"; message: string } | { kind: "other"; message: string };
 
 /**  A declared secret nothing sets ([`Host::missing_secrets`]). */
 export type SecretNeed = SecretNeed_Serialize | SecretNeed_Deserialize;
@@ -1885,20 +1914,6 @@ export type SmokeReport = {
 
 /**  The shared state store changed (any process's write, the app's own included). */
 export type StateChanged = null;
-
-/**  Why a state call failed. */
-export type StateError = { kind: "notFound"; message: string } | { kind: "duplicate"; message: string } | 
-/**  A name, a selection or a draft that doesn't plan. */
-{ kind: "invalid"; message: string } | 
-/**  Committing a draft that equals its head revision. */
-{ kind: "noChanges"; head: number } | 
-/**
- *  The draft was edited since it was read (by the CLI, another window, a colleague):
- *  nothing was written. Reload and edit again.
- */
-{ kind: "conflict"; message: string } | { kind: "store"; message: string } | 
-/**  The release an environment on Neon plans from couldn't be fetched. */
-{ kind: "release"; message: string };
 
 /**  Whether a tool supports a feature the host needs. */
 export type Support = 

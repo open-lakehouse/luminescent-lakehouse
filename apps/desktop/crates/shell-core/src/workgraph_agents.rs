@@ -14,7 +14,7 @@
 //! - **Identities** ([`provision`]): per role, a service account `factory-<role>-<env>` on
 //!   the branch, in the group `factory-<role>s` that the function's reference grants map
 //!   to the role (its deploy creates the groups). Its key goes straight into the keychain and
-//!   the environment's local vars, as the minted secrets do ([`crate::secrets`]). It is
+//!   the environment's local vars, as the minted secrets do ([`olai_stack_host::run::secrets`]). It is
 //!   never returned or shown.
 //! - **Rotation** ([`rotate`]): a new key into the keychain, the running instance's
 //!   `secret-server` recreated ([`Runner::recreate_secret_server`](crate::instances::Runner::recreate_secret_server)),
@@ -31,9 +31,10 @@ use olai_stack_state::EnvironmentId;
 use olai_stack_topology::{EgressRoute, InjectedCredential, McpRoute, ModuleId, Selection};
 use serde::{Deserialize, Serialize};
 
-use crate::Host;
-use crate::state::{RevisionInfo, StateError, validate};
-use crate::vars::{VarInput, VarTarget};
+use olai_stack_host::Error as StateError;
+use olai_stack_host::Host;
+use olai_stack_host::state::{RevisionInfo, validate};
+use olai_stack_host::vars::{SecretRoute, VarInput, VarTarget};
 
 /// The function the routes reach, by its slug on the branch.
 pub const FUNCTION: &str = "workgraph";
@@ -443,12 +444,12 @@ impl WorkgraphState for Host {
         if FORBIDDEN_SECRETS.iter().any(|f| var.starts_with(f)) {
             return Err(invalid(format!("{var} is never a route's credential")));
         }
-        self.set_var(
+        self.set_vars(
             VarTarget::Local {
                 environment: id.to_owned(),
             },
-            var,
-            VarInput::Secret(value.to_owned()),
+            vec![(var.to_owned(), VarInput::Secret(value.to_owned()))],
+            SecretRoute::Auto,
         )?;
         Ok(())
     }
@@ -458,12 +459,13 @@ impl WorkgraphState for Host {
         if local.get(var).is_none() {
             return Ok(());
         }
-        self.unset_var(
+        self.unset_vars(
             &VarTarget::Local {
                 environment: id.to_owned(),
             },
-            var,
+            &[var.to_owned()],
         )
+        .map(drop)
     }
 }
 
@@ -742,24 +744,23 @@ pub struct BranchRef {
 /// the existing branch its target names (in its project, else the workspace's). A target
 /// that makes a new branch per Start has none to provision on yet.
 pub fn branch_of(
-    runner: &crate::instances::Runner,
-    neon: &crate::neon::NeonEnvironments,
-    target: Option<&crate::neon::NeonTarget>,
+    host: &Host,
+    target: Option<&olai_stack_host::neon::NeonTarget>,
     env_id: &str,
 ) -> std::result::Result<BranchRef, String> {
-    if let Some(binding) = runner.branch_binding(env_id).map_err(|e| e.to_string())? {
+    if let Some(bound) = host.environment_branch(env_id).map_err(|e| e.to_string())? {
         return Ok(BranchRef {
-            project: binding.project_id,
-            branch: binding.branch,
+            project: bound.project,
+            branch: bound.id,
         });
     }
     match target.map(|t| (&t.project, &t.branch)) {
-        Some((project, crate::neon::BranchChoice::Existing { branch })) => {
+        Some((project, olai_stack_host::neon::BranchChoice::Existing { branch })) => {
             let project = match project {
                 Some(p) => p.clone(),
                 None => {
-                    let ws = runner.workspace_of(env_id).map_err(|e| e.to_string())?;
-                    neon.project(&ws).map_err(|e| e.to_string())?.0
+                    let ws = host.workspace_of(env_id).map_err(|e| e.to_string())?;
+                    host.neon_project(&ws).map_err(|e| e.to_string())?.0
                 }
             };
             Ok(BranchRef {
@@ -767,7 +768,7 @@ pub fn branch_of(
                 branch: branch.clone(),
             })
         }
-        Some((_, crate::neon::BranchChoice::New { .. })) => Err(
+        Some((_, olai_stack_host::neon::BranchChoice::New { .. })) => Err(
             "the agents' accounts live on one branch: pick an existing branch for the \
              environment (a new branch per Start has none yet)"
                 .into(),
@@ -950,7 +951,7 @@ mod tests {
         env: String,
     }
 
-    fn fixture(modules: &[&str]) -> Fixture {
+    async fn fixture(modules: &[&str]) -> Fixture {
         let (dir, state, keychain) = crate::test_support::temp_state();
         let ws = state.create_workspace("local", false, "dev").unwrap();
         let env = state
@@ -967,8 +968,8 @@ mod tests {
             // Without MLflow, Omnigent takes provider keys.
             selection.0["knob_overrides"]["omnigent"] = serde_json::json!({ "upstream": "keys" });
         }
-        crate::test_support::set_selection(&state, &env.id, selection);
-        state.commit(&env.id).unwrap();
+        crate::test_support::set_selection(&state, &env.id, selection).await;
+        state.commit(&env.id, None).await.unwrap();
         Fixture {
             _dir: dir,
             state,
@@ -977,16 +978,16 @@ mod tests {
         }
     }
 
-    #[test]
-    fn routes_need_omnigent_and_land_in_the_draft() {
-        let f = fixture(&[]);
+    #[tokio::test]
+    async fn routes_need_omnigent_and_land_in_the_draft() {
+        let f = fixture(&[]).await;
         let refused = f
             .state
             .set_workgraph_routes(&f.env, routes_for(&catalog().roles))
             .unwrap_err();
         assert!(refused.to_string().contains("Omnigent"), "{refused}");
 
-        let f = fixture(&["omnigent"]);
+        let f = fixture(&["omnigent"]).await;
         let applied = f
             .state
             .set_workgraph_routes(&f.env, routes_for(&catalog().roles))
@@ -1012,9 +1013,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_key_goes_to_the_keychain_and_a_local_reference() {
-        let f = fixture(&["omnigent"]);
+    #[tokio::test]
+    async fn a_key_goes_to_the_keychain_and_a_local_reference() {
+        let f = fixture(&["omnigent"]).await;
         let keychain = &f.keychain;
         let var = secret_var("planner");
         f.state.store_route_key(&f.env, &var, PLANNER_KEY).unwrap();
@@ -1094,7 +1095,7 @@ mod tests {
 
     #[tokio::test]
     async fn provisioning_rotating_and_undoing() {
-        let f = fixture(&["omnigent"]);
+        let f = fixture(&["omnigent"]).await;
         let keychain = &f.keychain;
         let admin = FakeAdmin::default();
         let agents = Agents {

@@ -7,6 +7,7 @@
 import type {
   BranchChoice,
   EnvironmentDraft_Serialize as EnvironmentDraft,
+  HostError,
   Imported_Serialize as Imported,
   InstanceChange,
   InstanceStatus_Serialize as InstanceStatus,
@@ -16,17 +17,15 @@ import type {
   NeonNeeds,
   ReleaseInfo,
   RevisionInfo_Serialize as RevisionInfo,
-  RunError,
-  StateError,
   WorkspaceInfo,
   WorkspaceRun_Serialize as WorkspaceRun,
   WorkspaceSnapshot_Serialize as WorkspaceSnapshot,
 } from "./bindings";
 
-type Result<T> = { status: "ok"; data: T } | { status: "error"; error: StateError };
+type Result<T> = { status: "ok"; data: T } | { status: "error"; error: HostError };
 
 const ok = <T>(data: T): Result<T> => ({ status: "ok", data });
-const err = <T>(error: StateError): Result<T> => ({ status: "error", error });
+const err = <T>(error: HostError): Result<T> => ({ status: "error", error });
 
 interface Env {
   id: string;
@@ -52,60 +51,52 @@ const NAME = /^[a-z][a-z0-9-]{0,30}$/;
 
 export interface FakeState {
   stateLocation(): Promise<Result<string>>;
-  stateWorkspaces(): Promise<Result<WorkspaceInfo[]>>;
-  stateCreateWorkspace(
-    name: string,
-    mesh: boolean,
-    firstEnv: string,
-  ): Promise<Result<WorkspaceInfo>>;
-  stateWorkspace(id: string): Promise<Result<WorkspaceSnapshot>>;
-  stateCreateEnvironment(
+  workspaces(): Promise<Result<WorkspaceInfo[]>>;
+  createWorkspace(name: string, mesh: boolean, firstEnv: string): Promise<Result<WorkspaceInfo>>;
+  workspaceSnapshot(id: string): Promise<Result<WorkspaceSnapshot>>;
+  createEnvironment(
     workspace: string,
     name: string,
     selection: Json | null,
   ): Promise<Result<EnvironmentDraft>>;
-  stateDeleteEnvironment(id: string): Promise<Result<null>>;
+  deleteEnvironment(id: string): Promise<Result<null>>;
   /**
    * Refused with a `conflict` unless the draft is still at `expected`. Without
    * `expected` it writes regardless, as the CLI does: what tests use to edit "elsewhere".
    */
-  stateSetSelection(id: string, selection: Json, expected?: number): Promise<Result<number>>;
-  stateRenameEnvironment(id: string, name: string): Promise<Result<null>>;
-  stateRevisions(id: string): Promise<Result<RevisionInfo[]>>;
-  stateRevision(id: string, number: number): Promise<Result<RevisionInfo | null>>;
-  stateCommit(id: string, message?: string | null): Promise<Result<RevisionInfo>>;
+  setSelection(id: string, selection: Json, expected?: number): Promise<Result<number>>;
+  renameEnvironment(id: string, name: string): Promise<Result<null>>;
+  revisions(id: string): Promise<Result<RevisionInfo[]>>;
+  revision(id: string, number: number): Promise<Result<RevisionInfo | null>>;
+  commit(id: string, message?: string | null): Promise<Result<RevisionInfo>>;
   /** The release the draft pins: the default once it runs anything on Neon. */
-  stateRelease(id: string): Promise<Result<ReleaseInfo | null>>;
+  draftRelease(id: string): Promise<Result<ReleaseInfo | null>>;
   /** Pin another release; only {@link FAKE_RELEASES} can be fetched. */
-  stateSetRelease(id: string, version: string): Promise<Result<EnvironmentDraft>>;
+  setRelease(id: string, version: string): Promise<Result<EnvironmentDraft>>;
   /** Import an exported directory (only ones this fake exported exist). */
-  stateImport(
-    dir: string,
-    workspace: string | null,
-    name: string | null,
-  ): Promise<Result<Imported>>;
-  stateExportWorkspace(id: string, parent: string): Promise<Result<string>>;
-  stateExportRevision(id: string, number: number, parent: string): Promise<Result<string>>;
+  import(dir: string, workspace: string | null, name: string | null): Promise<Result<Imported>>;
+  exportWorkspace(id: string, parent: string): Promise<Result<string>>;
+  exportRevision(id: string, number: number, parent: string): Promise<Result<string>>;
   /** The directories exported so far, by path. */
   exported: ReadonlyMap<string, ExportedDir>;
   /** Called after every write, like the store's watcher. */
   listen(onChange: () => void): Promise<() => void>;
   /** Instances, as shell-core's `instances` runs them; every container healthy. */
-  runWorkspace(workspace: string): Promise<RunResult<WorkspaceRun>>;
+  workspaceRun(workspace: string): Promise<RunResult<WorkspaceRun>>;
   /**
    * With `oneAtATime`, the workspace's other instances stop first. With `branch`, the
    * instance is bound to it (and stays bound); a revision with function-hosted
    * modules (`neon-function`) refuses to start unbound, as shell-core's does.
    */
-  runStart(
+  start(
     environment: string,
     oneAtATime?: boolean,
     branch?: BranchChoice | null,
   ): Promise<RunResult<InstanceStatus>>;
   /** What the head revision needs of a Neon branch: its function-hosted modules. */
   neonNeeds(environment: string): Promise<RunResult<NeonNeeds>>;
-  runStop(environment: string): Promise<RunResult<null>>;
-  runStopInstance(instance: string): Promise<RunResult<null>>;
+  stopEnvironment(environment: string): Promise<RunResult<null>>;
+  stopInstance(instance: string): Promise<RunResult<null>>;
   /** Docker's events for the instances (what `setServices` raises). */
   listenInstances(onChange: (change: InstanceChange) => void): Promise<() => void>;
   /** As Docker would report the instance's containers from now on; raises a change. */
@@ -113,7 +104,7 @@ export interface FakeState {
   /** Docker unavailable (`null`: back). */
   setEngineProblem(problem: string | null): void;
   /** Make the next start fail with `error`. */
-  failNextStart(error: RunError): void;
+  failNextStart(error: HostError): void;
   /** The instance's logs: a `<service> started` line per container, then what
    *  `pushLogs` adds while followed. Returns a stop function. */
   runLogs(instance: string, follow: boolean, onMessage: (message: LogMessage) => void): () => void;
@@ -126,7 +117,7 @@ export type ExportedDir =
   | { kind: "workspace"; name: string; mesh: boolean; envs: { name: string; selection: Json }[] }
   | { kind: "environment"; selection: Json };
 
-type RunResult<T> = { status: "ok"; data: T } | { status: "error"; error: RunError };
+type RunResult<T> = { status: "ok"; data: T } | { status: "error"; error: HostError };
 
 /** The modules that serve an API other implementations serve too, by module id: the
  *  views address them by that API (shell-core's `ServiceKeys`, from trestle's catalog). */
@@ -159,7 +150,7 @@ export function createFakeState(baseline: Json = { modules: [] }): FakeState {
   const instances = new Map<string, InstanceStatus[]>();
   let nextSlot = 0;
   let engineProblem: string | null = null;
-  let nextStartError: RunError | null = null;
+  let nextStartError: HostError | null = null;
   const instanceListeners = new Set<(change: InstanceChange) => void>();
   const logFollowers = new Map<string, Set<(message: LogMessage) => void>>();
   const findInstance = (instanceId: string) => {
@@ -198,7 +189,7 @@ export function createFakeState(baseline: Json = { modules: [] }): FakeState {
       createdAt: new Date().toISOString(),
     });
   };
-  const runErr = <T>(error: RunError): RunResult<T> => ({ status: "error", error });
+  const runErr = <T>(error: HostError): RunResult<T> => ({ status: "error", error });
   let nextId = 1;
   const id = (prefix: string) => `${prefix}-${nextId++}`;
   const changed = () => {
@@ -250,7 +241,7 @@ export function createFakeState(baseline: Json = { modules: [] }): FakeState {
     async stateLocation() {
       return ok("/fake/trestle/state.db");
     },
-    async stateWorkspaces() {
+    async workspaces() {
       return ok(
         [...workspaces.values()]
           .sort((a, b) => a.name.localeCompare(b.name))
@@ -260,7 +251,7 @@ export function createFakeState(baseline: Json = { modules: [] }): FakeState {
           })),
       );
     },
-    async stateCreateWorkspace(name, mesh, firstEnv) {
+    async createWorkspace(name, mesh, firstEnv) {
       if (!NAME.test(name)) return err({ kind: "invalid", message: `bad name \`${name}\`` });
       if ([...workspaces.values()].some((w) => w.name === name)) {
         return err({ kind: "duplicate", message: `workspace \`${name}\` already exists` });
@@ -271,7 +262,7 @@ export function createFakeState(baseline: Json = { modules: [] }): FakeState {
       changed();
       return ok({ ...ws, environments: 1 });
     },
-    async stateWorkspace(wsId) {
+    async workspaceSnapshot(wsId) {
       const ws = workspaces.get(wsId);
       if (!ws) return notFound("workspace", wsId);
       const members = [...envs.values()]
@@ -280,23 +271,23 @@ export function createFakeState(baseline: Json = { modules: [] }): FakeState {
         .map(draft);
       return ok({ ...ws, environments: members });
     },
-    async stateCreateEnvironment(workspace, name, selection) {
+    async createEnvironment(workspace, name, selection) {
       if (!workspaces.has(workspace)) return notFound("workspace", workspace);
       const result = createEnv(workspace, name, selection);
       if (result.status === "ok") changed();
       return result;
     },
-    async stateDeleteEnvironment(envId) {
+    async deleteEnvironment(envId) {
       if (!envs.delete(envId)) return notFound("environment", envId);
       changed();
       return ok(null);
     },
-    async stateRelease(envId) {
+    async draftRelease(envId) {
       const env = envs.get(envId);
       if (!env) return notFound("environment", envId);
       return ok(releaseOf(env));
     },
-    async stateSetRelease(envId, version) {
+    async setRelease(envId, version) {
       const env = envs.get(envId);
       if (!env) return notFound("environment", envId);
       const v = version.trim().replace(/^v/, "");
@@ -311,7 +302,7 @@ export function createFakeState(baseline: Json = { modules: [] }): FakeState {
       changed();
       return ok(draft(env));
     },
-    async stateSetSelection(envId, selection, expected) {
+    async setSelection(envId, selection, expected) {
       const env = envs.get(envId);
       if (!env) return notFound("environment", envId);
       if (expected !== undefined && expected !== env.draftVersion) {
@@ -325,7 +316,7 @@ export function createFakeState(baseline: Json = { modules: [] }): FakeState {
       changed();
       return ok(env.draftVersion);
     },
-    async stateRenameEnvironment(envId, name) {
+    async renameEnvironment(envId, name) {
       const env = envs.get(envId);
       if (!env) return notFound("environment", envId);
       if (!NAME.test(name)) return err({ kind: "invalid", message: `bad name \`${name}\`` });
@@ -339,17 +330,17 @@ export function createFakeState(baseline: Json = { modules: [] }): FakeState {
       changed();
       return ok(null);
     },
-    async stateRevisions(envId) {
+    async revisions(envId) {
       const env = envs.get(envId);
       if (!env) return notFound("environment", envId);
       return ok([...env.revisions].reverse());
     },
-    async stateRevision(envId, number) {
+    async revision(envId, number) {
       const env = envs.get(envId);
       if (!env) return notFound("environment", envId);
       return ok(env.revisions.find((r) => r.number === number) ?? null);
     },
-    async stateCommit(envId, message) {
+    async commit(envId, message) {
       const env = envs.get(envId);
       if (!env) return notFound("environment", envId);
       const head = env.revisions.at(-1);
@@ -369,7 +360,7 @@ export function createFakeState(baseline: Json = { modules: [] }): FakeState {
       return ok(revision);
     },
     exported,
-    async stateImport(dir, workspace, name) {
+    async import(dir, workspace, name) {
       const found = exported.get(dir);
       if (!found) {
         return err({
@@ -400,7 +391,7 @@ export function createFakeState(baseline: Json = { modules: [] }): FakeState {
       changed();
       return ok({ kind: "environment", workspaceId: workspace, environment: draft(env) });
     },
-    async stateExportWorkspace(wsId, parent) {
+    async exportWorkspace(wsId, parent) {
       const ws = workspaces.get(wsId);
       if (!ws) return notFound("workspace", wsId);
       const members = [...envs.values()].filter((e) => e.workspace === wsId);
@@ -424,7 +415,7 @@ export function createFakeState(baseline: Json = { modules: [] }): FakeState {
       });
       return dir;
     },
-    async stateExportRevision(envId, number, parent) {
+    async exportRevision(envId, number, parent) {
       const env = envs.get(envId);
       if (!env) return notFound("environment", envId);
       const revision = env.revisions.find((r) => r.number === number);
@@ -437,7 +428,7 @@ export function createFakeState(baseline: Json = { modules: [] }): FakeState {
       });
       return dir;
     },
-    async runWorkspace(workspace) {
+    async workspaceRun(workspace) {
       const members = [...envs.values()]
         .filter((e) => e.workspace === workspace)
         .sort((a, b) => a.name.localeCompare(b.name));
@@ -462,13 +453,14 @@ export function createFakeState(baseline: Json = { modules: [] }): FakeState {
         data: { needed: functions.length > 0, functions, databases: [], storage: false },
       };
     },
-    async runStart(environment, oneAtATime = false, branch = null) {
+    async start(environment, oneAtATime = false, branch = null) {
       const env = envs.get(environment);
       if (!env) return runErr({ kind: "other", message: `no environment \`${environment}\`` });
       const head = env.revisions.at(-1)?.number;
       if (head === undefined) return runErr({ kind: "noRevision", env: env.name });
       const functions = functionModules(env.revisions.at(-1)?.selection);
-      if (engineProblem) return runErr({ kind: "unavailable", message: engineProblem });
+      if (engineProblem)
+        return runErr({ kind: "unavailable", tool: "docker", message: engineProblem });
       if (nextStartError) {
         const error = nextStartError;
         nextStartError = null;
@@ -506,7 +498,7 @@ export function createFakeState(baseline: Json = { modules: [] }): FakeState {
       if (branch) {
         const name =
           branch.kind === "existing" ? branch.branch : `${ws?.name}-${env.name}-r${head}`;
-        instance.branch = { id: `br-${name}`, name, functions };
+        instance.branch = { project: "p", id: `br-${name}`, name, functions };
       } else if (functions.length > 0 && !instance.branch) {
         return runErr({
           kind: "needsBranch",
@@ -537,7 +529,7 @@ export function createFakeState(baseline: Json = { modules: [] }): FakeState {
       raise(env.id, instance, "start");
       return { status: "ok", data: structuredClone(instance) };
     },
-    async runStop(environment) {
+    async stopEnvironment(environment) {
       for (const instance of instances.get(environment) ?? []) {
         instance.desired = "stopped";
         instance.services = [];
@@ -549,7 +541,7 @@ export function createFakeState(baseline: Json = { modules: [] }): FakeState {
       listeners.add(onChange);
       return () => listeners.delete(onChange);
     },
-    async runStopInstance(instanceId) {
+    async stopInstance(instanceId) {
       for (const [envId, list] of instances) {
         const found = list.find((i) => i.id === instanceId);
         if (!found) continue;

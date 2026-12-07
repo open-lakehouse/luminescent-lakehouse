@@ -1,71 +1,28 @@
-//! The commands the UI invokes (through `src/host/bindings.ts`, generated from these).
-//! Each is a thin adapter over `shell-core`.
+//! The service proxy behind the UI's `ServiceBinding.fetch` (olai-stack-host's `Proxy`,
+//! over the directory of the app's current environment): the services bound, and their
+//! requests with the bodies streamed on a channel. Not Host operations: the proxy is the
+//! app's, as `@open-lakehouse/host` places it.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use futures::StreamExt;
 use futures::future::{AbortHandle, Abortable};
-use serde::{Deserialize, Serialize};
-use shell_core::services::{ProxyError, ProxyRequest, ResponseHead, ServiceInfo};
-use shell_core::toolchain::{self, DoctorReport, HostSystem};
+use olai_stack_host::services::{ProxyError, ProxyRequest, ResponseHead, ServiceInfo};
+use serde::Serialize;
+use tauri::State;
 use tauri::ipc::{Channel, InvokeResponseBody, IpcResponse};
-use tauri::{AppHandle, State};
 
 use crate::AppState;
 
 /// In-flight proxied bodies, by the UI's request id, so the UI can cancel one.
 pub type Inflight = Arc<Mutex<HashMap<u32, AbortHandle>>>;
 
-/// Probe Docker, Compose, the daemon and the Neon and Databricks CLIs, and list the
-/// running instances whose Databricks profile can't mint tokens.
-#[tauri::command]
-#[specta::specta]
-pub async fn doctor(state: State<'_, AppState>) -> Result<DoctorReport, String> {
-    let mut report = tauri::async_runtime::spawn_blocking(|| toolchain::doctor(&HostSystem))
-        .await
-        .map_err(|e| e.to_string())?;
-    if let Ok(runner) = &state.runner
-        && let Some(endpoints) = runner.endpoints()
-    {
-        report.databricks_problems = endpoints.problems();
-    }
-    Ok(report)
-}
-
 /// The services the current environment binds (no URLs).
 #[tauri::command]
 #[specta::specta]
 pub fn list_services(state: State<'_, AppState>) -> Vec<ServiceInfo> {
     state.proxy.services()
-}
-
-/// Open `url` in the system's browser: an MCP App's link (`ui/open-link`). Web links
-/// only ([`shell_core::external::external_url`]).
-#[tauri::command]
-#[specta::specta]
-pub fn open_external(url: String) -> Result<(), String> {
-    let url = shell_core::external::external_url(&url)?;
-    let mut command = if cfg!(target_os = "macos") {
-        std::process::Command::new("open")
-    } else if cfg!(target_os = "windows") {
-        let mut c = std::process::Command::new("rundll32");
-        c.arg("url.dll,FileProtocolHandler");
-        c
-    } else {
-        std::process::Command::new("xdg-open")
-    };
-    command
-        .arg(url.as_str())
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map(|mut child| {
-            // Reap it: `open` and friends hand the URL over and exit.
-            std::thread::spawn(move || child.wait());
-        })
-        .map_err(|e| format!("couldn't open the browser: {e}"))
 }
 
 /// One message on a proxied body's channel. Chunks go as raw bytes (an `ArrayBuffer` in the
@@ -152,35 +109,4 @@ pub fn service_fetch_cancel(state: State<'_, AppState>, request_id: u32) {
     {
         handle.abort();
     }
-}
-
-/// What the in-app smoke test (`--smoke`) found.
-#[derive(Debug, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct SmokeReport {
-    pub passed: Vec<String>,
-    pub failures: Vec<String>,
-}
-
-/// End a `--smoke` run: print the report and exit 0 (all passed) or 1.
-#[tauri::command]
-#[specta::specta]
-pub fn smoke_report(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    report: SmokeReport,
-) -> Result<(), String> {
-    if !state.smoke {
-        return Err("not running with --smoke".into());
-    }
-    for check in &report.passed {
-        println!("smoke: ok   {check}");
-    }
-    for failure in &report.failures {
-        eprintln!("smoke: FAIL {failure}");
-    }
-    let code = i32::from(!report.failures.is_empty() || report.passed.is_empty());
-    println!("smoke: {}", if code == 0 { "passed" } else { "failed" });
-    app.exit(code);
-    Ok(())
 }

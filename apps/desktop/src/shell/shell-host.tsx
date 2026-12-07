@@ -15,6 +15,7 @@ import type {
   DoctorReport,
   EffectiveView_Serialize as EffectiveView,
   EmbedBounds,
+  HostError,
   Imported_Serialize as Imported,
   InstanceChange,
   InstanceStatus_Serialize as InstanceStatus,
@@ -31,7 +32,6 @@ import type {
   QuitPolicy,
   ReconcileReport,
   ReleaseInfo,
-  RunError,
   SecretNeeds_Serialize as SecretNeeds,
   SendAck,
   ServiceUi,
@@ -118,42 +118,60 @@ export class RunFailure extends Error {
   }
 }
 
-export function runFailure(error: RunError): RunFailure {
+/** What to show for a host operation's `error` (olai-stack-host's `HostError`). */
+export function hostErrorMessage(error: HostError): string {
   switch (error.kind) {
     case "noRevision":
-      return new RunFailure(
-        `${error.env} has no revision yet: commit one (History in the editor), then start it.`,
-      );
+      return `${error.env} has no revision yet: commit one (History in the editor), then start it.`;
     case "unavailable":
-      return new RunFailure(`Docker isn't available: ${error.message} (see Doctor).`);
+      return error.tool === "docker"
+        ? `Docker isn't available: ${error.message} (see Doctor).`
+        : `${error.message} (see Doctor).`;
+    case "notSignedIn":
+      return `${error.message} (see Doctor).`;
+    case "noNeon":
+      return "The Neon CLI isn't installed (see Doctor).";
+    case "noProject":
+      return `Workspace ${error.workspace} has no Neon project: pick one in Configure → Neon.`;
     case "portsBusy":
-      return new RunFailure(`Host ports are in use: ${error.ports.join(", ")}.`);
-    case "compose":
-      return new RunFailure(error.message, error.output);
+      return `Host ports are in use: ${error.ports.join(", ")}.`;
     case "neon":
-      return new RunFailure(`Neon: ${error.message}`);
+      return `Neon: ${error.message}`;
     case "needsBranch":
-      return new RunFailure(
-        `${error.env} runs on Neon (${error.needs}): pick a branch to start it.`,
-      );
+      return `${error.env} runs on Neon (${error.needs}): pick a branch to start it.`;
     case "databricks":
-      return new RunFailure(`Databricks: ${error.message}`);
+      return `Databricks: ${error.message}`;
     // The app doesn't bind kube contexts yet: `trestle up --kube-context` does.
     case "needsKubeContext":
-      return new RunFailure(
-        `${error.env} runs on Kubernetes: start it with \`trestle up --kube-context <context>\`.`,
-      );
+      return `${error.env} runs on Kubernetes: start it with \`trestle up --kube-context <context>\`.`;
     case "toolchain":
-      return new RunFailure(`Kubernetes tools: ${error.problems.join("; ")} (see Doctor).`);
+      return `Kubernetes tools: ${error.problems.join("; ")} (see Doctor).`;
     case "kubernetes":
-      return new RunFailure(`Kubernetes: ${error.message}`);
+      return `Kubernetes: ${error.message}`;
     case "missingSecrets":
-      return new RunFailure(
-        `Required secrets are not set: ${error.names.join(", ")}. Set them as variables, or in the environment the app starts from.`,
-      );
+      return `Required secrets are not set: ${error.names.join(", ")}. Set them as variables, or in the environment the app starts from.`;
+    case "noChanges":
+      return `Nothing to commit: the draft is the same as revision #${error.head}.`;
+    case "notFound":
+    case "duplicate":
+    case "invalid":
+    case "conflict":
+    case "compose":
+    case "secret":
+    case "release":
+    case "deploy":
+    case "store":
     case "other":
-      return new RunFailure(error.message);
+      return error.message;
   }
+}
+
+/** A failed host operation as a [`RunFailure`]: with what `docker compose` printed. */
+export function runFailure(error: HostError): RunFailure {
+  return new RunFailure(
+    hostErrorMessage(error),
+    error.kind === "compose" ? error.output : undefined,
+  );
 }
 
 /** Running environments: trestle's instances, shared with `trestle up` / `down`. */

@@ -77,7 +77,7 @@ test("Start runs the head revision and makes it current; Stop takes it down", as
 test("the Run panel's gateway opens the instance's apps", async () => {
   const shell = await renderFrame();
   await commit(shell);
-  await shell.state.runStart(shell.dev);
+  await shell.state.start(shell.dev);
   await waitFor(() => expect(envState()).toBe("running"));
   openRunPanel();
   fireEvent.click(await screen.findByTestId("gateway-url"));
@@ -115,7 +115,7 @@ test("⌘K copies an environment's CLI command", async () => {
 test("the canvas shows each service's state", async () => {
   const shell = await renderFrame();
   await commit(shell);
-  await shell.state.runStart(shell.dev);
+  await shell.state.start(shell.dev);
   await waitFor(() => expect(envState()).toBe("running"));
   await waitFor(() =>
     expect(
@@ -143,7 +143,7 @@ describe("lifecycle states", () => {
   test("starting, healthy, then degraded, each from Docker's events", async () => {
     const shell = await renderFrame();
     await commit(shell);
-    const started = await shell.state.runStart(shell.dev);
+    const started = await shell.state.start(shell.dev);
     if (started.status !== "ok") throw new Error("start");
     const id = started.data.id;
     await waitFor(() => expect(envState()).toBe("running"));
@@ -177,10 +177,10 @@ describe("lifecycle states", () => {
 test("one at a time stops the workspace's other environment on start", async () => {
   const shell = await renderFrame();
   await commit(shell);
-  const prod = await shell.state.stateCreateEnvironment(shell.workspaceId, "prod", null);
+  const prod = await shell.state.createEnvironment(shell.workspaceId, "prod", null);
   if (prod.status !== "ok") throw new Error("prod");
   await commit(shell, prod.data.id);
-  await shell.state.runStart(shell.dev);
+  await shell.state.start(shell.dev);
   await waitFor(() => expect(envState()).toBe("running"));
 
   fireEvent.click(screen.getByRole("button", { name: "Settings" }));
@@ -197,7 +197,7 @@ test("one at a time stops the workspace's other environment on start", async () 
   await waitFor(() => expect(envState()).toBe("stopped"));
   await clickAction("Start");
   await waitFor(() => expect(envState()).toBe("running"));
-  const snapshot = await shell.state.runWorkspace(shell.workspaceId);
+  const snapshot = await shell.state.workspaceRun(shell.workspaceId);
   if (snapshot.status !== "ok") throw new Error("run");
   const devRun = snapshot.data.environments.find((e) => e.name === "dev");
   expect(devRun?.instances.every((i) => i.desired === "stopped")).toBe(true);
@@ -207,7 +207,7 @@ test("one at a time stops the workspace's other environment on start", async () 
 test("Logs follows the instance's containers, filtered by service", async () => {
   const shell = await renderFrame();
   await commit(shell);
-  const started = await shell.state.runStart(shell.dev);
+  const started = await shell.state.start(shell.dev);
   if (started.status !== "ok") throw new Error("start");
   // Not a sub-tab any more: the bottom panel's, next to Run.
   expect(queryTab("Logs") === null).toBe(true);
@@ -239,7 +239,7 @@ test("Logs says when there is nothing to follow, and ⌘K opens it", async () =>
   );
   openRunPanel();
   await commit(shell);
-  await shell.state.runStart(shell.dev);
+  await shell.state.start(shell.dev);
   await waitFor(() => expect(envState()).toBe("running"));
   await runFromPalette("Show logs of dev");
   expect(await screen.findByTestId("logs-lines")).toBeDefined();
@@ -275,7 +275,7 @@ test("Commit and start commits the draft, then starts the new head", async () =>
 test("a new revision starts next to the running one, and each stops on its own", async () => {
   const shell = await renderFrame();
   await commit(shell);
-  await shell.state.runStart(shell.dev);
+  await shell.state.start(shell.dev);
   await waitFor(() => expect(envState()).toBe("running"));
   // Only Stop while the head runs.
   expect(action("Stop")).toBeDefined();
@@ -283,10 +283,10 @@ test("a new revision starts next to the running one, and each stops on its own",
   expect(queryMenuAction(/^Start/) === null).toBe(true);
   closeMenu();
 
-  const snapshot = await shell.state.stateWorkspace(shell.workspaceId);
+  const snapshot = await shell.state.workspaceSnapshot(shell.workspaceId);
   if (snapshot.status !== "ok") throw new Error("snapshot");
   const selection = snapshot.data.environments[0]?.selection as { modules: string[] };
-  await shell.state.stateSetSelection(shell.dev, {
+  await shell.state.setSelection(shell.dev, {
     ...selection,
     modules: [...selection.modules, "headwaters"],
   });
@@ -318,11 +318,11 @@ describe("on Neon", () => {
   /** dev's draft with Unity Catalog and headwaters as Neon Functions, committed
    *  unless `draft`. */
   async function onNeon(shell: Harness, { draft = false } = {}) {
-    const snapshot = await shell.state.stateWorkspace(shell.workspaceId);
+    const snapshot = await shell.state.workspaceSnapshot(shell.workspaceId);
     if (snapshot.status !== "ok") throw new Error("snapshot");
     const selection = snapshot.data.environments[0]?.selection as { modules: string[] };
     const fn = { vendor: "neon-function", connection: { kind: "function" } };
-    await shell.state.stateSetSelection(shell.dev, {
+    await shell.state.setSelection(shell.dev, {
       ...selection,
       modules: [...new Set([...selection.modules, "unity-catalog-rs", "headwaters"])],
       hosted: { "unity-catalog-rs": fn, headwaters: fn },
@@ -374,7 +374,7 @@ describe("on Neon", () => {
     await waitFor(() =>
       expect(screen.getByTestId("release-current").textContent).toContain("v0.0.7"),
     );
-    const pinned = await shell.state.stateRelease(shell.dev);
+    const pinned = await shell.state.draftRelease(shell.dev);
     expect(pinned.status === "ok" && pinned.data?.version).toBe("0.0.7");
   });
 
@@ -506,10 +506,10 @@ describe("on Neon", () => {
   test("the run controls are actions; the card's branch and models open Configure", async () => {
     const shell = await renderFrame();
     await onNeon(shell);
-    const snapshot = await shell.state.stateWorkspace(shell.workspaceId);
+    const snapshot = await shell.state.workspaceSnapshot(shell.workspaceId);
     if (snapshot.status !== "ok") throw new Error("snapshot");
     const draft = snapshot.data.environments[0]?.selection as { modules: string[] };
-    await shell.state.stateSetSelection(shell.dev, {
+    await shell.state.setSelection(shell.dev, {
       ...draft,
       modules: [...draft.modules, "mlflow"],
     });
@@ -573,10 +573,10 @@ describe("on Neon", () => {
 describe("Models", () => {
   /** dev's draft with `modules` added, committed. */
   async function withModules(shell: Harness, modules: string[]) {
-    const snapshot = await shell.state.stateWorkspace(shell.workspaceId);
+    const snapshot = await shell.state.workspaceSnapshot(shell.workspaceId);
     if (snapshot.status !== "ok") throw new Error("snapshot");
     const selection = snapshot.data.environments[0]?.selection as { modules: string[] };
-    await shell.state.stateSetSelection(shell.dev, {
+    await shell.state.setSelection(shell.dev, {
       ...selection,
       modules: [...new Set([...selection.modules, ...modules])],
     });
@@ -665,11 +665,11 @@ describe("Models", () => {
   /** dev runs MLflow and a Neon Function, committed, on branch `staging` (its card's
    *  picker): the Neon AI Gateway is offered. */
   async function onBranch(shell: Harness) {
-    const snapshot = await shell.state.stateWorkspace(shell.workspaceId);
+    const snapshot = await shell.state.workspaceSnapshot(shell.workspaceId);
     if (snapshot.status !== "ok") throw new Error("snapshot");
     const draft = snapshot.data.environments[0]?.selection as { modules: string[] };
     const fn = { vendor: "neon-function", connection: { kind: "function" } };
-    await shell.state.stateSetSelection(shell.dev, {
+    await shell.state.setSelection(shell.dev, {
       ...draft,
       modules: [...new Set([...draft.modules, "mlflow", "unity-catalog-rs"])],
       hosted: { "unity-catalog-rs": fn },

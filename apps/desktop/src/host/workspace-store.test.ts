@@ -8,7 +8,7 @@ const BASELINE = { modules: ["postgres", "unity-catalog-oss"] } as unknown as Js
 
 async function setup() {
   const state = createFakeState(BASELINE);
-  const created = await state.stateCreateWorkspace("local", false, "dev");
+  const created = await state.createWorkspace("local", false, "dev");
   if (created.status !== "ok") throw new Error("setup");
   const writeErrors: Error[] = [];
   let reloads = 0;
@@ -23,7 +23,7 @@ async function setup() {
 }
 
 async function draftOf(state: Awaited<ReturnType<typeof setup>>["state"], workspaceId: string) {
-  const snapshot = await state.stateWorkspace(workspaceId);
+  const snapshot = await state.workspaceSnapshot(workspaceId);
   if (snapshot.status !== "ok") throw new Error("snapshot");
   const dev = snapshot.data.environments[0];
   if (!dev) throw new Error("no dev");
@@ -64,7 +64,7 @@ describe("createStateWorkspaceStore", () => {
       slot: 1,
       selection: withModules(["x"]),
     });
-    const snapshot = await state.stateWorkspace(workspaceId);
+    const snapshot = await state.workspaceSnapshot(workspaceId);
     if (snapshot.status !== "ok") throw new Error("snapshot");
     expect(snapshot.data.environments[1]?.selection).toEqual({ modules: ["x"] });
   });
@@ -102,7 +102,7 @@ describe("createStateWorkspaceStore", () => {
     if (!dev) throw new Error("no dev");
     // The CLI edits the draft before the editor's change is saved.
     const theirs = { modules: ["postgres"] } as unknown as Json;
-    await state.stateSetSelection(dev.id, theirs);
+    await state.setSelection(dev.id, theirs);
     const before = reloads();
 
     const saved = store.saveEnv({ ...dev, selection: withModules(["mine"]) });
@@ -167,12 +167,12 @@ describe("createStateWorkspaceStore", () => {
     const { store, state, workspaceId } = await setup();
     let calls = 0;
     const unsubscribe = store.subscribe?.(() => calls++);
-    await state.stateCreateEnvironment(workspaceId, "from-cli", null);
+    await state.createEnvironment(workspaceId, "from-cli", null);
     await Bun.sleep(10);
     expect(calls).toBe(1);
     expect((await store.load())?.envs.map((e) => e.name)).toEqual(["dev", "from-cli"]);
     unsubscribe?.();
-    await state.stateCreateEnvironment(workspaceId, "later", null);
+    await state.createEnvironment(workspaceId, "later", null);
     await Bun.sleep(10);
     expect(calls).toBe(1);
   });
