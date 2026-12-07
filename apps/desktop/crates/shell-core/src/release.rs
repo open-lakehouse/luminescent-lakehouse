@@ -4,7 +4,8 @@
 //! project a workspace without one of its own uses ([`project_defaults`]).
 //!
 //! An environment that goes onto Neon is pinned to [`DEFAULT_VERSION`] of [`REPOSITORY`], the
-//! release this app ships with (Configure → Neon changes it). The client, its fetch, cache and
+//! release this app ships with (Configure → Neon changes it), its sign-in pages at
+//! [`WEB_ORIGIN`]. The client, its fetch, cache and
 //! checks are olai-stack-host's ([`olai_stack_host::release`]).
 
 use std::sync::Arc;
@@ -20,6 +21,10 @@ pub const DEFAULT_VERSION: &str = env!("LUMINESCENT_RELEASE");
 /// The GitHub repository the app's releases are published from.
 pub const REPOSITORY: &str = "open-lakehouse/luminescent-lakehouse";
 
+/// The origin serving the release's Neon Auth pages (sign-in and consent, `apps/web`): the web
+/// origin a pin without one names, which each environment's deploy repository needs.
+pub const WEB_ORIGIN: &str = "https://luminescent-lakehouse.vercel.app";
+
 /// What a release that can't be fetched says to do, in the app.
 pub const HINT: &str = "choose another release in Configure → Neon";
 
@@ -28,6 +33,7 @@ pub fn defaults() -> ReleaseDefaults {
     ReleaseDefaults {
         version: Some(DEFAULT_VERSION.to_owned()),
         repository: Some(REPOSITORY.to_owned()),
+        web_origin: Some(WEB_ORIGIN.to_owned()),
         hint: Some(HINT.to_owned()),
     }
 }
@@ -85,5 +91,21 @@ mod tests {
         let doc: toml::Table = toml::from_str(&std::fs::read_to_string(root).unwrap()).unwrap();
         assert_eq!(doc["package"]["version"].as_str(), Some(DEFAULT_VERSION));
         assert_eq!(defaults().pin().unwrap().version, DEFAULT_VERSION);
+    }
+
+    #[test]
+    fn the_app_s_pin_names_its_repository_and_web_origin() {
+        let pin = defaults().pin().unwrap();
+        assert_eq!(pin.repository.as_deref(), Some(REPOSITORY));
+        assert_eq!(pin.web_origin.as_deref(), Some(WEB_ORIGIN));
+        // A pin of its own wins over the app's.
+        let own = olai_stack_topology::NeonRelease {
+            web_origin: Some("https://auth.example.com".into()),
+            ..pin
+        };
+        assert_eq!(
+            defaults().resolve(&own).web_origin.as_deref(),
+            Some("https://auth.example.com")
+        );
     }
 }
