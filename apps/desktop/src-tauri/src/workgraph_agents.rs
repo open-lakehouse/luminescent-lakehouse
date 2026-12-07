@@ -5,11 +5,11 @@
 //! No command returns a key. The keys go from the branch's `authz` (or a paste) straight
 //! into the keychain; the views say only whether each route's key is set.
 
-use olai_stack_runtime::KeychainProvider;
 use serde::Serialize;
-use shell_core::instances::{KEYCHAIN_SERVICE, RunError};
+use shell_core::instances::RunError;
 use shell_core::workgraph_agents::{
     self as agents, AgentIdentity, BranchRef, CatalogRole, RoleCatalog, RouteView, RoutesApplied,
+    WorkgraphState,
 };
 use tauri::State;
 
@@ -51,10 +51,6 @@ pub struct AgentsApplied {
     pub routes: Option<RoutesApplied>,
     /// The running instances whose `secret-server` was recreated with a new key.
     pub recreated: Vec<String>,
-}
-
-fn keychain() -> KeychainProvider {
-    KeychainProvider::new(KEYCHAIN_SERVICE)
 }
 
 fn env_name(state: &AppState, env: &str) -> Result<String, RunError> {
@@ -191,7 +187,6 @@ pub async fn agents_enable(
     let admin = agents::connect_admin(neon.control().as_ref(), &branch)
         .await
         .map_err(|message| RunError::Neon { message })?;
-    let keychain = keychain();
     let existing = settings
         .get()
         .workgraph_agents
@@ -205,7 +200,6 @@ pub async fn agents_enable(
         let agents = agents::Agents {
             state: &store,
             admin: &admin,
-            keychain: &keychain,
             env,
             env_name: &name,
         };
@@ -250,11 +244,9 @@ pub async fn agents_disable(
             .await
             .map_err(|message| RunError::Neon { message })?;
         let name = env_name(&state, env)?;
-        let keychain = keychain();
         let result = agents::Agents {
             state: &store,
             admin: &admin,
-            keychain: &keychain,
             env,
             env_name: &name,
         }
@@ -302,11 +294,9 @@ pub async fn agents_rotate(
         .await
         .map_err(|message| RunError::Neon { message })?;
     let name = env_name(&state, env)?;
-    let keychain = keychain();
     let rotated = agents::Agents {
         state: &store,
         admin: &admin,
-        keychain: &keychain,
         env,
         env_name: &name,
     }
@@ -354,7 +344,7 @@ pub async fn agents_set_key(
     let env = environment.as_str();
     let store = state.store.clone().map_err(other)?;
     store
-        .store_route_key(env, &agents::secret_var(&role), value.trim(), &keychain())
+        .store_route_key(env, &agents::secret_var(&role), value.trim())
         .map_err(other)?;
     drop(value);
     let recreated = state.runner.clone()?.recreate_secret_server(env).await?;

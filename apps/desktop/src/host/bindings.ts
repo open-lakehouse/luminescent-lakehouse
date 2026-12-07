@@ -852,13 +852,13 @@ export type EnvironmentDraft_Deserialize = {
 	selection: Json,
 	/**
 	 *  How many times its draft was edited, as read with it: what
-	 *  [`SharedState::set_selection_if`] checks so it doesn't overwrite an edit made
-	 *  since (by the CLI, another window, a colleague). A JS number: it counts edits.
+	 *  [`Host::set_selection_if`] checks so it doesn't overwrite an edit made since (by the
+	 *  CLI, another window, a colleague). A JS number: it counts edits.
 	 */
 	draftVersion: number,
 	/**
-	 *  The release its Neon Functions come from, when it pins one (an environment on
-	 *  Neon does).
+	 *  The release its Neon Functions come from, when it pins one (an environment on Neon
+	 *  does).
 	 */
 	release?: ReleaseInfo | null,
 };
@@ -873,13 +873,13 @@ export type EnvironmentDraft_Serialize = {
 	selection: Json,
 	/**
 	 *  How many times its draft was edited, as read with it: what
-	 *  [`SharedState::set_selection_if`] checks so it doesn't overwrite an edit made
-	 *  since (by the CLI, another window, a colleague). A JS number: it counts edits.
+	 *  [`Host::set_selection_if`] checks so it doesn't overwrite an edit made since (by the
+	 *  CLI, another window, a colleague). A JS number: it counts edits.
 	 */
 	draftVersion: number,
 	/**
-	 *  The release its Neon Functions come from, when it pins one (an environment on
-	 *  Neon does).
+	 *  The release its Neon Functions come from, when it pins one (an environment on Neon
+	 *  does).
 	 */
 	release: ReleaseInfo | null,
 };
@@ -944,14 +944,14 @@ export type GatewayProblem_Serialize =
 /**  The gateway didn't answer as expected. */
 { kind: "unreachable"; message: string };
 
-/**  What [`SharedState::import`] made of a directory. */
+/**  What [`Host::import`] made of a directory. */
 export type Imported = Imported_Serialize | Imported_Deserialize;
 
-/**  What [`SharedState::import`] made of a directory. */
+/**  What [`Host::import`] made of a directory. */
 export type Imported_Deserialize = 
 /**
- *  A workspace directory (`trestle-workspace.toml`): a new workspace, each member
- *  an environment at revision 1.
+ *  A workspace directory (`trestle-workspace.toml`): a new workspace, each member an
+ *  environment at revision 1.
  */
 { kind: "workspace"; workspace: WorkspaceInfo } | 
 /**
@@ -960,11 +960,11 @@ export type Imported_Deserialize =
  */
 { kind: "environment"; workspaceId: string; environment: EnvironmentDraft_Deserialize };
 
-/**  What [`SharedState::import`] made of a directory. */
+/**  What [`Host::import`] made of a directory. */
 export type Imported_Serialize = 
 /**
- *  A workspace directory (`trestle-workspace.toml`): a new workspace, each member
- *  an environment at revision 1.
+ *  A workspace directory (`trestle-workspace.toml`): a new workspace, each member an
+ *  environment at revision 1.
  */
 { kind: "workspace"; workspace: WorkspaceInfo } | 
 /**
@@ -1056,6 +1056,11 @@ export type InstanceVars = {
 	vars: VarEntry[],
 };
 
+/**
+ *  A JSON value passed through as is: an editor's `Selection`, a planner DTO. With the
+ *  `specta` feature it is typed `unknown` in generated TypeScript, where a UI narrows it to
+ *  its own types (specta can't export `serde_json::Value` itself: its numbers may be `i64`).
+ */
 export type Json = unknown;
 
 /**  A layer, as the view shows it. */
@@ -1104,10 +1109,10 @@ export type LogMessage_Serialize = { kind: "lines"; lines: LogEntry_Serialize[] 
 /**  The containers stopped logging (they exited, or `follow` was off). */
 { kind: "end" } | { kind: "error"; message: string };
 
-/**  What [`SharedState::set_models`] did. */
+/**  What [`set_models`] did. */
 export type ModelsApplied = ModelsApplied_Serialize | ModelsApplied_Deserialize;
 
-/**  What [`SharedState::set_models`] did. */
+/**  What [`set_models`] did. */
 export type ModelsApplied_Deserialize = {
 	/**
 	 *  The revision it committed, if the knob changed and the draft was otherwise
@@ -1121,7 +1126,7 @@ export type ModelsApplied_Deserialize = {
 	needsCommit: boolean,
 };
 
-/**  What [`SharedState::set_models`] did. */
+/**  What [`set_models`] did. */
 export type ModelsApplied_Serialize = {
 	/**
 	 *  The revision it committed, if the knob changed and the draft was otherwise
@@ -1329,8 +1334,8 @@ export type Placement =
 "remote";
 
 /**
- *  Why planning failed: bad input, or the planner's own error (unknown, conflicting or
- *  cyclic modules, …), whose message the editor shows.
+ *  Why planning failed: bad input, or the planner's own error (unknown, conflicting or cyclic
+ *  modules, …), whose message the editor shows.
  */
 export type PlanError = { kind: "input"; message: string } | { kind: "plan"; message: string } | 
 /**  The release an environment on Neon plans from couldn't be fetched. */
@@ -1475,7 +1480,10 @@ export type Reconciled = {
 export type ReleaseInfo = {
 	/**  Without a leading `v`. */
 	version: string,
-	/**  The GitHub repository (`owner/name`) whose release it is. */
+	/**
+	 *  The GitHub repository (`owner/name`) whose release it is: the pin's, else the front
+	 *  end's default; empty when neither names one.
+	 */
 	repository: string,
 	/**
 	 *  The draft holds the release's manifest, so it plans from it (else the release
@@ -1582,10 +1590,10 @@ export type RouteView_Serialize = {
 	role: string | null,
 };
 
-/**  What [`SharedState::set_workgraph_routes`] did. */
+/**  What [`WorkgraphState::set_workgraph_routes`] did. */
 export type RoutesApplied = RoutesApplied_Serialize | RoutesApplied_Deserialize;
 
-/**  What [`SharedState::set_workgraph_routes`] did. */
+/**  What [`WorkgraphState::set_workgraph_routes`] did. */
 export type RoutesApplied_Deserialize = {
 	/**  The revision it committed, when the routes were all the draft changed from the head. */
 	committed?: RevisionInfo_Deserialize | null,
@@ -1593,7 +1601,7 @@ export type RoutesApplied_Deserialize = {
 	needsCommit: boolean,
 };
 
-/**  What [`SharedState::set_workgraph_routes`] did. */
+/**  What [`WorkgraphState::set_workgraph_routes`] did. */
 export type RoutesApplied_Serialize = {
 	/**  The revision it committed, when the routes were all the draft changed from the head. */
 	committed: RevisionInfo_Serialize | null,
@@ -1885,8 +1893,8 @@ export type StateError = { kind: "notFound"; message: string } | { kind: "duplic
 /**  Committing a draft that equals its head revision. */
 { kind: "noChanges"; head: number } | 
 /**
- *  The draft was edited since it was read (by the CLI, another window, a
- *  colleague): nothing was written. Reload and edit again.
+ *  The draft was edited since it was read (by the CLI, another window, a colleague):
+ *  nothing was written. Reload and edit again.
  */
 { kind: "conflict"; message: string } | { kind: "store"; message: string } | 
 /**  The release an environment on Neon plans from couldn't be fetched. */
@@ -1954,7 +1962,7 @@ export type VarEntry = {
 	value: string,
 };
 
-/**  What an edit sets a variable to. A secret's value goes to the keychain only. */
+/**  What an edit sets a variable to. A secret's value goes to the secret sink only. */
 export type VarInput = { kind: "literal"; value: string } | { kind: "secret"; value: string };
 
 /**  The var set an edit goes to. */

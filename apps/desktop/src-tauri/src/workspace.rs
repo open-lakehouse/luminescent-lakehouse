@@ -7,15 +7,14 @@ use std::sync::Arc;
 
 use futures::StreamExt;
 use serde::Serialize;
-use shell_core::Json;
-use shell_core::instances::KEYCHAIN_SERVICE;
-use shell_core::models::{ModelsApplied, ModelsChoice, ModelsInfo};
+use shell_core::models::{self, ModelsApplied, ModelsChoice, ModelsInfo};
 use shell_core::planner::{self, PlanError};
 use shell_core::state::{
-    EnvironmentDraft, Imported, ReleaseInfo, RevisionInfo, SharedState, StateError, WATCH_INTERVAL,
+    EnvironmentDraft, Imported, ReleaseInfo, RevisionInfo, StateError, WATCH_INTERVAL,
     WorkspaceInfo, WorkspaceSnapshot,
 };
 use shell_core::vars::{VarInput, VarTarget, VarsView};
+use shell_core::{Host, Json};
 use tauri::{AppHandle, State, WebviewWindow};
 use tauri_specta::Event;
 
@@ -25,17 +24,18 @@ use crate::AppState;
 #[derive(Clone, Debug, Serialize, specta::Type, Event)]
 pub struct StateChanged;
 
-/// The store, or why it couldn't be opened (the app still runs, its views say why).
-pub type SharedStore = Result<Arc<SharedState>, StateError>;
+/// The store, on the editor's host (shell-core's `open_state`), or why it couldn't be opened
+/// (the app still runs, its views say why).
+pub type SharedStore = Result<Arc<Host>, StateError>;
 
 pub fn open_store() -> SharedStore {
-    SharedState::open(None).map(Arc::new)
+    shell_core::open_state(None).map(Arc::new)
 }
 
 /// Emit `state-changed` whenever the store changes.
 pub fn watch(app: AppHandle, store: &SharedStore) {
     let Ok(store) = store else { return };
-    let changes = match store.watch(WATCH_INTERVAL) {
+    let changes = match store.state_changes(WATCH_INTERVAL) {
         Ok(changes) => changes,
         Err(e) => {
             eprintln!("not watching the state store: {e}");
@@ -53,7 +53,7 @@ pub fn watch(app: AppHandle, store: &SharedStore) {
 /// Run `f` on the store, off the async runtime (the store's calls block).
 async fn with_store<T: Send + 'static>(
     state: &AppState,
-    f: impl FnOnce(&SharedState) -> Result<T, StateError> + Send + 'static,
+    f: impl FnOnce(&Host) -> Result<T, StateError> + Send + 'static,
 ) -> Result<T, StateError> {
     let store = state.store.clone()?;
     tauri::async_runtime::spawn_blocking(move || f(&store))
@@ -67,7 +67,7 @@ async fn with_store<T: Send + 'static>(
 #[tauri::command]
 #[specta::specta]
 pub fn state_location(state: State<'_, AppState>) -> Result<String, StateError> {
-    Ok(state.store.clone()?.path().display().to_string())
+    Ok(state.store.clone()?.store().path().display().to_string())
 }
 
 #[tauri::command]
@@ -96,7 +96,7 @@ pub async fn state_workspace(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<WorkspaceSnapshot, StateError> {
-    with_store(&state, move |s| s.workspace(&id)).await
+    with_store(&state, move |s| s.workspace_snapshot(&id)).await
 }
 
 #[tauri::command]
@@ -119,7 +119,7 @@ pub async fn state_delete_environment(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<(), StateError> {
-    with_store(&state, move |s| s.delete_environment(&id)).await
+    with_store(&state, move |s| s.delete_environment(&id).map(drop)).await
 }
 
 /// Replace the draft's selection if it is still at `expected`, the `draftVersion` the
@@ -157,7 +157,7 @@ pub async fn state_rename_environment(
 #[tauri::command]
 #[specta::specta]
 pub async fn models_get(state: State<'_, AppState>, id: String) -> Result<ModelsInfo, StateError> {
-    with_store(&state, move |s| s.models(&id)).await
+    with_store(&state, move |s| models::models(s, &id)).await
 }
 
 /// Choose the environment's Models: its variables, and the `upstream` knob, committed
@@ -179,7 +179,10 @@ pub async fn models_set(
             .ok()
             .and_then(|r| r.branch_binding(&id).ok().flatten())
             .is_some();
-    with_store(&state, move |s| s.set_models(&id, &choice, on_branch)).await
+    with_store(&state, move |s| {
+        models::set_models(s, &id, &choice, on_branch)
+    })
+    .await
 }
 
 /// The environment's var sets (workspace, environment, draft, this machine's, the head
@@ -205,11 +208,7 @@ pub async fn vars_set(
     key: String,
     input: VarInput,
 ) -> Result<VarTarget, StateError> {
-    with_store(&state, move |s| {
-        let keychain = olai_stack_runtime::KeychainProvider::new(KEYCHAIN_SERVICE);
-        s.set_var(target, &key, input, Some(&keychain))
-    })
-    .await
+    with_store(&state, move |s| s.set_var(target, &key, input)).await
 }
 
 /// Unset `key` in `target` (its keychain entry too, once nothing refers to it).
@@ -220,11 +219,7 @@ pub async fn vars_unset(
     target: VarTarget,
     key: String,
 ) -> Result<(), StateError> {
-    with_store(&state, move |s| {
-        let keychain = olai_stack_runtime::KeychainProvider::new(KEYCHAIN_SERVICE);
-        s.unset_var(&target, &key, Some(&keychain))
-    })
-    .await
+    with_store(&state, move |s| s.unset_var(&target, &key)).await
 }
 
 /// Ask for a directory with the native picker (a sheet on the window); `None` when

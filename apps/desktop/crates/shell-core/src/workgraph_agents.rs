@@ -31,8 +31,8 @@ use olai_stack_state::EnvironmentId;
 use olai_stack_topology::{EgressRoute, InjectedCredential, McpRoute, ModuleId, Selection};
 use serde::{Deserialize, Serialize};
 
-use crate::neon::SecretSink;
-use crate::state::{RevisionInfo, SharedState, StateError, revision_info, validate};
+use crate::Host;
+use crate::state::{RevisionInfo, StateError, validate};
 use crate::vars::{VarInput, VarTarget};
 
 /// The function the routes reach, by its slug on the branch.
@@ -313,7 +313,7 @@ pub fn drift(selection: &Selection, catalog: &RoleCatalog) -> Vec<String> {
     out
 }
 
-/// What [`SharedState::set_workgraph_routes`] did.
+/// What [`WorkgraphState::set_workgraph_routes`] did.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
@@ -324,9 +324,34 @@ pub struct RoutesApplied {
     pub needs_commit: bool,
 }
 
-impl SharedState {
+/// The work graph agents' state, on the editor's host.
+pub trait WorkgraphState {
     /// Environment `id`'s draft selection.
-    pub fn draft_selection(&self, id: &str) -> Result<Selection> {
+    fn draft_selection(&self, id: &str) -> Result<Selection>;
+
+    /// Environment `id`'s name.
+    fn environment_name(&self, id: &str) -> Result<String>;
+
+    /// Whether `var` is set for environment `id`: in this machine's local vars, the
+    /// environment's or the workspace's.
+    fn var_is_set(&self, id: &str, var: &str) -> Result<bool>;
+
+    /// Put `routes` (none: take them out) as the routes this module owns into environment
+    /// `id`'s draft, and commit the draft when they are all it changes from the head.
+    /// Refused unless the draft runs Omnigent, which consumes them.
+    fn set_workgraph_routes(&self, id: &str, routes: Vec<EgressRoute>) -> Result<RoutesApplied>;
+
+    /// Keep `value` as environment `id`'s `var`: in the host's keychain, under the CLI's
+    /// key, with a reference in this machine's local vars. Refused unless it is a service
+    /// account's key. The value is never returned.
+    fn store_route_key(&self, id: &str, var: &str, value: &str) -> Result<()>;
+
+    /// Forget environment `id`'s `var` (its keychain entry too).
+    fn forget_route_key(&self, id: &str, var: &str) -> Result<()>;
+}
+
+impl WorkgraphState for Host {
+    fn draft_selection(&self, id: &str) -> Result<Selection> {
         Ok(self
             .store()
             .environment(&EnvironmentId(id.to_owned()))?
@@ -335,17 +360,14 @@ impl SharedState {
             .selection)
     }
 
-    /// Environment `id`'s name.
-    pub fn environment_name(&self, id: &str) -> Result<String> {
+    fn environment_name(&self, id: &str) -> Result<String> {
         Ok(self
             .store()
             .environment(&EnvironmentId(id.to_owned()))?
             .name)
     }
 
-    /// Whether `var` is set for environment `id`: in this machine's local vars, the
-    /// environment's or the workspace's.
-    pub fn var_is_set(&self, id: &str, var: &str) -> Result<bool> {
+    fn var_is_set(&self, id: &str, var: &str) -> Result<bool> {
         let store = self.store();
         let env = store.environment(&EnvironmentId(id.to_owned()))?;
         let ws = store.workspace_by_id(&env.workspace)?;
@@ -355,14 +377,7 @@ impl SharedState {
             .any(|vars| vars.get(var).is_some()))
     }
 
-    /// Put `routes` (none: take them out) as the routes this module owns into environment
-    /// `id`'s draft, and commit the draft when they are all it changes from the head.
-    /// Refused unless the draft runs Omnigent, which consumes them.
-    pub fn set_workgraph_routes(
-        &self,
-        id: &str,
-        routes: Vec<EgressRoute>,
-    ) -> Result<RoutesApplied> {
+    fn set_workgraph_routes(&self, id: &str, routes: Vec<EgressRoute>) -> Result<RoutesApplied> {
         let store = self.store();
         let env_id = EnvironmentId(id.to_owned());
         let env = store.environment(&env_id)?;
@@ -418,21 +433,12 @@ impl SharedState {
         validate(&draft)?;
         let revision = store.commit_draft_with(&env_id, Some("Work graph agents"))?;
         Ok(RoutesApplied {
-            committed: Some(revision_info(&revision)),
+            committed: Some(RevisionInfo::from(&revision)),
             needs_commit: false,
         })
     }
 
-    /// Keep `value` as environment `id`'s `var`: in `keychain`, under the CLI's key, with a
-    /// reference in this machine's local vars. Refused unless it is a service account's
-    /// key. The value is never returned.
-    pub fn store_route_key(
-        &self,
-        id: &str,
-        var: &str,
-        value: &str,
-        keychain: &dyn SecretSink,
-    ) -> Result<()> {
+    fn store_route_key(&self, id: &str, var: &str, value: &str) -> Result<()> {
         check_key_value(value).map_err(invalid)?;
         if FORBIDDEN_SECRETS.iter().any(|f| var.starts_with(f)) {
             return Err(invalid(format!("{var} is never a route's credential")));
@@ -443,13 +449,11 @@ impl SharedState {
             },
             var,
             VarInput::Secret(value.to_owned()),
-            Some(keychain),
         )?;
         Ok(())
     }
 
-    /// Forget environment `id`'s `var` (its keychain entry too).
-    pub fn forget_route_key(&self, id: &str, var: &str, keychain: &dyn SecretSink) -> Result<()> {
+    fn forget_route_key(&self, id: &str, var: &str) -> Result<()> {
         let local = self.store().local_vars(&EnvironmentId(id.to_owned()))?;
         if local.get(var).is_none() {
             return Ok(());
@@ -459,7 +463,6 @@ impl SharedState {
                 environment: id.to_owned(),
             },
             var,
-            Some(keychain),
         )
     }
 }
@@ -611,12 +614,12 @@ pub struct AgentIdentity {
     pub branch: String,
 }
 
-/// One environment's agents on its branch: the store and keychain on this side, the
-/// branch's `authz` on the other.
+/// One environment's agents on its branch: the editor's host (its store and keychain) on
+/// this side, the branch's `authz` on the other.
 pub struct Agents<'a> {
-    pub state: &'a SharedState,
+    /// The editor's host; keys go to its keychain.
+    pub state: &'a Host,
     pub admin: &'a dyn AuthzAdmin,
-    pub keychain: &'a dyn SecretSink,
     /// The environment's id.
     pub env: &'a str,
     /// Its name, in the accounts' names and descriptions.
@@ -673,10 +676,7 @@ impl Agents<'_> {
             .admin
             .issue_key(account, &format!("desktop: {}", self.env_name))
             .await?;
-        if let Err(e) = self
-            .state
-            .store_route_key(self.env, var, &issued.key, self.keychain)
-        {
+        if let Err(e) = self.state.store_route_key(self.env, var, &issued.key) {
             let _ = self.admin.revoke_key(&issued.id).await;
             return Err(e.to_string());
         }
@@ -712,7 +712,7 @@ impl Agents<'_> {
                 .remove_from_group(&identity.group, &identity.account)
                 .await?;
             self.state
-                .forget_route_key(self.env, &secret_var(&identity.role), self.keychain)
+                .forget_route_key(self.env, &secret_var(&identity.role))
                 .map_err(|e| e.to_string())?;
         }
         Ok(())
@@ -805,8 +805,7 @@ pub async fn connect_admin(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     use super::*;
 
@@ -944,34 +943,21 @@ mod tests {
 
     // The store side: the draft and the keys.
 
-    #[derive(Default)]
-    struct Keychain(Mutex<BTreeMap<String, String>>);
-
-    impl SecretSink for Keychain {
-        fn provider(&self) -> &str {
-            "keychain"
-        }
-        fn set(&self, key: &str, value: &str) -> std::result::Result<(), String> {
-            self.0.lock().unwrap().insert(key.into(), value.into());
-            Ok(())
-        }
-        fn delete(&self, key: &str) -> std::result::Result<(), String> {
-            self.0.lock().unwrap().remove(key);
-            Ok(())
-        }
-    }
-
     struct Fixture {
         _dir: tempfile::TempDir,
-        state: SharedState,
+        state: Host,
+        keychain: Arc<olai_stack_host::testing::MemorySecrets>,
         env: String,
     }
 
     fn fixture(modules: &[&str]) -> Fixture {
-        let dir = tempfile::tempdir().unwrap();
-        let state = SharedState::open(Some(dir.path())).unwrap();
+        let (dir, state, keychain) = crate::test_support::temp_state();
         let ws = state.create_workspace("local", false, "dev").unwrap();
-        let env = state.workspace(&ws.id).unwrap().environments.remove(0);
+        let env = state
+            .workspace_snapshot(&ws.id)
+            .unwrap()
+            .environments
+            .remove(0);
         let mut selection = env.selection.clone();
         let list = selection.0["modules"].as_array_mut().unwrap();
         for m in modules {
@@ -981,11 +967,12 @@ mod tests {
             // Without MLflow, Omnigent takes provider keys.
             selection.0["knob_overrides"]["omnigent"] = serde_json::json!({ "upstream": "keys" });
         }
-        state.set_selection(&env.id, selection).unwrap();
+        crate::test_support::set_selection(&state, &env.id, selection);
         state.commit(&env.id).unwrap();
         Fixture {
             _dir: dir,
             state,
+            keychain,
             env: env.id,
         }
     }
@@ -1028,13 +1015,11 @@ mod tests {
     #[test]
     fn a_key_goes_to_the_keychain_and_a_local_reference() {
         let f = fixture(&["omnigent"]);
-        let keychain = Keychain::default();
+        let keychain = &f.keychain;
         let var = secret_var("planner");
-        f.state
-            .store_route_key(&f.env, &var, PLANNER_KEY, &keychain)
-            .unwrap();
+        f.state.store_route_key(&f.env, &var, PLANNER_KEY).unwrap();
         assert!(f.state.var_is_set(&f.env, &var).unwrap());
-        let held = keychain.0.lock().unwrap().clone();
+        let held = keychain.values.lock().unwrap().clone();
         assert_eq!(held.values().collect::<Vec<_>>(), [PLANNER_KEY]);
         // The vars hold the reference only.
         let vars = f.state.vars(&f.env, None).unwrap();
@@ -1042,19 +1027,15 @@ mod tests {
         assert!(entry.secret && !entry.value.contains(PLANNER_KEY));
         // The apps token is refused, whatever it is pasted as.
         let apps = "wg_desk_0123456789abcdef0123456789abcdef";
+        assert!(f.state.store_route_key(&f.env, &var, apps).is_err());
         assert!(
             f.state
-                .store_route_key(&f.env, &var, apps, &keychain)
+                .store_route_key(&f.env, "FACTORY_MCP_APP_TOKENS", PLANNER_KEY)
                 .is_err()
         );
-        assert!(
-            f.state
-                .store_route_key(&f.env, "FACTORY_MCP_APP_TOKENS", PLANNER_KEY, &keychain)
-                .is_err()
-        );
-        f.state.forget_route_key(&f.env, &var, &keychain).unwrap();
+        f.state.forget_route_key(&f.env, &var).unwrap();
         assert!(!f.state.var_is_set(&f.env, &var).unwrap());
-        assert!(keychain.0.lock().unwrap().is_empty());
+        assert!(keychain.values.lock().unwrap().is_empty());
     }
 
     /// Records the calls; keys are numbered.
@@ -1114,12 +1095,11 @@ mod tests {
     #[tokio::test]
     async fn provisioning_rotating_and_undoing() {
         let f = fixture(&["omnigent"]);
-        let keychain = Keychain::default();
+        let keychain = &f.keychain;
         let admin = FakeAdmin::default();
         let agents = Agents {
             state: &f.state,
             admin: &admin,
-            keychain: &keychain,
             env: &f.env,
             env_name: "dev",
         };
@@ -1133,7 +1113,7 @@ mod tests {
                 .var_is_set(&f.env, "WORKGRAPH_REVIEWER_API_KEY")
                 .unwrap()
         );
-        assert_eq!(keychain.0.lock().unwrap().len(), 2);
+        assert_eq!(keychain.values.lock().unwrap().len(), 2);
         // The keys went to the keychain only: no identity carries one.
         assert!(!format!("{made:?}").contains("olk_"));
 
@@ -1150,11 +1130,11 @@ mod tests {
         };
         assert_eq!(issued(&admin), 2);
 
-        let before = keychain.0.lock().unwrap().clone();
+        let before = keychain.values.lock().unwrap().clone();
         let rotated = agents.rotate(&made[0]).await.unwrap();
         assert_ne!(rotated.key_id, made[0].key_id);
         assert_ne!(
-            *keychain.0.lock().unwrap(),
+            *keychain.values.lock().unwrap(),
             before,
             "the keychain holds the new key"
         );
@@ -1171,7 +1151,7 @@ mod tests {
             .deprovision(&[rotated, made[1].clone()])
             .await
             .unwrap();
-        assert!(keychain.0.lock().unwrap().is_empty());
+        assert!(keychain.values.lock().unwrap().is_empty());
         assert!(
             !f.state
                 .var_is_set(&f.env, "WORKGRAPH_PLANNER_API_KEY")

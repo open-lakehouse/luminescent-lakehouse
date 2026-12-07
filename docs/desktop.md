@@ -188,11 +188,12 @@ state store, `$TRESTLE_HOME/state.db` (without `TRESTLE_HOME`, the platform
 data dir: `~/Library/Application Support/trestle/` on macOS), the same store the
 `trestle` CLI uses. What the app writes, `trestle ws list` / `ws show` /
 `env show` show, and a CLI write reaches the app within about 0.3 s:
-shell-core's `state` polls the store's change counter and the app emits
-`state-changed`, on which the editor and the workspace picker reload. Planning
-runs natively (shell-core's `planner`, the `olai-stack-topology` projection the
-in-browser wasm planner wraps), so the editor previews exactly what the runtime
-runs. A first launch with no workspace creates `local` with one environment,
+olai-stack-host's `state` (the editor's `Host`, shell-core's `open_state`) polls the
+store's change counter and the app emits `state-changed`, on which the editor and the
+workspace picker reload. Planning runs natively (olai-stack-host's `planner`, on
+`olai-stack-topology`'s `projection::editor`, the same code the in-browser wasm planner
+runs; a parity test in trestle holds the two to the same output), so the editor previews
+exactly what the runtime runs. A first launch with no workspace creates `local` with one environment,
 `dev`, on the baseline selection, as `trestle env create` would.
 
 **History** in the editor commits the draft as the next revision, with an
@@ -446,8 +447,8 @@ Rust process. **Copy as masked dotenv** copies the list as a dotenv file: a head
 line per variable. Secrets are masked, and a value with spaces, quotes or `$` is
 double-quoted.
 
-The view is shell-core's `Runner::effective_env`, which calls the runtime's
-`Instances::effective_env`. That is the resolver `Instances::start` launches
+The view is shell-core's `Runner::effective_env`, olai-stack-host's `effective_view`
+over the runtime's `Instances::effective_env`. That is the resolver `Instances::start` launches
 through, so the view and the launch can't differ
 (`instances::tests::the_view_shows_what_the_launch_gets_and_no_editor_secret_reaches_a_file`
 compares them key by key). Resolving asks the instance's sources as a launch does:
@@ -597,9 +598,10 @@ prod environment can run side by side on different branches or projects.
   Catalog, headwaters) runs only from a release whose manifest says how its
   callers authenticate. So a draft that goes onto Neon is pinned to the default release
   (`[context.neon_release]`, shell-core's `release::DEFAULT_VERSION`: the release
-  the app ships with, its own version) of trestle's default repository, and the store fetches its
-  `manifest.json` from the GitHub release, checked against its `SHA256SUMS`
-  (olai-stack-host's release source), into the draft. Commits carry it into the
+  the app ships with, its own version) of `open-lakehouse/luminescent-lakehouse`
+  (shell-core's `release::defaults`, olai-stack-host's `ReleaseDefaults`), and the
+  store fetches its `manifest.json` from the GitHub release, checked against its
+  `SHA256SUMS` (olai-stack-host's release client), into the draft. Commits carry it into the
   revision, so a revision plans offline. Configure's Neon branch shows the release
   and picks another; the pin changes only once its manifest is fetched. A
   release that can't be fetched is the editor's plan error, the commit's and
