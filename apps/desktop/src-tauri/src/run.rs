@@ -15,6 +15,7 @@ use futures::future::{AbortHandle, Abortable};
 use olai_stack_runtime::KeychainProvider;
 use olai_stack_runtime::neon::NeonCli;
 use serde::{Deserialize, Serialize};
+use shell_core::Host;
 use shell_core::databricks::{self, DatabricksProfile};
 use shell_core::gateway::{HttpModels, NeonGateway};
 use shell_core::instances::{
@@ -27,7 +28,6 @@ use shell_core::neon::{
 };
 use shell_core::services::CurrentDirectory;
 use shell_core::settings::{QuitPolicy, Settings, SettingsFile};
-use shell_core::state::SharedState;
 use shell_core::toolchain::HostSystem;
 use shell_core::vars::EffectiveView;
 use tauri::ipc::Channel;
@@ -96,13 +96,17 @@ pub type SharedRunner = Result<Arc<Runner>, RunError>;
 pub type Current = Mutex<Option<CurrentEnvironment>>;
 
 pub fn runner_for(
-    store: &Result<Arc<SharedState>, shell_core::state::StateError>,
+    store: &Result<Arc<Host>, shell_core::state::StateError>,
     neon: &SharedNeon,
 ) -> SharedRunner {
     match store {
         Ok(state) => Ok(Arc::new(Runner::docker(
-            state.store(),
-            state.home(),
+            Arc::clone(state.store()),
+            state
+                .store()
+                .path()
+                .parent()
+                .unwrap_or(std::path::Path::new(".")),
             neon.clone().ok(),
         ))),
         Err(e) => Err(RunError::Other {
@@ -114,13 +118,13 @@ pub fn runner_for(
 /// The workspaces' Neon projects, or why there are none (no shared state, no Neon CLI).
 pub type SharedNeon = Result<Arc<NeonEnvironments>, RunError>;
 
-pub fn neon_for(store: &Result<Arc<SharedState>, shell_core::state::StateError>) -> SharedNeon {
+pub fn neon_for(store: &Result<Arc<Host>, shell_core::state::StateError>) -> SharedNeon {
     let state = store.as_ref().map_err(|e| RunError::Other {
         message: e.to_string(),
     })?;
     let cli = NeonCli::new()?;
     Ok(Arc::new(NeonEnvironments::new(
-        state.store(),
+        Arc::clone(state.store()),
         Arc::new(cli),
         Arc::new(KeychainProvider::new(KEYCHAIN_SERVICE)),
         project_defaults(),

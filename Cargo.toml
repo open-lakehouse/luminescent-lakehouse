@@ -148,14 +148,14 @@ shell-core = { path = "apps/desktop/crates/shell-core" }
 # 0.0.45 refuse the file afterwards.
 #
 # olai-stack-host, the environment host the runtime, state and topology serve: the
-# desktop fetches releases' distribution manifests through its deploy engine's
-# release source (docs/desktop.md, "Neon branch"), and takes the toolchain doctor,
-# the Databricks CLI's profiles, the token endpoint, the Neon binding, the instance
-# runner, the Models choice, and the service directory and proxy from it.
-olai-stack-host = { git = "https://github.com/open-lakehouse/trestle", rev = "3d280d21dcf1ed475c7c34cae706de180886ed35", version = "=0.0.2" }
-olai-stack-runtime = { git = "https://github.com/open-lakehouse/trestle", rev = "3d280d21dcf1ed475c7c34cae706de180886ed35", version = "=0.0.23", features = ["keychain", "neon"] }
-olai-stack-state = { git = "https://github.com/open-lakehouse/trestle", rev = "3d280d21dcf1ed475c7c34cae706de180886ed35", version = "=0.0.22" }
-olai-stack-topology = { git = "https://github.com/open-lakehouse/trestle", rev = "3d280d21dcf1ed475c7c34cae706de180886ed35", version = "=0.0.32", features = ["std-io", "catalog"] }
+# desktop takes the toolchain doctor, the Databricks CLI's profiles, the token
+# endpoint, the Neon binding, the instance runner, the Models choice, the service
+# directory and proxy, the editor's state, vars and planner, and the release client
+# (with this app's release as its defaults, docs/desktop.md "Neon branch") from it.
+olai-stack-host = { git = "https://github.com/open-lakehouse/trestle", rev = "59f1b0d87f19b924132dd33b682b236316aa9d6d", version = "=0.0.2" }
+olai-stack-runtime = { git = "https://github.com/open-lakehouse/trestle", rev = "59f1b0d87f19b924132dd33b682b236316aa9d6d", version = "=0.0.23", features = ["keychain", "neon"] }
+olai-stack-state = { git = "https://github.com/open-lakehouse/trestle", rev = "59f1b0d87f19b924132dd33b682b236316aa9d6d", version = "=0.0.22" }
+olai-stack-topology = { git = "https://github.com/open-lakehouse/trestle", rev = "59f1b0d87f19b924132dd33b682b236316aa9d6d", version = "=0.0.32", features = ["std-io", "catalog"] }
 
 # hydrofoil's DataFusion query engine (Unity Catalog + Delta), embedded in the host
 # for the Query app (docs/desktop.md, "Query"). Unpublished: pinned by rev, a full

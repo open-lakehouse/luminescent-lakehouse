@@ -6,7 +6,8 @@
 //! The app adds only its own revision type: a choice that commits answers with the
 //! revision's [`RevisionInfo`], as the editor's other commits do.
 
-use olai_stack_host::models::{self as host, Error};
+use olai_stack_host::Host;
+use olai_stack_host::models as host_models;
 pub use olai_stack_host::models::{
     AgentConnect, MLFLOW, MLFLOW_MODELS_KNOB, ModelsChoice, ModelsInfo, NEON_SEEDED_MODELS,
     OMNIGENT, UPSTREAM_KNOB, UpstreamKnob, model_ids,
@@ -14,9 +15,9 @@ pub use olai_stack_host::models::{
 use olai_stack_state::EnvironmentId;
 use serde::Serialize;
 
-use crate::state::{RevisionInfo, SharedState, StateError, revision_info};
+use crate::state::{RevisionInfo, StateError};
 
-/// What [`SharedState::set_models`] did.
+/// What [`set_models`] did.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
@@ -31,94 +32,88 @@ pub struct ModelsApplied {
 
 type Result<T> = std::result::Result<T, StateError>;
 
-impl From<Error> for StateError {
-    fn from(e: Error) -> Self {
-        match e {
-            Error::State(e) => e.into(),
-            Error::Invalid(message) => StateError::Invalid { message },
-        }
-    }
+/// Environment `id`'s Models.
+pub fn models(host: &Host, id: &str) -> Result<ModelsInfo> {
+    Ok(host_models::info(host.store(), id)?)
 }
 
-impl SharedState {
-    /// Environment `id`'s Models.
-    pub fn models(&self, id: &str) -> Result<ModelsInfo> {
-        Ok(host::info(&self.store(), id)?)
-    }
+/// The model ids environment `id` asks the Neon AI Gateway for.
+pub fn neon_seeded_models(host: &Host, id: &str) -> Result<Vec<String>> {
+    Ok(host_models::neon_seeded_models(host.store(), id)?)
+}
 
-    /// The model ids environment `id` asks the Neon AI Gateway for.
-    pub fn neon_seeded_models(&self, id: &str) -> Result<Vec<String>> {
-        Ok(host::neon_seeded_models(&self.store(), id)?)
-    }
-
-    /// Choose environment `id`'s Models, and commit the draft when the `upstream` knob is all
-    /// it changes from the head. The Neon AI Gateway needs `on_branch`: the environment has a
-    /// Neon branch (its target, or an instance bound to one).
-    pub fn set_models(
-        &self,
-        id: &str,
-        choice: &ModelsChoice,
-        on_branch: bool,
-    ) -> Result<ModelsApplied> {
-        let store = self.store();
-        let applied = host::set(&store, id, choice, on_branch)?;
-        let committed = match applied.committed {
-            Some(n) => Some(revision_info(
-                &store.revision(&EnvironmentId(id.to_owned()), n)?,
-            )),
-            None => None,
-        };
-        Ok(ModelsApplied {
-            committed,
-            needs_commit: applied.needs_commit,
-        })
-    }
+/// Choose environment `id`'s Models, and commit the draft when the `upstream` knob is all it
+/// changes from the head. The Neon AI Gateway needs `on_branch`: the environment has a Neon
+/// branch (its target, or an instance bound to one).
+pub fn set_models(
+    host: &Host,
+    id: &str,
+    choice: &ModelsChoice,
+    on_branch: bool,
+) -> Result<ModelsApplied> {
+    let applied = host_models::set(host.store(), id, choice, on_branch)?;
+    let committed = match applied.committed {
+        Some(n) => Some(RevisionInfo::from(
+            &host.store().revision(&EnvironmentId(id.to_owned()), n)?,
+        )),
+        None => None,
+    };
+    Ok(ModelsApplied {
+        committed,
+        needs_commit: applied.needs_commit,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::Json;
+    use crate::test_support::temp_state;
 
     /// The wrapper answers with the app's revision type; the rules are olai-stack-host's,
     /// and tested there.
     #[test]
     fn a_choice_that_commits_answers_with_the_revision() {
-        let dir = tempfile::tempdir().unwrap();
-        let state = SharedState::open(Some(dir.path())).unwrap();
+        let (_dir, state, _) = temp_state();
         let ws = state.create_workspace("local", false, "dev").unwrap();
-        let env = state.workspace(&ws.id).unwrap().environments.remove(0);
+        let env = state
+            .workspace_snapshot(&ws.id)
+            .unwrap()
+            .environments
+            .remove(0);
         let mut selection: Json = env.selection.clone();
         selection.0["modules"]
             .as_array_mut()
             .unwrap()
             .push("mlflow".into());
-        state.set_selection(&env.id, selection).unwrap();
+        state
+            .set_selection_if(&env.id, selection, env.draft_version)
+            .unwrap();
         state.commit(&env.id).unwrap();
 
-        let applied = state
-            .set_models(
-                &env.id,
-                &ModelsChoice::DatabricksProfile {
-                    profile: "work".into(),
-                    host: "https://dbc-1.cloud.databricks.com/".into(),
-                },
-                false,
-            )
-            .unwrap();
+        let applied = set_models(
+            &state,
+            &env.id,
+            &ModelsChoice::DatabricksProfile {
+                profile: "work".into(),
+                host: "https://dbc-1.cloud.databricks.com/".into(),
+            },
+            false,
+        )
+        .unwrap();
         let committed = applied.committed.expect("committed");
         assert_eq!(committed.number, 2);
         assert_eq!(
             committed.message.as_deref(),
             Some("Models: Databricks profile work")
         );
-        assert!(state.models(&env.id).unwrap().chosen);
+        assert!(models(&state, &env.id).unwrap().chosen);
         assert!(matches!(
-            state.set_models(&env.id, &ModelsChoice::NeonAiGateway, false),
+            set_models(&state, &env.id, &ModelsChoice::NeonAiGateway, false),
             Err(StateError::Invalid { message }) if message.contains("Neon branch")
         ));
         assert!(matches!(
-            state.models("no-such-env"),
+            models(&state, "no-such-env"),
             Err(StateError::NotFound { .. })
         ));
     }
