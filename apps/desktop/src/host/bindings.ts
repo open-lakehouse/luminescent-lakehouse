@@ -164,6 +164,11 @@ export const commands = {
 	 */
 	serviceEmbed: (instance: string, module: string) => typedError<ServiceEmbed | null, RunError>(__TAURI_INVOKE("service_embed", { instance, module })),
 	/**
+	 *  Whether the instance's `module` UI is open in its own window: for the smoke run,
+	 *  which checks the window fallback where the host can't embed.
+	 */
+	serviceWindow: (instance: string, module: string) => __TAURI_INVOKE<boolean>("service_window", { instance, module }),
+	/**
 	 *  The smoke run's cookie probe of the instance's embedded `module` UI: with `set`,
 	 *  its page first sets `ll_smoke_probe` from script. Then the cookie names its URL
 	 *  has, and those of the same URL on another host label. Only under `--smoke`.

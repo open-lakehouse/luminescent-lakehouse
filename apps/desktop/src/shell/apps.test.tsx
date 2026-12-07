@@ -261,8 +261,13 @@ test("MLflow shows in place, hides under an overlay, pops out and comes back", a
     restoreMenu();
     await waitFor(() => expect(embeds.at(-1)).toEqual([id, "mlflow", shown]));
 
-    // Pop out: the window replaces it.
-    fireEvent.click(screen.getByRole("button", { name: "Pop out" }));
+    // Pop out: the window replaces it. The smoke run finds the button by its test
+    // id: it isn't the header's first button (MLflow's is Connect an agent).
+    const header = screen.getByTestId("service-ui-mlflow");
+    const popOut = header.querySelector<HTMLElement>('[data-testid="service-ui-window"]');
+    expect(popOut?.textContent).toContain("Pop out");
+    expect(header.querySelector("button")?.textContent).toContain("Connect an agent");
+    fireEvent.click(popOut as HTMLElement);
     await waitFor(() => expect(opened).toEqual([[id, "mlflow"]]));
     expect(embeds.at(-1)).toEqual([id, "mlflow", null]);
     expect(screen.getByText("MLflow is open in its own window.")).toBeDefined();

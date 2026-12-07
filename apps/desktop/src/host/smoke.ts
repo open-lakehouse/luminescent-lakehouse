@@ -13,6 +13,7 @@ import {
   UNITY_CATALOG,
   UNITY_CATALOG_RS,
 } from "../integrations/services";
+import { OVERLAYS as EMBED_OVERLAYS, embedBounds } from "../shell/EmbeddedServiceUi";
 import { commands, events } from "./bindings";
 import { hostQueryRunner, QueryFailedError } from "./query";
 import { mcpAppChecks } from "./smoke-mcp-app";
@@ -759,7 +760,7 @@ async function embedCookies(instance: string): Promise<string> {
   }
   if (cookies.otherLabel.includes(PROBE)) throw new Error("another host label sees the cookie");
 
-  click('[data-testid="service-ui-mlflow"] button');
+  click(MLFLOW_WINDOW_BUTTON);
   await waitForGone(instance);
   const showHere = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
     (b) => b.textContent?.trim() === "Show here",
@@ -775,6 +776,98 @@ async function embedCookies(instance: string): Promise<string> {
   }
   if (!(await probe(false)).own.includes(PROBE)) throw new Error("the cookie went with the embed");
   return "its cookie stays on its label, through Pop out and back";
+}
+
+/** dev #1's MLflow in Apps: embedded over the view's area (its cookies through Pop
+ *  out and back), or, where the host can't embed, in its own window. */
+async function mlflowInApps(instance: string): Promise<string> {
+  await openApp("MLflow");
+  if (!(await commands.serviceEmbedsSupported())) {
+    // Linux: the window only.
+    await waitForContent('[data-testid="service-ui-mlflow"]', "opens in its own window");
+    click(MLFLOW_WINDOW_BUTTON);
+    await waitForWindow(instance);
+    const embed = await commands.serviceEmbed(instance, "mlflow");
+    if (embed.status === "error" || embed.data) throw new Error("an embed exists anyway");
+    return "no embeds on this platform: it opens in its own window";
+  }
+  const area = await waitFor('[data-testid="service-embed"]');
+  const deadline = Date.now() + TIMEOUT_MS;
+  for (;;) {
+    const result = await commands.serviceEmbed(instance, "mlflow");
+    if (result.status === "error") throw new Error(JSON.stringify(result.error));
+    const embed = result.data;
+    const r = area.getBoundingClientRect();
+    const want = {
+      x: Math.round(r.left),
+      y: Math.round(r.top),
+      width: Math.round(r.width),
+      height: Math.round(r.height),
+    };
+    const placed =
+      embed &&
+      (["x", "y", "width", "height"] as const).every(
+        (k) => Math.abs(embed.bounds[k] - want[k]) <= 1,
+      );
+    if (embed && placed) {
+      const url = new URL(embed.url);
+      if (!url.hostname.endsWith(".localhost")) throw new Error(`embed at ${embed.url}`);
+      const cookies = await embedCookies(instance);
+      return `${embed.url} at ${want.width}×${want.height}+${want.x}+${want.y}; ${cookies}`;
+    }
+    if (Date.now() > deadline) {
+      throw new Error(
+        `the embed is ${JSON.stringify(embed)}, the view's area ${JSON.stringify(want)}; ${whyNoEmbed(area)}`,
+      );
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+/** What the component sees of `area`: where it would place the embed, or what
+ *  keeps it hidden (an overlay over it, a modal's aria-hidden, a hidden page). */
+function whyNoEmbed(area: Element): string {
+  if (!(area instanceof HTMLElement)) return "the area is gone";
+  const bounds = embedBounds(area);
+  if (bounds) return `it would place it at ${JSON.stringify(bounds)}`;
+  if (document.hidden) return "the page is hidden";
+  const hidden = area.closest('[aria-hidden="true"],[inert]');
+  if (hidden) return `hidden under ${describe(hidden)}`;
+  const over = [...document.querySelectorAll(EMBED_OVERLAYS)]
+    .filter((o) => !area.contains(o))
+    .map(describe);
+  return `covered by ${over.join(", ") || "nothing it lists"}`;
+}
+
+const describe = (el: Element) =>
+  `<${el.tagName.toLowerCase()} role=${el.getAttribute("role")}> "${(el.textContent ?? "").trim().slice(0, 80)}"`;
+
+/** MLflow's Pop out (Open window where it can't embed): not the header's first
+ *  button, which is Connect an agent. */
+const MLFLOW_WINDOW_BUTTON = '[data-testid="service-ui-mlflow"] [data-testid="service-ui-window"]';
+
+/** Until the instance's MLflow window is open, or the button reports an error. */
+async function waitForWindow(instance: string) {
+  const deadline = Date.now() + TIMEOUT_MS;
+  for (;;) {
+    const alert = document.querySelector('[data-testid="service-ui-mlflow"] [role="alert"]');
+    if (alert) throw new Error(`Open window: ${alert.textContent}`);
+    if (await commands.serviceWindow(instance, "mlflow")) return;
+    if (Date.now() > deadline) throw new Error("Open window opened no window");
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+/** Close what a failed check may leave open over the editor (a dialog, Apps), so
+ *  the checks after it start from the editor. */
+async function backToEditor() {
+  const deadline = Date.now() + TIMEOUT_MS;
+  while (document.querySelector('[role="dialog"],[role="alertdialog"]')) {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    if (Date.now() > deadline) throw new Error("a dialog doesn't close");
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  showEditor();
 }
 
 /** Until the instance's MLflow embed is closed (popped out). */
@@ -886,50 +979,10 @@ const dockerStartChecks: [string, () => Promise<unknown>][] = [
       if (!window.__LL_SMOKE_UIS__) return "skipped (LUMINESCENT_SMOKE_UIS unset)";
       const current = (await commands.runCurrent()).current;
       if (!current) throw new Error("no current instance");
-      await openApp("MLflow");
-      if (!(await commands.serviceEmbedsSupported())) {
-        // Linux: the window only.
-        await waitForContent('[data-testid="service-ui-mlflow"]', "opens in its own window");
-        click('[data-testid="service-ui-mlflow"] button');
-        await new Promise((r) => setTimeout(r, 500));
-        const alert = document.querySelector('[data-testid="service-ui-mlflow"] [role="alert"]');
-        if (alert) throw new Error(`Open window: ${alert.textContent}`);
-        const embed = await commands.serviceEmbed(current.instanceId, "mlflow");
-        if (embed.status === "error" || embed.data) throw new Error("an embed exists anyway");
-        showEditor();
-        return "no embeds on this platform: it opens in its own window";
-      }
-      const area = await waitFor('[data-testid="service-embed"]');
-      const deadline = Date.now() + TIMEOUT_MS;
-      for (;;) {
-        const result = await commands.serviceEmbed(current.instanceId, "mlflow");
-        if (result.status === "error") throw new Error(JSON.stringify(result.error));
-        const embed = result.data;
-        const r = area.getBoundingClientRect();
-        const want = {
-          x: Math.round(r.left),
-          y: Math.round(r.top),
-          width: Math.round(r.width),
-          height: Math.round(r.height),
-        };
-        const placed =
-          embed &&
-          (["x", "y", "width", "height"] as const).every(
-            (k) => Math.abs(embed.bounds[k] - want[k]) <= 1,
-          );
-        if (embed && placed) {
-          const url = new URL(embed.url);
-          if (!url.hostname.endsWith(".localhost")) throw new Error(`embed at ${embed.url}`);
-          const cookies = await embedCookies(current.instanceId);
-          showEditor();
-          return `${embed.url} at ${want.width}×${want.height}+${want.x}+${want.y}; ${cookies}`;
-        }
-        if (Date.now() > deadline) {
-          throw new Error(
-            `the embed is ${JSON.stringify(embed)}, the view's area ${JSON.stringify(want)}`,
-          );
-        }
-        await new Promise((r) => setTimeout(r, 100));
+      try {
+        return await mlflowInApps(current.instanceId);
+      } finally {
+        await backToEditor();
       }
     },
   ],

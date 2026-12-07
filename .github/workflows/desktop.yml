@@ -217,7 +217,11 @@ jobs:
         working-directory: apps/desktop
         run: bunx playwright install webkit
 
-      # The bundle itself, in the real WKWebView: IPC, CSP, the proxy.
+      # The bundle itself, in the real WKWebView: IPC, CSP, the proxy. Not the
+      # Docker smoke, so not its service UI checks (LUMINESCENT_SMOKE_UIS): they need
+      # a running instance, and GitHub's macOS runners can't run Docker. The embed
+      # (macOS's path; Linux has only the window, which the linux job checks) is
+      # checked by running that smoke locally (docs/desktop.md).
       - name: Smoke test and e2e
         run: just desktop-e2e "target/release/bundle/macos/Luminescent Lakehouse.app/Contents/MacOS/luminescent-desktop"
 

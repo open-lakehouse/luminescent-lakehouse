@@ -487,8 +487,10 @@ through its tab's header, in two launches of the app on one throwaway state:
    `LUMINESCENT_SMOKE_LINEAGE=1`, revision 2 adds headwaters, and the Lineage
    app reads a dataset posted to it at `<gateway>/lineage/`. With
    `LUMINESCENT_SMOKE_UIS=1`, revision 1 adds MLflow, and its child webview
-   must sit on the instance's host label over the Apps view's area. The app
-   exits with both running.
+   must sit on the instance's host label over the Apps view's area (on Linux,
+   Open window must open its window instead). This runs in CI on Linux only:
+   GitHub's macOS runners can't run Docker, so the embed is checked by running
+   the Docker smoke locally on macOS. The app exits with both running.
 2. Between the launches, the script checks that #2's `db` container has the env
    trestle rendered and its password secret (`docker exec … env`).
 3. **resume**: the relaunch adopts both revisions (reconcile) and makes #2
@@ -1471,7 +1473,8 @@ Measured on macOS (WKWebView) with the scaffold and a throwaway app:
   the window's `gtk::Box` (wry places one only inside a `gtk::Fixed`), so CI's
   run found MLflow's at 0,0 and 1280×410, beside the main webview, instead of
   over the tab. Linux opens the UIs in their own windows, and the smoke checks
-  that instead. A native view paints over the DOM, so the component hides it
+  that instead: Open window opens one (`service_window`). The embed stays the
+  default wherever tauri can place it; the window is the fallback. A native view paints over the DOM, so the component hides it
   under modals and menus rather than relying on stacking.
 - **CI build time**: the macOS job runs on pushes to `main` only (pull
   requests and the merge queue run Linux), and prints how long `tauri build`
