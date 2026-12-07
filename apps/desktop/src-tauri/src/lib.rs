@@ -149,6 +149,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             run::service_embeds_supported,
             run::embed_service_ui,
             run::service_embed,
+            run::service_window,
             run::smoke_embed_cookies,
             run::instance_logs,
             run::instance_logs_stop,

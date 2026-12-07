@@ -23,7 +23,7 @@ import { message } from "./WorkspaceBar";
 /** What pops over the page and must not be painted over: menus, lists and
  *  dialogs. Tooltips and toasts are left out, so hovering or a notification
  *  doesn't blank the page. */
-const OVERLAYS =
+export const OVERLAYS =
   '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[data-radix-popper-content-wrapper]';
 
 type Area = Pick<DOMRect, "left" | "top" | "width" | "height">;
@@ -166,6 +166,7 @@ export function EmbeddedServiceUi({
           variant="outline"
           className={`${ui.moduleId === "mlflow" ? "" : "ml-auto "}h-6 shrink-0 gap-1 px-2 text-xs`}
           onClick={popOut}
+          data-testid="service-ui-window"
         >
           {out ? <AppWindow className="h-3.5 w-3.5" /> : <ExternalLink className="h-3.5 w-3.5" />}
           {embeds === false ? "Open window" : out ? "Focus window" : "Pop out"}

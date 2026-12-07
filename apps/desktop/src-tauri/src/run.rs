@@ -575,6 +575,14 @@ pub fn service_embed(
     }))
 }
 
+/// Whether the instance's `module` UI is open in its own window: for the smoke run,
+/// which checks the window fallback where the host can't embed.
+#[tauri::command]
+#[specta::specta]
+pub fn service_window(app: AppHandle, instance: String, module: String) -> bool {
+    is_open(&app, &window_label(&instance, &module))
+}
+
 /// The cookies an embedded UI's page holds, by name: on its own host label, and
 /// on another label at the same port (which must see none of them).
 #[derive(Clone, Debug, Serialize, specta::Type)]
