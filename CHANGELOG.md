@@ -12,6 +12,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.11](https://github.com/open-lakehouse/luminescent-lakehouse/compare/v0.0.10...v0.0.11) - 2026-12-07
+
+### Added
+
+- *(desktop)* editor state, vars, releases and planner from olai-stack-host ([#361](https://github.com/open-lakehouse/luminescent-lakehouse/pull/361))
+- *(desktop)* service directory and proxy from olai-stack-host ([#358](https://github.com/open-lakehouse/luminescent-lakehouse/pull/358))
+- *(desktop)* Models choice from olai-stack-host ([#356](https://github.com/open-lakehouse/luminescent-lakehouse/pull/356))
+- *(workgraph-neon)* authorize with the branch's authz ([#351](https://github.com/open-lakehouse/luminescent-lakehouse/pull/351))
+- *(authz-neon)* the Factory namespace and its policies ([#349](https://github.com/open-lakehouse/luminescent-lakehouse/pull/349))
+- *(desktop)* instance runner from olai-stack-host ([#344](https://github.com/open-lakehouse/luminescent-lakehouse/pull/344))
+
+### Changed
+
+- *(desktop)* give the host the app's web origin ([#363](https://github.com/open-lakehouse/luminescent-lakehouse/pull/363))
+- *(desktop)* [**breaking**] the desktop on olai-stack-host's Host API ([#362](https://github.com/open-lakehouse/luminescent-lakehouse/pull/362))
+
+### Fixed
+
+- *(desktop)* press Pop out in the MLflow smoke and check the window fallback ([#360](https://github.com/open-lakehouse/luminescent-lakehouse/pull/360))
+- route the Neon addons' tracing through console ([#357](https://github.com/open-lakehouse/luminescent-lakehouse/pull/357))
+
 ## [0.0.10](https://github.com/open-lakehouse/luminescent-lakehouse/compare/v0.0.9...v0.0.10) - 2026-12-06
 
 ### Added
