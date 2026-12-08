@@ -20,7 +20,7 @@ schema = 1
 functions = ["headwaters", "authz", "workgraph", "unitycatalog"]
 
 [release]
-version = "0.0.10"
+version = "0.0.11"
 repository = "open-lakehouse/luminescent-lakehouse"
 
 [neon]
