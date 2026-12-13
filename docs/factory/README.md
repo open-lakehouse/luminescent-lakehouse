@@ -82,6 +82,38 @@ execution registry (repos, environments, profiles) from `--registry`;
 [`registry.example.yaml`](../../crates/factory-core/registry.example.yaml) is
 an example.
 
+## A personal branch
+
+SQLite is for throwaway work. For plans you keep, use a Neon branch of your own:
+`dev/<name>`, a child of `staging` in this repository's Neon project. Only its
+`workgraph` database is used. factory-server and its `/mcp` still run on your
+laptop, and nothing is ever deployed to the branch (`deploy.toml` has no rule
+for `dev/*`).
+
+```bash
+eval "$(just factory-branch <name>)"     # create dev/<name> if it's missing, migrate it, export the env
+cargo run -p factory-server -- --db "$FACTORY_DB" --registry <your registry.yaml>
+just factory-branch <name> --reset       # empty the work graph
+```
+
+(`just factory-server db="$FACTORY_DB"` works too, but its `--seed demo` adds
+the demo plan to an empty graph.)
+
+The recipe migrates the `workgraph` database over the branch's direct
+connection string, since the migrator holds a session advisory lock. Then it
+prints three exports. `FACTORY_DB` is the pooled URL, for the store.
+`FACTORY_WATCH=notify` and `FACTORY_WATCH_DB`, the direct URL, let the server
+see other servers' writes: a `LISTEN` through the pooler never delivers, so
+`--watch notify` refuses one
+([execution.md](execution.md#watching-across-processes), the
+[server's README](../../crates/factory-server/README.md#watching-other-servers-writes)).
+
+A new branch starts with a copy of staging's graph. `--reset` drops and
+recreates `dev/<name>`'s `workgraph` database, then migrates it again, so the
+graph is empty. `authz`, the other databases, `staging` and production are
+never touched. Plans never move between stores, so a plan you start in SQLite
+stays there.
+
 ## The control room
 
 ```bash
