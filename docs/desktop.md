@@ -518,6 +518,16 @@ On 2026-11-22 (runtime 0.0.15) the 25 variables of such an instance matched in
 value, secrecy, layer and shadowed layers. The CLI registers no `databricks-profile`
 source, so use an instance without a profile for this check.
 
+`LUMINESCENT_SMOKE_UIS=1 just desktop-smoke` checks the service UIs' webviews
+without an instance: smoke-echo serves a probe page on a plain-http host label
+of its own (`http://ll-smoke-probe.localhost:<port>/probe`, as a gateway serves
+MLflow), which the host embeds (`smoke_embed_probe`, the same code path as
+`embed_service_ui`) over an area of the page. Its page must finish loading
+(`service_embed`'s `loaded`) and its script run (it asks smoke-echo's
+`/probe-seen`), so a blank embed fails. A release bundle without its App
+Transport Security exception (below) fails it. The macOS CI job runs it on the
+bundle it builds.
+
 `LUMINESCENT_SMOKE_DOCKER=1 just desktop-smoke` also runs `local/dev` on Docker
 through its tab's header, in two launches of the app on one throwaway state:
 
@@ -527,10 +537,11 @@ through its tab's header, in two launches of the app on one throwaway state:
    `LUMINESCENT_SMOKE_LINEAGE=1`, revision 2 adds headwaters, and the Lineage
    app reads a dataset posted to it at `<gateway>/lineage/`. With
    `LUMINESCENT_SMOKE_UIS=1`, revision 1 adds MLflow, and its child webview
-   must sit on the instance's host label over the Apps view's area (on Linux,
-   Open window must open its window instead). This runs in CI on Linux only:
-   GitHub's macOS runners can't run Docker, so the embed is checked by running
-   the Docker smoke locally on macOS. The app exits with both running.
+   must sit on the instance's host label over the Apps view's area, its page
+   loaded (on Linux, Open window must open its window instead). This runs in CI
+   on Linux only: GitHub's macOS runners can't run Docker (no nested
+   virtualization for a VM), so MLflow's embed is checked by running the Docker
+   smoke locally on macOS. The app exits with both running.
 2. Between the launches, the script checks that #2's `db` container has the env
    trestle rendered and its password secret (`docker exec … env`).
 3. **resume**: the relaunch adopts both revisions (reconcile) and makes #2
@@ -703,7 +714,13 @@ window of its own:
 `http://local-dev-r1.localhost:9080/mlflow/` (the label is trestle's
 `<workspace>-<env>-r<revision>`). Cookies ignore ports, so the label is what
 keeps two instances' sessions apart. Envoy's shared listener routes on the path
-for any host, and `*.localhost` resolves to the loopback address. A window is
+for any host, and `*.localhost` resolves to the loopback address. On macOS, App
+Transport Security lets plain http reach `localhost` but not `<label>.localhost`
+(a qualified name; `NSAllowsLocalNetworking` doesn't cover it either), so the
+bundle's `src-tauri/Info.plist` (merged by Tauri) excepts `localhost` and its
+subdomains (`NSExceptionDomains`), and nothing else. Without it WebKit refuses
+the load (`NSURLErrorDomain -1022`) and shows a blank page (#365). An unbundled
+binary (`cargo run`, the debug smoke) has no ATS. A window is
 a page of the service, not of the app: a remote origin, which Tauri grants IPC
 access only when a capability lists its URL under `remote`, and none does.
 Omnigent runs single-user locally, which trusts only a loopback `Origin` for

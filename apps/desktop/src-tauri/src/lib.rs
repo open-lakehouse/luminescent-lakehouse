@@ -40,7 +40,9 @@ const SMOKE_UC_VAR: &str = "LUMINESCENT_SMOKE_UC";
 /// With `1`, the Docker smoke's second revision adds headwaters and checks the
 /// Lineage view against it.
 const SMOKE_LINEAGE_VAR: &str = "LUMINESCENT_SMOKE_LINEAGE";
-/// `1`: the Docker smoke adds MLflow to dev and checks its embed in dev's tab.
+/// `1`: the smoke checks the service UIs' webviews. Every run embeds a probe page
+/// (`LUMINESCENT_SMOKE_PROBE`, `instances::smoke_embed_probe`) and checks it loaded where
+/// its area is; the Docker smoke also adds MLflow to dev and checks its embed in dev's tab.
 const SMOKE_UIS_VAR: &str = "LUMINESCENT_SMOKE_UIS";
 /// Binds services to fixed URLs, for development and the smoke test, ahead of what the
 /// current environment binds: `key=url[,key=url…]` (`StaticDirectory::parse`).
@@ -74,6 +76,8 @@ pub struct AppState {
     started: instances::Started,
     /// The service UIs open, in windows or embedded.
     windows: instances::ServiceWindows,
+    /// The pages they were asked to load, and whether each finished loading.
+    pages: instances::Pages,
     /// The query engines of the instances queried, and the queries running (none
     /// without the `query` feature).
     query: query::QueryHost,
@@ -171,6 +175,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             instances::service_embed,
             instances::service_window,
             instances::smoke_embed_cookies,
+            instances::smoke_embed_probe,
             workgraph_agents::agents_get,
             workgraph_agents::agents_enable,
             workgraph_agents::agents_disable,
@@ -265,6 +270,7 @@ pub fn run() {
             reconciled: Default::default(),
             started: Default::default(),
             windows: Default::default(),
+            pages: Default::default(),
             query: Default::default(),
             agent: Default::default(),
             inflight: Default::default(),

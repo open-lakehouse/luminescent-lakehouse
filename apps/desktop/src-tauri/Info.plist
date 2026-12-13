@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Merged into the macOS bundle's Info.plist by Tauri (it reads the Info.plist next to
+  tauri.conf.json). App Transport Security: a running instance's gateway serves each
+  service UI on plain http at its own host label, http://<label>.localhost:<port>/
+  (MLflow, Jaeger, marimo, Omnigent; docs/desktop.md), and default ATS lets plain http
+  reach only IP addresses, unqualified names (`localhost`) and `.local`, so WebKit
+  refuses those loads and the embed or window stays white (#365). The exception is
+  `localhost` and its subdomains only: NSAllowsLocalNetworking doesn't cover
+  `<label>.localhost` (macOS 26), and nothing else may load over plain http.
+-->
+<plist version="1.0">
+<dict>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSExceptionDomains</key>
+		<dict>
+			<key>localhost</key>
+			<dict>
+				<key>NSIncludesSubdomains</key>
+				<true/>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+			</dict>
+		</dict>
+	</dict>
+</dict>
+</plist>

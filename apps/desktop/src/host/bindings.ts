@@ -239,6 +239,13 @@ export const commands = {
 	 */
 	smokeEmbedCookies: (instance: string, module: string, set: boolean) => typedError<EmbedCookies, HostError>(__TAURI_INVOKE("smoke_embed_cookies", { instance, module, set })),
 	/**
+	 *  The smoke run's probe embed: like [`embed_service_ui`], through the same code
+	 *  path, but of the page `LUMINESCENT_SMOKE_PROBE` names, so the embed's placement and
+	 *  load (App Transport Security on a plain-http `.localhost` host label) are checked
+	 *  without a running instance. `close` removes it. Only under `--smoke`.
+	 */
+	smokeEmbedProbe: (bounds: EmbedBounds | null, close: boolean) => typedError<null, HostError>(__TAURI_INVOKE("smoke_embed_probe", { bounds, close })),
+	/**
 	 *  The environment's egress routes and work-graph agents, with the roles its branch's
 	 *  function grants.
 	 */
@@ -1719,10 +1726,14 @@ export type SendAck = {
 	observed: boolean,
 };
 
-/**  An embedded service UI as the host placed it: what it loaded, and where. */
+/**
+ *  An embedded service UI as the host placed it: what it loaded, where, and whether
+ *  its page finished loading (a page WebKit refuses never does: the embed is blank).
+ */
 export type ServiceEmbed = {
 	url: string,
 	bounds: EmbedBounds,
+	loaded: boolean,
 };
 
 /**  A bound service, as a UI may see it: no URL, no credential. */

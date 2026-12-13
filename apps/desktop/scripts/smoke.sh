@@ -8,6 +8,10 @@
 # headwaters=http://localhost:9080` for a running environment), so the service
 # views are checked against real services; without it they check the unbound
 # state.
+# LUMINESCENT_SMOKE_UIS=1 checks the service UIs' webviews: without Docker, a probe page
+# smoke-echo serves on its own plain-http host label (`ll-smoke-probe.localhost`, as a
+# gateway serves MLflow), embedded over an area of the page, must load and run there
+# (App Transport Security on macOS, the embed's placement).
 #
 #   scripts/smoke.sh [binary]   default: a debug build with the bundled assets
 #
@@ -20,7 +24,7 @@
 #   2. resume: the relaunch adopts both, makes #2 current again, switches to #1 in
 #      the revision switch, and stops both.
 #   With LUMINESCENT_SMOKE_UIS=1, revision 1 adds MLflow, and its tab's embed (a child
-#   webview over the tab) is checked against the tab's area.
+#   webview over the tab) is checked against the tab's area, and that its page loaded.
 # In between, the env trestle renders is checked in a container (`docker exec … env`);
 # afterwards, that no container or network of either is left. The two projects'
 # volumes are removed before the first launch and on the way out, so each run starts
@@ -83,6 +87,7 @@ fi
 launch() {
     TRESTLE_HOME="$trestle_home" LUMINESCENT_SETTINGS_DIR="$scratch/settings" \
         LUMINESCENT_SMOKE_DOCKER="$1" LUMINESCENT_SMOKE_NEON="${SMOKE_NEON_BRANCH:-}" \
+        LUMINESCENT_SMOKE_PROBE="http://ll-smoke-probe.localhost:$port/probe" \
         LUMINESCENT_SERVICES="smoke-echo=http://127.0.0.1:$port${SMOKE_SERVICES:+,$SMOKE_SERVICES}" \
         "${run[@]}"
 }
