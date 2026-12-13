@@ -177,6 +177,7 @@ or https://neon.com/prompts/agent-setup.md.
 | `just factory-gen` | Regenerate `crates/factory-proto/src/` and `packages/factory-client/src/gen/` from the protos (buf + protoc plugins) |
 | `just factory-pack [version]` | The `factory-v<version>` release's tarballs of factory-client and factory-ui in `target/release-assets/` ([docs/factory/packages.md](docs/factory/packages.md)) |
 | `just factory-app-build` | factory-server for a Databricks App: a static `x86_64-unknown-linux-musl` zigbuild (`--profile release-app`), gzipped, failing over the Apps upload's 10 MiB file limit ([its README](crates/factory-server/README.md#running-as-a-databricks-app)) |
+| `just factory-branch <name> [--reset]` | Your `dev/<name>` Neon branch for factory-server (off staging, never deployed to): create it if it's missing, migrate its `workgraph` database, print `FACTORY_DB` (pooled) and `FACTORY_WATCH_DB` (direct) as exports; `--reset` empties the graph ([docs/factory/README.md](docs/factory/README.md#a-personal-branch)) |
 | `just factory-server [db]` / `just factory-dev` | The reference factory-server with the demo plan on `:7410`; `factory-dev` adds the control room on `localhost:4330` |
 | `just omnigent-codegen` | Regenerate `crates/omnigent-client/src/gen/` from its protos (buf + trestle) |
 | `just omnigent-contract [tag]` | omnigent-client's contract test against another Omnigent release (default: the newest), as the daily `omnigent-drift` workflow runs it |

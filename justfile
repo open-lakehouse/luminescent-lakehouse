@@ -649,6 +649,62 @@ factory-dev: _bun-install
     trap 'kill $server' EXIT
     bun run --cwd apps/factory dev
 
+# A personal Neon branch for the work graph (docs/factory/README.md, "A
+# personal branch"): `dev/<name>`, a child of staging in `neon_project`,
+# created if it's missing. Only its `workgraph` database is used. factory-server
+# and its /mcp run on the laptop, and nothing is ever deployed to it (deploy.toml
+# has no rule for it). The store is migrated over the *direct* URL (the
+# migrator holds a session advisory lock). The output is factory-server's env:
+# FACTORY_DB pooled, and FACTORY_WATCH_DB direct, since `--watch notify`
+# refuses a pooler (LISTEN through one never delivers). Only the exports go to
+# stdout, so `eval "$(just factory-branch <name>)"` sets them. The branch
+# starts with staging's graph. `--reset` drops and recreates dev/<name>'s
+# `workgraph` database, which empties it; nothing else is touched.
+#
+# create or migrate your dev/<name> Neon branch for factory-server and print its env (--reset empties the graph)
+factory-branch name *flags:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    name={{ quote(name) }}
+    project={{ quote(neon_project) }}
+    db=workgraph
+    reset=false
+    for flag in {{ flags }}; do
+        case "$flag" in
+            --reset) reset=true ;;
+            *) echo "error: unknown option '$flag' (only --reset)" >&2; exit 2 ;;
+        esac
+    done
+    if ! [[ "$name" =~ ^[a-z0-9][a-z0-9._-]*$ ]]; then
+        echo "error: '$name' isn't a branch name: lowercase letters, digits, '.', '_', '-'" >&2; exit 2
+    fi
+    branch="dev/$name"
+    neon() { bunx neon "$@" --project-id "$project"; }
+    say() { echo "→ $*" >&2; }
+    if info=$(neon branches get "$branch" -o json 2>/dev/null); then
+        if [ "$(jq -r '.default or .protected' <<<"$info")" != false ]; then
+            echo "error: $branch is the project's default or a protected branch" >&2; exit 1
+        fi
+        say "$branch exists"
+    else
+        say "creating $branch off staging"
+        neon branches create --name "$branch" --parent staging --cu 0.25-1 --suspend-timeout 300 -o json >/dev/null
+    fi
+    if $reset && neon databases list --branch "$branch" -o json | jq -e --arg db "$db" 'any(.[]; .name == $db)' >/dev/null; then
+        say "dropping $branch's $db database"
+        neon databases delete "$db" --branch "$branch" -o json >/dev/null
+    fi
+    if ! neon databases list --branch "$branch" -o json | jq -e --arg db "$db" 'any(.[]; .name == $db)' >/dev/null; then
+        say "creating the $db database"
+        neon databases create --name "$db" --owner-name neondb_owner --branch "$branch" -o json >/dev/null
+    fi
+    direct=$(neon connection-string "$branch" --database-name "$db" --role-name neondb_owner)
+    pooled=$(neon connection-string "$branch" --database-name "$db" --role-name neondb_owner --pooled)
+    say "migrating $branch's $db database"
+    FACTORY_DB="$direct" cargo run -q -p luminescent-migrate --bin luminescent -- migrate-service factory >&2
+    printf 'export FACTORY_DB=%q\nexport FACTORY_WATCH=notify\nexport FACTORY_WATCH_DB=%q\n' "$pooled" "$direct"
+    say "factory-server's flags instead: --db <FACTORY_DB> --watch notify --watch-db <FACTORY_WATCH_DB>"
+
 # build the control room and serve it from the reference factory-server on http://127.0.0.1:7410
 factory-serve-app db="memory": _bun-install
     bun run --cwd apps/factory build
