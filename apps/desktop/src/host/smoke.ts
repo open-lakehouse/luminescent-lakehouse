@@ -803,7 +803,23 @@ async function mlflowInApps(instance: string): Promise<string> {
   // It follows the area: the window resized, and the sidebar hidden and back. Pop out
   // and back (the cookie checks) mounted a new area: find it by its test id.
   const follows = await followsArea(instance, "mlflow", '[data-testid="service-embed"]');
-  return `${embed.url} at ${b.width}×${b.height}+${b.x}+${b.y}, loaded; ${follows}; ${cookies}`;
+  const closed = await closingTheWindowRestores(instance);
+  return `${embed.url} at ${b.width}×${b.height}+${b.x}+${b.y}, loaded; ${follows}; ${cookies}; ${closed}`;
+}
+
+/** Pop out, then close the window as its close button does: the pane shows MLflow in
+ *  place again, loaded over its area (#369). */
+async function closingTheWindowRestores(instance: string): Promise<string> {
+  click(MLFLOW_WINDOW_BUTTON);
+  await waitForWindow(instance);
+  await waitForContent('[data-testid="service-ui-mlflow"]', "is open in its own window");
+  const closed = await commands.smokeCloseServiceWindow(instance, "mlflow");
+  if (closed.status === "error") throw new Error(JSON.stringify(closed.error));
+  const area = await waitFor('[data-testid="service-embed"]');
+  await waitEmbedOver(instance, "mlflow", area, () => whyNoEmbed(area));
+  const button = document.querySelector(MLFLOW_WINDOW_BUTTON)?.textContent ?? "";
+  if (!button.includes("Pop out")) throw new Error(`the header's button reads "${button}"`);
+  return "closing its window puts it back in place";
 }
 
 /** The main window's size the smoke resizes to, and back (tauri builds it at 1280×820). */

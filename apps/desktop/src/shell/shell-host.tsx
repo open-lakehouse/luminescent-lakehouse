@@ -214,6 +214,11 @@ export interface RunHost {
   /** Show one of them inside the main window over `bounds` (the tab's area, in CSS
    *  pixels), or hide it (`null`); its window, if open, closes. */
   embedServiceUi(instance: string, module: string, bounds: EmbedBounds | null): Promise<void>;
+  /** Whether one of them is open in its own window (the user can close it). */
+  serviceWindowOpen(instance: string, module: string): Promise<boolean>;
+  /** One of their windows closed: by hand, for its embed, or as its instance stopped.
+   *  Returns an unsubscribe. */
+  onServiceWindowClosed(listener: (instance: string, module: string) => void): () => void;
   /** A container of any instance changed (Docker's events). Returns an unsubscribe. */
   subscribe(onChange: (change: InstanceChange) => void): () => void;
   /** What the launch's reconcile found; `null` until it ran. */

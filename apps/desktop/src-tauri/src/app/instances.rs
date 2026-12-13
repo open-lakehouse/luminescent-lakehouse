@@ -19,7 +19,8 @@ use shell_core::instances::{Runner, ServiceUi};
 use shell_core::settings::{QuitPolicy, Settings, SettingsFile};
 use tauri::webview::{PageLoadEvent, PageLoadPayload, WebviewBuilder};
 use tauri::{
-    AppHandle, LogicalPosition, LogicalSize, Manager, Rect, State, WebviewUrl, WebviewWindowBuilder,
+    AppHandle, LogicalPosition, LogicalSize, Manager, Rect, State, WebviewUrl,
+    WebviewWindowBuilder, WindowEvent,
 };
 use tauri_specta::Event;
 
@@ -35,6 +36,15 @@ const EVENTS_RETRY: Duration = Duration::from_secs(5);
 #[serde(rename_all = "camelCase")]
 pub struct InstanceChanged {
     pub change: InstanceChange,
+}
+
+/// An instance's service UI window closed: by hand, for its embed (Show here), or as
+/// the instance stopped. The UI's pane shows it in place again.
+#[derive(Clone, Debug, Serialize, specta::Type, Event)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceWindowClosed {
+    pub instance: String,
+    pub module: String,
 }
 
 /// The launch's reconcile finished ([`reconciled`] has its report).
@@ -268,12 +278,35 @@ pub fn open_service_window(
     };
     let url = ui.url.parse().map_err(other)?;
     requested(&state, &label, &url);
-    WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(url))
+    let window = WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(url))
         .on_page_load(|window, payload| track_load(window.app_handle(), window.label(), &payload))
         .title(title)
         .inner_size(1280.0, 860.0)
         .build()
         .map_err(other)?;
+    // However it closes, forget it and tell the UI, whose pane would otherwise still
+    // say it's open in its own window (#369).
+    let closed = ServiceWindowClosed {
+        instance: instance.clone(),
+        module,
+    };
+    let (handle, window_label) = (app.clone(), label.clone());
+    window.on_window_event(move |event| {
+        if matches!(event, WindowEvent::Destroyed) {
+            let state = handle.state::<AppState>();
+            state
+                .windows
+                .lock()
+                .expect("windows lock")
+                .remove(&window_label);
+            state
+                .pages
+                .lock()
+                .expect("pages lock")
+                .remove(&window_label);
+            let _ = closed.clone().emit(&handle);
+        }
+    });
     state
         .windows
         .lock()
@@ -543,6 +576,29 @@ pub fn service_embed(
         frame: frame(rect, PageOrigin::default()),
         main_frame: frame(main_rect, PageOrigin::default()),
     }))
+}
+
+/// Close the instance's `module` window, as its close button does. Only under
+/// `--smoke`.
+#[tauri::command]
+#[specta::specta]
+pub fn smoke_close_service_window(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    instance: String,
+    module: String,
+) -> Result<(), RunError> {
+    if !state.smoke {
+        return Err(RunError::Other {
+            message: "not running with --smoke".into(),
+        });
+    }
+    let window = app
+        .get_webview_window(&window_label(&instance, &module))
+        .ok_or_else(|| RunError::Other {
+            message: format!("no {module} window"),
+        })?;
+    window.close().map_err(other)
 }
 
 /// Resize the main window to `width`×`height` logical pixels, so the smoke checks that

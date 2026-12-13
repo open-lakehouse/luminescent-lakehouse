@@ -6,8 +6,9 @@
 // native view paints above the whole document, so it follows the area every frame
 // and hides whenever the area is covered: a modal is open (the ⌘K palette, a
 // dialog), or a menu or list pops over it. Pop out moves the UI to its own window;
-// Show here brings it back. Which UIs are popped out outlives the component, so a
-// remount (another tab, and back) leaves the window alone. Where the host can't
+// Show here, or closing the window, brings it back. Which UIs are popped out outlives
+// the component, so a remount (another tab, and back) leaves the window alone, unless
+// it was closed meanwhile. Where the host can't
 // embed (Linux: tauri can't place a child webview in a GTK window), it offers the
 // window only. MLflow's header offers "Connect an agent" (ConnectAgent.tsx): the
 // snippets that point Claude Code or Codex at the instance's AI Gateway.
@@ -130,6 +131,25 @@ export function EmbeddedServiceUi({
     staleTime: Number.POSITIVE_INFINITY,
   }).data;
   const popped = useSyncExternalStore(subscribePopped, () => poppedOut.has(key));
+  // Closing the window brings the UI back here.
+  useEffect(
+    () => shell.run.onServiceWindowClosed((i, m) => setPoppedOut(`${i}/${m}`, false)),
+    [shell],
+  );
+  // A window closed while this wasn't mounted (another tab) said so to no one: ask.
+  useEffect(() => {
+    if (!embeds || !poppedOut.has(key)) return;
+    let live = true;
+    shell.run
+      .serviceWindowOpen(instance, ui.moduleId)
+      .then((open) => {
+        if (live && !open) setPoppedOut(key, false);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [shell, embeds, key, instance, ui.moduleId]);
   // In a window: popped out, or the only place it can show.
   const out = popped || embeds === false;
   const [error, setError] = useState<string | null>(null);

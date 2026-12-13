@@ -86,6 +86,8 @@ export interface FakeShellHost extends ShellHost {
   vars: FakeVars;
   /** The work-graph agents behind `workgraphAgents`. */
   workgraphAgents: FakeWorkgraphAgents;
+  /** Close an instance's service window, as its close button does. */
+  closeServiceWindow(instance: string, module: string): void;
 }
 
 export function createFakeShellHost(
@@ -148,8 +150,16 @@ export function createFakeShellHost(
   };
   const opened: string[] = [];
   const vars = createFakeVars(state);
+  // The service windows open, by `<instance>/<module>`, as src-tauri keeps them.
+  const windows = new Set<string>();
+  const windowListeners = new Set<(instance: string, module: string) => void>();
+  const closeWindow = (instance: string, module: string) => {
+    if (!windows.delete(`${instance}/${module}`)) return;
+    for (const listener of [...windowListeners]) listener(instance, module);
+  };
   return {
     state,
+    closeServiceWindow: closeWindow,
     agent: options.agent ?? createFakeAgent(),
     opened,
     openExternal: async (url) => {
@@ -217,10 +227,23 @@ export function createFakeShellHost(
       logs: (instance, { follow }, onMessage) => state.runLogs(instance, follow, onMessage),
       serviceUis: async (instance) => options.serviceUis?.(instance) ?? [],
       connectAgent: async (instance) => options.connectAgent?.(instance) ?? null,
-      openServiceWindow: async (instance, module) => options.onOpenWindow?.(instance, module),
+      openServiceWindow: async (instance, module) => {
+        windows.add(`${instance}/${module}`);
+        options.onOpenWindow?.(instance, module);
+      },
       embedsSupported: async () => options.embeds ?? true,
-      embedServiceUi: async (instance, module, bounds) =>
-        options.onEmbed?.(instance, module, bounds),
+      embedServiceUi: async (instance, module, bounds) => {
+        // A UI shows in one place at a time: embedding it closes its window.
+        if (bounds) closeWindow(instance, module);
+        options.onEmbed?.(instance, module, bounds);
+      },
+      serviceWindowOpen: async (instance, module) => windows.has(`${instance}/${module}`),
+      onServiceWindowClosed: (listener) => {
+        windowListeners.add(listener);
+        return () => {
+          windowListeners.delete(listener);
+        };
+      },
       reconciled: async () => options.reconciled ?? null,
       onReconciled: () => () => {},
       settings: async () => settings,

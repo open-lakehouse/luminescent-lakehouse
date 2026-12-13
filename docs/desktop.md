@@ -745,7 +745,8 @@ outside it `aria-hidden`, which covers the ⌘K palette and dialogs) or a menu o
 list over its area. Tooltips and toasts don't hide it (a hover shouldn't blank
 the page), so one over the page isn't seen. Keys go to the focused webview: with
 the page focused, ⌘K is the page's. **Pop out** moves the UI to a window of its
-own (`open_service_window`) and **Show here** brings it back. A UI shows in one
+own (`open_service_window`), and **Show here**, or closing the window, brings
+it back (`service-window-closed`; a pane mounted later asks `service_window`). A UI shows in one
 place at a time, so either one closes the other, and which UIs are popped out
 outlives a remount. On Linux it doesn't embed: there tauri packs a child webview
 into the window's `gtk::Box` next to the main one, where it can be neither placed

@@ -251,6 +251,11 @@ export const commands = {
 	 */
 	smokeResizeMain: (width: number, height: number) => typedError<null, HostError>(__TAURI_INVOKE("smoke_resize_main", { width, height })),
 	/**
+	 *  Close the instance's `module` window, as its close button does. Only under
+	 *  `--smoke`.
+	 */
+	smokeCloseServiceWindow: (instance: string, module: string) => typedError<null, HostError>(__TAURI_INVOKE("smoke_close_service_window", { instance, module })),
+	/**
 	 *  The environment's egress routes and work-graph agents, with the roles its branch's
 	 *  function grants.
 	 */
@@ -319,6 +324,7 @@ export const events = {
 	environmentChanged: makeEvent<EnvironmentChanged_Serialize, EnvironmentChanged_Deserialize>("environment-changed"),
 	instanceChanged: makeEvent<InstanceChanged, InstanceChanged>("instance-changed"),
 	reconciled: makeEvent<Reconciled, Reconciled>("reconciled"),
+	serviceWindowClosed: makeEvent<ServiceWindowClosed, ServiceWindowClosed>("service-window-closed"),
 	stateChanged: makeEvent<StateChanged, StateChanged>("state-changed"),
 };
 
@@ -1822,6 +1828,15 @@ export type ServiceUi = {
 	 *  so two instances' cookies stay apart (cookies ignore ports).
 	 */
 	url: string,
+};
+
+/**
+ *  An instance's service UI window closed: by hand, for its embed (Show here), or as
+ *  the instance stopped. The UI's pane shows it in place again.
+ */
+export type ServiceWindowClosed = {
+	instance: string,
+	module: string,
 };
 
 /**  A session. */

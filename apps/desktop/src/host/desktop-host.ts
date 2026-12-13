@@ -20,6 +20,7 @@ import {
   events,
   type HostError,
   type LogMessage,
+  type ServiceWindowClosed,
 } from "./bindings";
 import { createNativePlanner } from "./native-planner";
 import { hostQueryRunner } from "./query";
@@ -233,6 +234,12 @@ export async function createDesktopHosts(): Promise<DesktopHosts> {
         embedServiceUi: async (instance, module, bounds) => {
           unwrapRun(await commands.embedServiceUi(instance, module, bounds));
         },
+        serviceWindowOpen: (instance, module) => commands.serviceWindow(instance, module),
+        onServiceWindowClosed: (listener) =>
+          subscribeWith<ServiceWindowClosed>(
+            (cb) => events.serviceWindowClosed.listen((e) => cb(e.payload)),
+            ({ instance, module }) => listener(instance, module),
+          ),
         reconciled: () => commands.reconciled(),
         onReconciled: (onDone) =>
           subscribeWith((cb) => events.reconciled.listen(() => cb()), onDone),
