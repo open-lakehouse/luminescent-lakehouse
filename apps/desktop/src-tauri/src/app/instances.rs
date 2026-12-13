@@ -17,7 +17,7 @@ use olai_stack_host::services::CurrentDirectory;
 use serde::{Deserialize, Serialize};
 use shell_core::instances::{Runner, ServiceUi};
 use shell_core::settings::{QuitPolicy, Settings, SettingsFile};
-use tauri::webview::WebviewBuilder;
+use tauri::webview::{PageLoadEvent, PageLoadPayload, WebviewBuilder};
 use tauri::{
     AppHandle, LogicalPosition, LogicalSize, Manager, Rect, State, WebviewUrl, WebviewWindowBuilder,
 };
@@ -53,6 +53,31 @@ pub type Started = Mutex<BTreeSet<String>>;
 /// The service UIs open, in their own window or embedded in the main one, by webview
 /// label (`svc-…` for a window, `emb-…` for an embed): the instance each shows.
 pub type ServiceWindows = Mutex<std::collections::BTreeMap<String, String>>;
+
+/// The page each service UI (by webview label) was asked to load, and whether its last
+/// navigation finished. A page WebKit refuses (App Transport Security, a host that
+/// doesn't answer) never finishes, so a blank embed shows as not loaded.
+pub type Pages = Mutex<std::collections::BTreeMap<String, Page>>;
+
+/// A service UI's page: see [`Pages`].
+#[derive(Clone, Debug)]
+pub struct Page {
+    /// What it was asked to load. A webview whose navigation was refused has no URL
+    /// of its own (wry's `url()` panics then), so this is what it reports until it loads.
+    pub requested: String,
+    pub loaded: bool,
+}
+
+/// Note that `label` is about to load `url`.
+fn requested(state: &AppState, label: &str, url: &tauri::Url) {
+    state.pages.lock().expect("pages lock").insert(
+        label.to_owned(),
+        Page {
+            requested: url.to_string(),
+            loaded: false,
+        },
+    );
+}
 
 /// The runner, or why there is none (the shared state didn't open).
 pub type SharedRunner = Result<Arc<Runner>, RunError>;
@@ -242,7 +267,9 @@ pub fn open_service_window(
         } => format!("{} · {workspace}/{environment} #{revision}", ui.name),
     };
     let url = ui.url.parse().map_err(other)?;
+    requested(&state, &label, &url);
     WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(url))
+        .on_page_load(|window, payload| track_load(window.app_handle(), window.label(), &payload))
         .title(title)
         .inner_size(1280.0, 860.0)
         .build()
@@ -302,13 +329,36 @@ pub fn embed_service_ui(
     module: String,
     bounds: Option<EmbedBounds>,
 ) -> Result<(), RunError> {
+    place_embed(
+        &app,
+        &state,
+        &embed_label(&instance, &module),
+        bounds,
+        || {
+            let runner = state.runner.clone()?;
+            let ui = service_ui(&runner, &instance, &module)?;
+            close_webview(&app, &state, &window_label(&instance, &module));
+            Ok((ui.url.parse().map_err(other)?, Some(instance.clone())))
+        },
+    )
+}
+
+/// Move, show or hide the embed labelled `label`, or create it over `bounds` from
+/// what `create` gives: the URL it loads, and the instance it belongs to (`None`
+/// for the smoke's probe, which no instance owns).
+fn place_embed(
+    app: &AppHandle,
+    state: &AppState,
+    label: &str,
+    bounds: Option<EmbedBounds>,
+    create: impl FnOnce() -> Result<(tauri::Url, Option<String>), RunError>,
+) -> Result<(), RunError> {
     if !EMBEDS_SUPPORTED {
         return Err(RunError::Other {
             message: "service UIs open in their own window on this platform".into(),
         });
     }
-    let label = embed_label(&instance, &module);
-    let existing = app.get_webview(&label);
+    let existing = app.get_webview(label);
     let Some(rect) = bounds.and_then(EmbedBounds::visible) else {
         if let Some(webview) = existing {
             webview.hide().map_err(other)?;
@@ -319,32 +369,43 @@ pub fn embed_service_ui(
         webview.set_bounds(rect).map_err(other)?;
         return webview.show().map_err(other);
     }
-    let runner = state.runner.clone()?;
-    let ui = service_ui(&runner, &instance, &module)?;
-    close_webview(&app, &state, &window_label(&instance, &module));
+    let (url, instance) = create()?;
     let main = app.get_window(MAIN_WINDOW).ok_or_else(|| RunError::Other {
         message: "the main window is gone".into(),
     })?;
-    let url = ui.url.parse().map_err(other)?;
-    main.add_child(
-        WebviewBuilder::new(&label, WebviewUrl::External(url)),
-        rect.position,
-        rect.size,
-    )
-    .map_err(other)?;
-    state
-        .windows
-        .lock()
-        .expect("windows lock")
-        .insert(label, instance);
+    requested(state, label, &url);
+    let builder =
+        WebviewBuilder::new(label, WebviewUrl::External(url)).on_page_load(|webview, payload| {
+            track_load(webview.app_handle(), webview.label(), &payload)
+        });
+    main.add_child(builder, rect.position, rect.size)
+        .map_err(other)?;
+    if let Some(instance) = instance {
+        state
+            .windows
+            .lock()
+            .expect("windows lock")
+            .insert(label.to_owned(), instance);
+    }
     Ok(())
 }
 
-/// An embedded service UI as the host placed it: what it loaded, and where.
+/// Note whether the service UI labelled `label` has finished loading its page: a
+/// navigation starting clears it, its finishing sets it.
+fn track_load(app: &AppHandle, label: &str, payload: &PageLoadPayload<'_>) {
+    let state = app.state::<AppState>();
+    if let Some(page) = state.pages.lock().expect("pages lock").get_mut(label) {
+        page.loaded = payload.event() == PageLoadEvent::Finished;
+    }
+}
+
+/// An embedded service UI as the host placed it: what it loaded, where, and whether
+/// its page finished loading (a page WebKit refuses never does: the embed is blank).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, specta::Type)]
 pub struct ServiceEmbed {
     pub url: String,
     pub bounds: EmbedBounds,
+    pub loaded: bool,
 }
 
 /// The instance's embedded `module` UI, if one exists (shown or hidden): for the
@@ -353,25 +414,75 @@ pub struct ServiceEmbed {
 #[specta::specta]
 pub fn service_embed(
     app: AppHandle,
+    state: State<'_, AppState>,
     instance: String,
     module: String,
 ) -> Result<Option<ServiceEmbed>, RunError> {
-    let Some(webview) = app.get_webview(&embed_label(&instance, &module)) else {
+    let label = embed_label(&instance, &module);
+    let Some(webview) = app.get_webview(&label) else {
         return Ok(None);
     };
     let scale = webview.window().scale_factor().map_err(other)?;
     let rect = webview.bounds().map_err(other)?;
     let position = rect.position.to_logical::<f64>(scale);
     let size = rect.size.to_logical::<f64>(scale);
+    let page = state.pages.lock().expect("pages lock").get(&label).cloned();
+    let loaded = page.as_ref().is_some_and(|p| p.loaded);
+    // Only a loaded page's own URL (where it redirected to): a refused one has none.
+    let url = match page {
+        Some(page) if !page.loaded => page.requested,
+        _ => webview.url().map_err(other)?.to_string(),
+    };
     Ok(Some(ServiceEmbed {
-        url: webview.url().map_err(other)?.to_string(),
+        url,
         bounds: EmbedBounds {
             x: position.x.round() as i32,
             y: position.y.round() as i32,
             width: size.width.round() as u32,
             height: size.height.round() as u32,
         },
+        loaded,
     }))
+}
+
+/// The probe page the smoke embeds where no instance runs (`scripts/smoke.sh` serves
+/// it, on a host label of its own): `http://ll-smoke-probe.localhost:<port>/probe`.
+const SMOKE_PROBE_VAR: &str = "LUMINESCENT_SMOKE_PROBE";
+
+/// The instance and module [`service_embed`] finds the smoke's probe embed under.
+pub const SMOKE_PROBE: (&str, &str) = ("smoke/probe", "probe");
+
+/// The smoke run's probe embed: like [`embed_service_ui`], through the same code
+/// path, but of the page `LUMINESCENT_SMOKE_PROBE` names, so the embed's placement and
+/// load (App Transport Security on a plain-http `.localhost` host label) are checked
+/// without a running instance. `close` removes it. Only under `--smoke`.
+#[tauri::command]
+#[specta::specta]
+pub fn smoke_embed_probe(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    bounds: Option<EmbedBounds>,
+    close: bool,
+) -> Result<(), RunError> {
+    if !state.smoke {
+        return Err(RunError::Other {
+            message: "not running with --smoke".into(),
+        });
+    }
+    let label = embed_label(SMOKE_PROBE.0, SMOKE_PROBE.1);
+    if close {
+        if let Some(webview) = app.get_webview(&label) {
+            webview.close().map_err(other)?;
+        }
+        state.pages.lock().expect("pages lock").remove(&label);
+        return Ok(());
+    }
+    place_embed(&app, &state, &label, bounds, || {
+        let url = std::env::var(SMOKE_PROBE_VAR).map_err(|_| RunError::Other {
+            message: format!("{SMOKE_PROBE_VAR} is unset (run through just desktop-smoke)"),
+        })?;
+        Ok((url.parse().map_err(other)?, None))
+    })
 }
 
 /// Whether the instance's `module` UI is open in its own window: for the smoke run,
@@ -477,6 +588,7 @@ fn close_webview(app: &AppHandle, state: &AppState, label: &str) {
         let _ = window.close();
     }
     state.windows.lock().expect("windows lock").remove(label);
+    state.pages.lock().expect("pages lock").remove(label);
 }
 
 /// Whether the service UI labelled `label` is still open (a window can be closed by

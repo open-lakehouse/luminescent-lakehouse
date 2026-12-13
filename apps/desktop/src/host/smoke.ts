@@ -15,7 +15,7 @@ import {
 } from "../integrations/services";
 import { OVERLAYS as EMBED_OVERLAYS, embedBounds } from "../shell/EmbeddedServiceUi";
 import { hostErrorMessage } from "../shell/shell-host";
-import { commands, events } from "./bindings";
+import { commands, type EmbedBounds, events, type ServiceEmbed } from "./bindings";
 import { hostQueryRunner, QueryFailedError } from "./query";
 import { mcpAppChecks } from "./smoke-mcp-app";
 
@@ -23,6 +23,8 @@ import { mcpAppChecks } from "./smoke-mcp-app";
 export const SMOKE_ECHO = "smoke-echo";
 /** What that server streams, in this many chunks. */
 export const SMOKE_ECHO_CHUNKS = 5;
+/** The instance and module the probe embed is found under (`instances::SMOKE_PROBE`). */
+const SMOKE_PROBE = ["smoke/probe", "probe"] as const;
 /** A module nothing binds. */
 const UNBOUND = "smoke-unbound";
 
@@ -793,37 +795,107 @@ async function mlflowInApps(instance: string): Promise<string> {
     return "no embeds on this platform: it opens in its own window";
   }
   const area = await waitFor('[data-testid="service-embed"]');
+  const embed = await waitEmbedOver(instance, "mlflow", area, () => whyNoEmbed(area));
+  const url = new URL(embed.url);
+  if (!url.hostname.endsWith(".localhost")) throw new Error(`embed at ${embed.url}`);
+  const cookies = await embedCookies(instance);
+  const b = embed.bounds;
+  return `${embed.url} at ${b.width}×${b.height}+${b.x}+${b.y}, loaded; ${cookies}`;
+}
+
+/** `el`'s area in whole CSS pixels, as the embed's bounds are given. */
+function areaOf(el: Element): EmbedBounds {
+  const r = el.getBoundingClientRect();
+  return {
+    x: Math.round(r.left),
+    y: Math.round(r.top),
+    width: Math.round(r.width),
+    height: Math.round(r.height),
+  };
+}
+
+/** Until the instance's `module` embed covers `area` (to a pixel) and its page has
+ *  finished loading: a page WebKit refuses (App Transport Security) never does, and
+ *  shows blank. `why` explains a missing or misplaced embed on timeout. */
+async function waitEmbedOver(
+  instance: string,
+  module: string,
+  area: Element,
+  why: () => string = () => "",
+): Promise<ServiceEmbed> {
   const deadline = Date.now() + TIMEOUT_MS;
   for (;;) {
-    const result = await commands.serviceEmbed(instance, "mlflow");
+    const result = await commands.serviceEmbed(instance, module);
     if (result.status === "error") throw new Error(JSON.stringify(result.error));
     const embed = result.data;
-    const r = area.getBoundingClientRect();
-    const want = {
-      x: Math.round(r.left),
-      y: Math.round(r.top),
-      width: Math.round(r.width),
-      height: Math.round(r.height),
-    };
+    const want = areaOf(area);
     const placed =
       embed &&
       (["x", "y", "width", "height"] as const).every(
         (k) => Math.abs(embed.bounds[k] - want[k]) <= 1,
       );
-    if (embed && placed) {
-      const url = new URL(embed.url);
-      if (!url.hostname.endsWith(".localhost")) throw new Error(`embed at ${embed.url}`);
-      const cookies = await embedCookies(instance);
-      return `${embed.url} at ${want.width}×${want.height}+${want.x}+${want.y}; ${cookies}`;
-    }
+    if (embed && placed && embed.loaded) return embed;
     if (Date.now() > deadline) {
+      const state = !embed ? "no embed" : !placed ? "misplaced" : "its page never loaded";
       throw new Error(
-        `the embed is ${JSON.stringify(embed)}, the view's area ${JSON.stringify(want)}; ${whyNoEmbed(area)}`,
+        `${state}: the embed is ${JSON.stringify(embed)}, the area ${JSON.stringify(want)}; ${why()}`,
       );
     }
     await new Promise((r) => setTimeout(r, 100));
   }
 }
+
+/**
+ * The service UI checks without an instance (LUMINESCENT_SMOKE_UIS): a probe page
+ * smoke-echo serves on a host label of its own over plain http, as a gateway serves
+ * MLflow, embedded through the same host path as a service UI. It must load (on macOS,
+ * App Transport Security lets `<label>.localhost` through only by the bundle's
+ * Info.plist), run its script (the beacon smoke-echo counts: not a blank webview), and
+ * sit over its area. GitHub's macOS runners have no Docker, so this is what checks the
+ * release bundle's embeds in CI.
+ */
+const probeChecks: [string, () => Promise<unknown>][] = [
+  [
+    "a probe page on a plain-http .localhost host label loads in an embed over its area",
+    async () => {
+      if (!window.__LL_SMOKE_UIS__) return "skipped (LUMINESCENT_SMOKE_UIS unset)";
+      if (!(await commands.serviceEmbedsSupported())) return "skipped (no embeds on this platform)";
+      const [instance, module] = SMOKE_PROBE;
+      const area = document.createElement("div");
+      area.dataset.testid = "smoke-probe-area";
+      Object.assign(area.style, {
+        position: "fixed",
+        left: "120px",
+        top: "96px",
+        width: "480px",
+        height: "320px",
+        pointerEvents: "none",
+      });
+      document.body.append(area);
+      const seen = async () => {
+        const res = await hostFetch(SMOKE_ECHO)("/probe-seen");
+        if (!res.ok) throw new Error(`/probe-seen: ${res.status}`);
+        return Number(await res.text());
+      };
+      try {
+        const before = await seen();
+        const placed = await commands.smokeEmbedProbe(areaOf(area), false);
+        if (placed.status === "error") throw new Error(JSON.stringify(placed.error));
+        const embed = await waitEmbedOver(instance, module, area);
+        const deadline = Date.now() + TIMEOUT_MS;
+        while ((await seen()) <= before) {
+          if (Date.now() > deadline) throw new Error("the page loaded, but its script never ran");
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        const b = embed.bounds;
+        return `${embed.url} at ${b.width}×${b.height}+${b.x}+${b.y}, loaded, its script ran`;
+      } finally {
+        await commands.smokeEmbedProbe(null, true);
+        area.remove();
+      }
+    },
+  ],
+];
 
 /** What the component sees of `area`: where it would place the embed, or what
  *  keeps it hidden (an overlay over it, a modal's aria-hidden, a hidden page). */
@@ -1340,6 +1412,7 @@ export async function runSmoke(violations: string[]) {
   const all = [
     ...checks,
     ...mcpAppChecks,
+    ...(window.__LL_SMOKE_DOCKER__ === "resume" ? [] : probeChecks),
     ...(window.__LL_SMOKE_DOCKER__ === "start" ? dockerStartChecks : []),
     ...(window.__LL_SMOKE_DOCKER__ === "resume" ? dockerResumeChecks : []),
     ...(neon ? neonChecks(neon) : []),
