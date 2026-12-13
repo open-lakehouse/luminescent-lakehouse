@@ -303,6 +303,14 @@ test("a running environment's MLflow shows in Apps, under ⌘K hides, and pops o
     .toEqual(["mlflow"]);
   await expect(page.getByText("MLflow is open in its own window.")).toBeVisible();
   await expect.poll(async () => (await lastEmbed())?.bounds ?? null).toBe(null);
+
+  // Closing the window (its close button) brings it back in place.
+  await page.evaluate(() =>
+    (window as { __LL_CLOSE_WINDOW__?: (module: string) => void }).__LL_CLOSE_WINDOW__?.("mlflow"),
+  );
+  await expect(page.getByText("MLflow is open in its own window.")).toBeHidden();
+  await expect(page.getByRole("button", { name: "Pop out" })).toBeVisible();
+  await expect.poll(async () => (await lastEmbed())?.bounds ?? null).not.toBe(null);
 });
 
 test("Apps lists what runs, opens its Catalog, and empties when it stops", async ({ page }) => {

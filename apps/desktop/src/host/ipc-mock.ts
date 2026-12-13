@@ -132,6 +132,17 @@ export function installIpcMock() {
   const planner = createWasmPlanner();
   void state.listen(() => void emit("state-changed", null));
   void state.listenInstances((change) => void emit("instance-changed", { change }));
+  // The service windows open (module → instance). Playwright closes one as its close
+  // button would (`__LL_CLOSE_WINDOW__`), and src-tauri says so (service-window-closed).
+  const serviceWindows = new Map<string, string>();
+  const closeServiceWindow = (module: string) => {
+    const instance = serviceWindows.get(module);
+    if (instance === undefined) return;
+    serviceWindows.delete(module);
+    void emit("service-window-closed", { instance, module });
+  };
+  (window as { __LL_CLOSE_WINDOW__?: (module: string) => void }).__LL_CLOSE_WINDOW__ =
+    closeServiceWindow;
   // The app's settings, as src-tauri keeps them (settings.json).
   let settings = {
     quit: "keep",
@@ -416,13 +427,18 @@ export function installIpcMock() {
             ...((window as { __LL_EMBEDS__?: unknown[] }).__LL_EMBEDS__ ?? []),
             { module: s("module"), bounds: a.bounds ?? null },
           ];
+          // A UI shows in one place at a time: embedding it closes its window.
+          if (a.bounds) closeServiceWindow(s("module"));
           return null;
         case "open_service_window":
           (window as { __LL_OPENED__?: string[] }).__LL_OPENED__ = [
             ...((window as { __LL_OPENED__?: string[] }).__LL_OPENED__ ?? []),
             s("module"),
           ];
+          serviceWindows.set(s("module"), s("instance"));
           return null;
+        case "service_window":
+          return serviceWindows.has(s("module"));
         case "logs":
         case "logs_stop":
           // Playwright doesn't stream logs: the viewer is covered by bun test.

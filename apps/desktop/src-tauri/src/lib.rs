@@ -177,6 +177,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             instances::smoke_embed_cookies,
             instances::smoke_embed_probe,
             instances::smoke_resize_main,
+            instances::smoke_close_service_window,
             workgraph_agents::agents_get,
             workgraph_agents::agents_enable,
             workgraph_agents::agents_disable,
@@ -195,6 +196,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             EnvironmentChanged,
             shell::StateChanged,
             instances::InstanceChanged,
+            instances::ServiceWindowClosed,
             instances::Reconciled
         ])
 }

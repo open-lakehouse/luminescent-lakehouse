@@ -283,6 +283,62 @@ test("MLflow shows in place, hides under an overlay, pops out and comes back", a
   }
 });
 
+test("closing MLflow's window brings it back in place, mounted or not", async () => {
+  const embeds: [string, string, EmbedBounds | null][] = [];
+  const shell = await renderFrame({
+    serviceUis: () => [MLFLOW],
+    onEmbed: (instance, module, bounds) => embeds.push([instance, module, bounds]),
+  });
+  await commit(shell);
+  const started = await shell.state.start(shell.dev);
+  if (started.status !== "ok") throw new Error("start");
+  const id = started.data.id;
+  await waitFor(() => expect(envState()).toBe("running"));
+  const shown = { x: 240, y: 120, width: 800, height: 500 };
+  const restore = stubRect('[data-testid="service-embed"]', {
+    left: 240,
+    top: 120,
+    width: 800,
+    height: 500,
+  });
+  const popOut = () =>
+    fireEvent.click(
+      screen
+        .getByTestId("service-ui-mlflow")
+        .querySelector<HTMLElement>('[data-testid="service-ui-window"]') as HTMLElement,
+    );
+  try {
+    await clickMenuAction("Apps");
+    fireEvent.click(await waitFor(() => appButton("MLflow")));
+    await waitFor(() => expect(embeds.at(-1)).toEqual([id, "mlflow", shown]));
+
+    // Closed while shown: the pane goes back to the embed, and the button to Pop out.
+    popOut();
+    await waitFor(() =>
+      expect(screen.getByText("MLflow is open in its own window.")).toBeDefined(),
+    );
+    shell.closeServiceWindow(id, "mlflow");
+    await waitFor(() => expect(embeds.at(-1)).toEqual([id, "mlflow", shown]));
+    expect(screen.queryByText("MLflow is open in its own window.") === null).toBe(true);
+    expect(screen.getByTestId("service-ui-window").textContent).toContain("Pop out");
+
+    // Closed while another view showed: back on MLflow, it is in place again.
+    popOut();
+    await waitFor(() =>
+      expect(screen.getByText("MLflow is open in its own window.")).toBeDefined(),
+    );
+    fireEvent.click(appsActivity());
+    await waitFor(() => expect(screen.queryByTestId("service-ui-mlflow") === null).toBe(true));
+    shell.closeServiceWindow(id, "mlflow");
+    fireEvent.click(appsActivity());
+    fireEvent.click(await waitFor(() => appButton("MLflow")));
+    await waitFor(() => expect(embeds.at(-1)).toEqual([id, "mlflow", shown]));
+    expect(screen.queryByText("MLflow is open in its own window.") === null).toBe(true);
+  } finally {
+    restore();
+  }
+});
+
 test("where the host can't embed (Linux), MLflow opens in a window", async () => {
   const opened: [string, string][] = [];
   const embeds: unknown[] = [];
