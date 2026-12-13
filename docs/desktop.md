@@ -734,7 +734,12 @@ and the UI, and it owns the rest. The page is a **child webview of the main
 window** (`Window::add_child`, tauri's `unstable` feature), not a frame: a
 browsing context of its own, as a window is. The component keeps it over its own
 area (`embed_service_ui`, in CSS pixels, each frame the area changes) and hides
-it when it unmounts. A native view paints over the whole document, so it also
+it when it unmounts. The host adds where the main page starts in the window: on
+macOS the window has a full-size content view, so the main webview spans the
+title bar and WebKit starts its page below it (the webview's safe area, 32 px on
+macOS 26), while a child webview's frame counts from the window's top (#366).
+The smoke checks the embed's native frame against the page's area and its
+viewport, after a window resize and a sidebar toggle too. A native view paints over the whole document, so it also
 hides whenever something would be painted over: a modal (Radix marks everything
 outside it `aria-hidden`, which covers the ⌘K palette and dialogs) or a menu or
 list over its area. Tooltips and toasts don't hide it (a hover shouldn't blank

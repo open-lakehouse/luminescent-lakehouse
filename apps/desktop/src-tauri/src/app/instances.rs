@@ -283,7 +283,8 @@ pub fn open_service_window(
 }
 
 /// Where an embedded service UI sits in the main window: a rectangle of the main
-/// webview, in whole CSS pixels (the window's logical pixels, as the webview fills it).
+/// webview's page, in whole CSS pixels (the window's logical pixels). The page doesn't
+/// start at the window's top on macOS (see [`PageOrigin`]), so the host moves it there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub struct EmbedBounds {
     pub x: i32,
@@ -293,14 +294,91 @@ pub struct EmbedBounds {
 }
 
 impl EmbedBounds {
-    /// The bounds as a window rectangle, or `None` for an empty area (nothing to
-    /// show: a collapsed or not yet laid out tab).
-    fn visible(self) -> Option<Rect> {
+    /// The bounds as a rectangle of the window's content view, where a child webview's
+    /// frame is, for a page starting at `origin` in it; or `None` for an empty area
+    /// (nothing to show: a collapsed or not yet laid out tab).
+    fn visible(self, origin: PageOrigin) -> Option<Rect> {
         (self.width > 0 && self.height > 0).then(|| Rect {
-            position: LogicalPosition::new(self.x, self.y).into(),
+            position: LogicalPosition::new(
+                f64::from(self.x) + origin.x,
+                f64::from(self.y) + origin.y,
+            )
+            .into(),
             size: LogicalSize::new(self.width, self.height).into(),
         })
     }
+
+    /// A logical rectangle of the content view, rounded to whole pixels: the reverse
+    /// of [`visible`](Self::visible) from `origin`.
+    fn of(position: LogicalPosition<f64>, size: LogicalSize<f64>, origin: PageOrigin) -> Self {
+        EmbedBounds {
+            x: (position.x - origin.x).round() as i32,
+            y: (position.y - origin.y).round() as i32,
+            width: size.width.round() as u32,
+            height: size.height.round() as u32,
+        }
+    }
+}
+
+/// Where the main webview's page starts in the window's content view, in logical
+/// pixels: what a child webview's frame (relative to the content view) adds to the
+/// page's CSS pixels. On macOS tauri gives the window a full-size content view
+/// (`TitleBarStyle::Visible`): the main webview fills it, title bar included, and
+/// WebKit starts the page below the title bar, at the webview's safe area. So the
+/// page's top is the title bar's height down (32 px on macOS 26), and an embed placed
+/// at the page's coordinates sat that much too high, over its header (#366). Elsewhere
+/// the page starts where the main webview does.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct PageOrigin {
+    x: f64,
+    y: f64,
+}
+
+impl PageOrigin {
+    fn of_main(app: &AppHandle) -> Result<Self, RunError> {
+        let main = app
+            .get_webview(MAIN_WINDOW)
+            .ok_or_else(|| RunError::Other {
+                message: "the main window is gone".into(),
+            })?;
+        let scale = main.window().scale_factor().map_err(other)?;
+        let at = main
+            .bounds()
+            .map_err(other)?
+            .position
+            .to_logical::<f64>(scale);
+        let (left, top) = safe_area(&main);
+        Ok(PageOrigin {
+            x: at.x + left,
+            y: at.y + top,
+        })
+    }
+}
+
+/// The main webview's safe area insets, left and top: where WebKit starts its page
+/// under a full-size content view's title bar.
+#[cfg(target_os = "macos")]
+fn safe_area(main: &tauri::Webview) -> (f64, f64) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    // On the main thread (a sync command) this runs right away; otherwise the event
+    // loop runs it soon, as nothing here holds the main thread.
+    let sent = main.with_webview(move |webview| {
+        let view = webview.inner().cast::<objc2::runtime::AnyObject>();
+        // SAFETY: `inner()` is the live WKWebView (an NSView), on the main thread, and
+        // `safeAreaInsets` (macOS 11+) takes nothing and returns an NSEdgeInsets.
+        let insets: objc2_foundation::NSEdgeInsets =
+            unsafe { objc2::msg_send![&*view, safeAreaInsets] };
+        let _ = tx.send((insets.left, insets.top));
+    });
+    match sent {
+        Ok(()) => rx.recv_timeout(Duration::from_secs(1)).unwrap_or_default(),
+        Err(_) => (0.0, 0.0),
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn safe_area(_main: &tauri::Webview) -> (f64, f64) {
+    (0.0, 0.0)
 }
 
 /// Whether service UIs can show inside the main window. Not on Linux: there tauri packs
@@ -359,7 +437,12 @@ fn place_embed(
         });
     }
     let existing = app.get_webview(label);
-    let Some(rect) = bounds.and_then(EmbedBounds::visible) else {
+    let shown = bounds.filter(|b| b.width > 0 && b.height > 0);
+    let rect = match shown {
+        Some(b) => b.visible(PageOrigin::of_main(app)?),
+        None => None,
+    };
+    let Some(rect) = rect else {
         if let Some(webview) = existing {
             webview.hide().map_err(other)?;
         }
@@ -402,10 +485,18 @@ fn track_load(app: &AppHandle, label: &str, payload: &PageLoadPayload<'_>) {
 /// An embedded service UI as the host placed it: what it loaded, where, and whether
 /// its page finished loading (a page WebKit refuses never does: the embed is blank).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
 pub struct ServiceEmbed {
     pub url: String,
+    /// Where it is over the main webview's page, in its CSS pixels.
     pub bounds: EmbedBounds,
     pub loaded: bool,
+    /// The native frames, in the window's content view: the embed's and the main
+    /// webview's. The smoke checks the embed against the page's area from these, with
+    /// the page's own viewport, so a wrong [`PageOrigin`] shows (`bounds` would match
+    /// the area whatever the origin, being computed back from it).
+    pub frame: EmbedBounds,
+    pub main_frame: EmbedBounds,
 }
 
 /// The instance's embedded `module` UI, if one exists (shown or hidden): for the
@@ -423,9 +514,21 @@ pub fn service_embed(
         return Ok(None);
     };
     let scale = webview.window().scale_factor().map_err(other)?;
+    let frame = |rect: Rect, origin| {
+        EmbedBounds::of(
+            rect.position.to_logical::<f64>(scale),
+            rect.size.to_logical::<f64>(scale),
+            origin,
+        )
+    };
     let rect = webview.bounds().map_err(other)?;
-    let position = rect.position.to_logical::<f64>(scale);
-    let size = rect.size.to_logical::<f64>(scale);
+    let main = app
+        .get_webview(MAIN_WINDOW)
+        .ok_or_else(|| RunError::Other {
+            message: "the main window is gone".into(),
+        })?;
+    let main_rect = main.bounds().map_err(other)?;
+    let origin = PageOrigin::of_main(&app)?;
     let page = state.pages.lock().expect("pages lock").get(&label).cloned();
     let loaded = page.as_ref().is_some_and(|p| p.loaded);
     // Only a loaded page's own URL (where it redirected to): a refused one has none.
@@ -435,14 +538,33 @@ pub fn service_embed(
     };
     Ok(Some(ServiceEmbed {
         url,
-        bounds: EmbedBounds {
-            x: position.x.round() as i32,
-            y: position.y.round() as i32,
-            width: size.width.round() as u32,
-            height: size.height.round() as u32,
-        },
+        bounds: frame(rect, origin),
         loaded,
+        frame: frame(rect, PageOrigin::default()),
+        main_frame: frame(main_rect, PageOrigin::default()),
     }))
+}
+
+/// Resize the main window to `width`×`height` logical pixels, so the smoke checks that
+/// an embed follows it. Only under `--smoke`.
+#[tauri::command]
+#[specta::specta]
+pub fn smoke_resize_main(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    width: u32,
+    height: u32,
+) -> Result<(), RunError> {
+    if !state.smoke {
+        return Err(RunError::Other {
+            message: "not running with --smoke".into(),
+        });
+    }
+    let main = app.get_window(MAIN_WINDOW).ok_or_else(|| RunError::Other {
+        message: "the main window is gone".into(),
+    })?;
+    main.set_size(LogicalSize::new(width, height))
+        .map_err(other)
 }
 
 /// The probe page the smoke embeds where no instance runs (`scripts/smoke.sh` serves
@@ -784,15 +906,42 @@ mod tests {
 
     #[test]
     fn embed_bounds_are_a_logical_rectangle() {
-        let rect = bounds(240, 73, 901, 600).visible().expect("visible");
-        assert_eq!(rect.position, LogicalPosition::new(240, 73).into());
+        let rect = bounds(240, 73, 901, 600)
+            .visible(PageOrigin::default())
+            .expect("visible");
+        assert_eq!(rect.position, LogicalPosition::new(240.0, 73.0).into());
         assert_eq!(rect.size, LogicalSize::new(901, 600).into());
     }
 
     #[test]
+    fn a_page_below_the_title_bar_moves_the_embed_down_by_it() {
+        // macOS 26: the main webview fills the full-size content view, and its page
+        // starts below the 32 px title bar.
+        let below = PageOrigin { x: 0.0, y: 32.0 };
+        let rect = bounds(240, 73, 901, 600).visible(below).expect("visible");
+        assert_eq!(rect.position, LogicalPosition::new(240.0, 105.0).into());
+        assert_eq!(rect.size, LogicalSize::new(901, 600).into());
+        // And back: the frame, over the page, is where it was asked for.
+        let back = EmbedBounds::of(
+            LogicalPosition::new(240.0, 105.0),
+            LogicalSize::new(901.0, 600.0),
+            below,
+        );
+        assert_eq!(back, bounds(240, 73, 901, 600));
+    }
+
+    #[test]
     fn an_empty_area_shows_nothing() {
-        assert!(bounds(0, 0, 0, 600).visible().is_none());
-        assert!(bounds(0, 0, 800, 0).visible().is_none());
+        assert!(
+            bounds(0, 0, 0, 600)
+                .visible(PageOrigin::default())
+                .is_none()
+        );
+        assert!(
+            bounds(0, 0, 800, 0)
+                .visible(PageOrigin::default())
+                .is_none()
+        );
     }
 
     #[test]

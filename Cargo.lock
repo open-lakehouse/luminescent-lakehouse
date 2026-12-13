@@ -5273,6 +5273,8 @@ dependencies = [
  "connectrpc",
  "futures",
  "hydrofoil",
+ "objc2",
+ "objc2-foundation",
  "olai-stack-host",
  "olai-stack-runtime",
  "olai-stack-topology",

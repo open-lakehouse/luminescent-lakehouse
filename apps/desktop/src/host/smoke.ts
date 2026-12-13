@@ -800,7 +800,77 @@ async function mlflowInApps(instance: string): Promise<string> {
   if (!url.hostname.endsWith(".localhost")) throw new Error(`embed at ${embed.url}`);
   const cookies = await embedCookies(instance);
   const b = embed.bounds;
-  return `${embed.url} at ${b.width}×${b.height}+${b.x}+${b.y}, loaded; ${cookies}`;
+  // It follows the area: the window resized, and the sidebar hidden and back. Pop out
+  // and back (the cookie checks) mounted a new area: find it by its test id.
+  const follows = await followsArea(instance, "mlflow", '[data-testid="service-embed"]');
+  return `${embed.url} at ${b.width}×${b.height}+${b.x}+${b.y}, loaded; ${follows}; ${cookies}`;
+}
+
+/** The main window's size the smoke resizes to, and back (tauri builds it at 1280×820). */
+const WINDOW = { width: 1280, height: 820 };
+const SMALLER = { width: 1080, height: 700 };
+
+/** Until `area`'s layout differs from `before`. */
+async function areaChanges(area: () => Element, before: EmbedBounds, what: string) {
+  const deadline = Date.now() + TIMEOUT_MS;
+  while (near(areaOf(area()), before)) {
+    if (Date.now() > deadline) {
+      throw new Error(
+        `${what} didn't change the area (${JSON.stringify(before)}; viewport ${window.innerWidth}×${window.innerHeight})`,
+      );
+    }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
+async function resizeMain(size: { width: number; height: number }) {
+  const resized = await commands.smokeResizeMain(size.width, size.height);
+  if (resized.status === "error") throw new Error(JSON.stringify(resized.error));
+}
+
+/** The env-editor's Toggle sidebar (⌘B / Ctrl+B). */
+function toggleSidebar() {
+  const mac = navigator.platform.startsWith("Mac");
+  document.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "b", metaKey: mac, ctrlKey: !mac, bubbles: true }),
+  );
+}
+
+/** The embed stays over its area (`selector`; EmbeddedServiceUi follows it) after the
+ *  window shrinks and grows back, and after the sidebar hides and shows again. */
+async function followsArea(instance: string, module: string, selector: string) {
+  const area = () => {
+    const el = document.querySelector(selector);
+    if (!el) throw new Error(`no ${selector}`);
+    return el;
+  };
+  const over = () => {
+    const el = area();
+    return waitEmbedOver(instance, module, el, () => whyNoEmbed(el));
+  };
+  let before = areaOf(area());
+  try {
+    await resizeMain(SMALLER);
+    await areaChanges(area, before, "resizing the window");
+    await over();
+    before = areaOf(area());
+  } finally {
+    await resizeMain(WINDOW);
+  }
+  await areaChanges(area, before, "growing the window back");
+  await over();
+  before = areaOf(area());
+  toggleSidebar();
+  try {
+    await areaChanges(area, before, "hiding the sidebar");
+    await over();
+    before = areaOf(area());
+  } finally {
+    toggleSidebar();
+  }
+  await areaChanges(area, before, "showing the sidebar");
+  await over();
+  return `follows a resize to ${SMALLER.width}×${SMALLER.height} and the sidebar`;
 }
 
 /** `el`'s area in whole CSS pixels, as the embed's bounds are given. */
@@ -814,9 +884,29 @@ function areaOf(el: Element): EmbedBounds {
   };
 }
 
-/** Until the instance's `module` embed covers `area` (to a pixel) and its page has
- *  finished loading: a page WebKit refuses (App Transport Security) never does, and
- *  shows blank. `why` explains a missing or misplaced embed on timeout. */
+/** Where the embed's native frame should be for `want`, an area of the main page:
+ *  the main webview's frame, plus where its page starts in it (its viewport is
+ *  smaller than the frame by what WebKit leaves above and left of it: the title bar,
+ *  on macOS's full-size content view), plus the area. Derived from the page's own
+ *  viewport, not the host's origin, so an embed placed at the page's coordinates
+ *  alone (one title bar too high, #366) fails. */
+function nativeFrameFor(embed: ServiceEmbed, want: EmbedBounds): EmbedBounds {
+  const main = embed.mainFrame;
+  return {
+    x: main.x + (main.width - window.innerWidth) + want.x,
+    y: main.y + (main.height - window.innerHeight) + want.y,
+    width: want.width,
+    height: want.height,
+  };
+}
+
+const near = (a: EmbedBounds, b: EmbedBounds) =>
+  (["x", "y", "width", "height"] as const).every((k) => Math.abs(a[k] - b[k]) <= 1);
+
+/** Until the instance's `module` embed covers `area` (to a pixel: what the host
+ *  reports, and its native frame) and its page has finished loading: a page WebKit
+ *  refuses (App Transport Security) never does, and shows blank. `why` explains a
+ *  missing or misplaced embed on timeout. */
 async function waitEmbedOver(
   instance: string,
   module: string,
@@ -829,14 +919,17 @@ async function waitEmbedOver(
     if (result.status === "error") throw new Error(JSON.stringify(result.error));
     const embed = result.data;
     const want = areaOf(area);
-    const placed =
-      embed &&
-      (["x", "y", "width", "height"] as const).every(
-        (k) => Math.abs(embed.bounds[k] - want[k]) <= 1,
-      );
-    if (embed && placed && embed.loaded) return embed;
+    const placed = embed && near(embed.bounds, want);
+    const framed = embed && near(embed.frame, nativeFrameFor(embed, want));
+    if (embed && placed && framed && embed.loaded) return embed;
     if (Date.now() > deadline) {
-      const state = !embed ? "no embed" : !placed ? "misplaced" : "its page never loaded";
+      const state = !embed
+        ? "no embed"
+        : !placed
+          ? "misplaced"
+          : !framed
+            ? `its native frame isn't over the area (want ${JSON.stringify(nativeFrameFor(embed, want))}; viewport ${window.innerWidth}×${window.innerHeight})`
+            : "its page never loaded";
       throw new Error(
         `${state}: the embed is ${JSON.stringify(embed)}, the area ${JSON.stringify(want)}; ${why()}`,
       );
@@ -863,12 +956,13 @@ const probeChecks: [string, () => Promise<unknown>][] = [
       const [instance, module] = SMOKE_PROBE;
       const area = document.createElement("div");
       area.dataset.testid = "smoke-probe-area";
+      // Anchored to all four sides, so a resize changes it.
       Object.assign(area.style, {
         position: "fixed",
         left: "120px",
         top: "96px",
-        width: "480px",
-        height: "320px",
+        right: "160px",
+        bottom: "120px",
         pointerEvents: "none",
       });
       document.body.append(area);
@@ -888,7 +982,23 @@ const probeChecks: [string, () => Promise<unknown>][] = [
           await new Promise((r) => setTimeout(r, 100));
         }
         const b = embed.bounds;
-        return `${embed.url} at ${b.width}×${b.height}+${b.x}+${b.y}, loaded, its script ran`;
+        // Placed again after the window shrinks (the content view's height changes,
+        // which a frame in bottom-up coordinates depends on), and grows back.
+        let last = areaOf(area);
+        try {
+          await resizeMain(SMALLER);
+          await areaChanges(() => area, last, "resizing the window");
+          last = areaOf(area);
+          await commands.smokeEmbedProbe(last, false);
+          await waitEmbedOver(instance, module, area);
+        } finally {
+          await resizeMain(WINDOW);
+        }
+        await areaChanges(() => area, last, "growing the window back");
+        await commands.smokeEmbedProbe(areaOf(area), false);
+        await waitEmbedOver(instance, module, area);
+        const f = embed.frame;
+        return `${embed.url} at ${b.width}×${b.height}+${b.x}+${b.y} (frame +${f.x}+${f.y}), loaded, its script ran; placed again after a resize`;
       } finally {
         await commands.smokeEmbedProbe(null, true);
         area.remove();
