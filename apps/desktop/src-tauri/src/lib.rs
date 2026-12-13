@@ -176,6 +176,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             instances::service_window,
             instances::smoke_embed_cookies,
             instances::smoke_embed_probe,
+            instances::smoke_resize_main,
             workgraph_agents::agents_get,
             workgraph_agents::agents_enable,
             workgraph_agents::agents_disable,

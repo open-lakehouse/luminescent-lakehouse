@@ -246,6 +246,11 @@ export const commands = {
 	 */
 	smokeEmbedProbe: (bounds: EmbedBounds | null, close: boolean) => typedError<null, HostError>(__TAURI_INVOKE("smoke_embed_probe", { bounds, close })),
 	/**
+	 *  Resize the main window to `width`×`height` logical pixels, so the smoke checks that
+	 *  an embed follows it. Only under `--smoke`.
+	 */
+	smokeResizeMain: (width: number, height: number) => typedError<null, HostError>(__TAURI_INVOKE("smoke_resize_main", { width, height })),
+	/**
 	 *  The environment's egress routes and work-graph agents, with the roles its branch's
 	 *  function grants.
 	 */
@@ -807,7 +812,8 @@ export type Elicitation_Serialize = {
 
 /**
  *  Where an embedded service UI sits in the main window: a rectangle of the main
- *  webview, in whole CSS pixels (the window's logical pixels, as the webview fills it).
+ *  webview's page, in whole CSS pixels (the window's logical pixels). The page doesn't
+ *  start at the window's top on macOS (see [`PageOrigin`]), so the host moves it there.
  */
 export type EmbedBounds = {
 	x: number,
@@ -1732,8 +1738,17 @@ export type SendAck = {
  */
 export type ServiceEmbed = {
 	url: string,
+	/**  Where it is over the main webview's page, in its CSS pixels. */
 	bounds: EmbedBounds,
 	loaded: boolean,
+	/**
+	 *  The native frames, in the window's content view: the embed's and the main
+	 *  webview's. The smoke checks the embed against the page's area from these, with
+	 *  the page's own viewport, so a wrong [`PageOrigin`] shows (`bounds` would match
+	 *  the area whatever the origin, being computed back from it).
+	 */
+	frame: EmbedBounds,
+	mainFrame: EmbedBounds,
 };
 
 /**  A bound service, as a UI may see it: no URL, no credential. */
