@@ -508,6 +508,7 @@ same ones (`factory_core::executor::report`).
 | `in_review` | a session on `review_profile`, given the PRs | it posts a verdict |
 | `fixing` | a message into the implementing session with the findings, up to K rounds | the session is idle again, then back to `in_review` |
 | `awaiting_merge` | a wait on the PRs | every PR is merged: the node is `done` |
+| `merged` | none: the run is completed | |
 
 - The implementing and review prompts end with the task's `Learning`
   annotations, oldest first, each quoted in a fence no line of it can close

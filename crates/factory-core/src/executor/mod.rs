@@ -42,6 +42,9 @@ pub mod stage {
     pub const IN_REVIEW: &str = "in_review";
     pub const FIXING: &str = "fixing";
     pub const AWAITING_MERGE: &str = "awaiting_merge";
+    /// Every PR merged, and the run completed: what `awaiting_merge` (or
+    /// `escalated`) becomes once the reconciler applies the completion.
+    pub const MERGED: &str = "merged";
     /// K review rounds without a pass: a person takes over.
     pub const ESCALATED: &str = "escalated";
     pub const AWAITING_GATE: &str = "awaiting_gate";

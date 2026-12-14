@@ -6,6 +6,7 @@
 //! | `in_review` | a session on `review_profile`, given the PRs | it posts a `ReviewVerdict` |
 //! | `fixing` | the findings sent into the implementing session | it's idle again: back to `in_review` |
 //! | `awaiting_merge` | none | every PR is merged: the node is done |
+//! | `merged` | none: the run completed (the reconciler sets it) | |
 //!
 //! A session waiting on the inbox (an open ask or proposal of its run, or
 //! one resolved since it last went idle) isn't idle: it doesn't stall as
@@ -63,6 +64,8 @@ impl NodeExecutor for TaskExecutor {
             stage::IN_REVIEW => self.in_review(cx, &task),
             stage::FIXING => self.fixing(cx, &task),
             stage::AWAITING_MERGE | stage::ESCALATED => self.awaiting_merge(cx),
+            // Completed: nothing more to do.
+            stage::MERGED => Vec::new(),
             other => vec![Action::Fail {
                 reason: format!("task.v1 has no stage {other:?}"),
             }],

@@ -999,13 +999,24 @@ async fn pause_and_resume_a_run() {
             .contains("paused the run: checking the plan")
     );
 
-    // Resuming resolves it; the reconciler acts on that.
-    c.resume_run(v1::ResumeRunRequest {
-        run: live.clone(),
-        ..Default::default()
-    })
-    .await
-    .unwrap();
+    // Resuming resolves it; the reconciler acts on that. The answer is the
+    // resumed run, not the paused one.
+    let resumed = c
+        .resume_run(v1::ResumeRunRequest {
+            run: live.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_owned()
+        .run
+        .into_option()
+        .unwrap();
+    assert_eq!(
+        resumed.state.as_known(),
+        Some(wg::RunState::RUN_STATE_WORKING)
+    );
+    assert!(resumed.pause.as_option().is_none());
     let items = interventions().await;
     assert_eq!(
         (items[0].resolved, items[0].resolution.as_str()),
