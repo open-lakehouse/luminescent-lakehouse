@@ -144,6 +144,9 @@ message Run {
   // died. Nobody stepped in, so the run isn't paused. It waits, its
   // executor isn't asked, and it carries on once the runner is back.
   HostOutage offline = 28;
+  // When `retry_requested` was set. The reconciler holds the retry while a
+  // sub-agent of the run is busy, for at most `RETRY_DRAIN_GRACE` from it.
+  google.protobuf.Timestamp retry_requested_at = 29;
 }
 
 // A run's session lost its runner, and the factory didn't stop it.
@@ -220,6 +223,25 @@ message PlannerReports {
   // The returned plan's approval item whose notes went to the planner
   // session, so they're sent once and the next idle turn submits again.
   string answered_return = 6;
+}
+
+// What a task run (`task.v1`) has reviewed: the PR heads its last review
+// started on, so a fix round ends when the change does and a review of the
+// same head doesn't count as a round.
+message TaskReviews {
+  // The heads the last review started on; for an attempt that continues an
+  // earlier one's PRs, the earlier attempt's. A fix moves one of them.
+  repeated PrHead heads = 1;
+  // The `review` steps that counted as rounds: each reviewed a new head.
+  repeated uint32 rounds = 2;
+  // When the last review's findings went to the implementing session.
+  google.protobuf.Timestamp fix_sent_at = 3;
+}
+
+// A PR's head commit, as a review saw it.
+message PrHead {
+  string url = 1;
+  string sha = 2;
 }
 
 // A plan's lifecycle, one per root (docs/factory/architecture.md §1). Only

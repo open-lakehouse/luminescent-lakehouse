@@ -367,7 +367,7 @@ fn parse_key(pem: &str) -> Result<RsaKeyPair> {
 const QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      url title state merged isDraft reviewDecision headRefName baseRefName
+      url title state merged isDraft reviewDecision headRefName headRefOid baseRefName
       commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
     }
   }
@@ -477,6 +477,7 @@ pub fn status(pr: &Value) -> PrStatus {
         url: s(pr, "url").into(),
         title: s(pr, "title").into(),
         head: s(pr, "headRefName").into(),
+        head_sha: s(pr, "headRefOid").into(),
         base: s(pr, "baseRefName").into(),
         state: state.into(),
         draft: pr
@@ -588,7 +589,8 @@ mod tests {
     fn statuses() {
         let pr = json!({
             "url": "u", "title": "t", "state": "OPEN", "merged": false, "isDraft": true,
-            "reviewDecision": "CHANGES_REQUESTED", "headRefName": "h", "baseRefName": "main",
+            "reviewDecision": "CHANGES_REQUESTED", "headRefName": "h", "headRefOid": "abc123",
+            "baseRefName": "main",
             "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE"}}}]}
         });
         let got = status(&pr);
@@ -597,9 +599,11 @@ mod tests {
                 got.state.as_str(),
                 got.draft,
                 got.review_decision.as_str(),
-                got.checks.as_str()
+                got.checks.as_str(),
+                got.head.as_str(),
+                got.head_sha.as_str()
             ),
-            ("open", true, "changes_requested", "failing")
+            ("open", true, "changes_requested", "failing", "h", "abc123")
         );
         let merged = json!({"state": "MERGED", "merged": true, "commits": {"nodes": []}});
         let got = status(&merged);

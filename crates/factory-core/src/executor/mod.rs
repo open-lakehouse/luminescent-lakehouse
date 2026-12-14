@@ -281,6 +281,44 @@ pub fn follow_ups(step: &wg::Step) -> u32 {
     session_of(step).map_or(0, |s| s.follow_ups)
 }
 
+/// Whether one of the step's sub-agents is busy (launching, running or
+/// waiting), as last recorded. An archived one isn't, whatever it last said.
+pub fn sub_agents_busy(step: &wg::Step) -> bool {
+    session_of(step).is_some_and(|s| {
+        s.children.iter().any(|c| {
+            !c.archived
+                && matches!(
+                    SessionStatus::parse(&c.status),
+                    SessionStatus::Launching | SessionStatus::Running | SessionStatus::Waiting
+                )
+        })
+    })
+}
+
+/// Whether the step's session tree is busy: its own session runs or waits,
+/// or one of its sub-agents does. The tree is what the stop and archive
+/// rules follow: an orchestrating session ends its turn while its
+/// sub-agents work.
+pub fn tree_busy(step: &wg::Step, holder: &SessionView) -> bool {
+    matches!(
+        holder.status,
+        SessionStatus::Running | SessionStatus::Waiting
+    ) || sub_agents_busy(step)
+}
+
+/// When the step's session tree went quiet: the latest of its own session's
+/// and its sub-agents' `idle_since`.
+pub fn tree_idle_since(step: &wg::Step, holder: &SessionView) -> Option<DateTime<Utc>> {
+    let children: Vec<DateTime<Utc>> = session_of(step)
+        .map(|s| s.children)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|c| c.idle_since.as_option())
+        .filter_map(|t| DateTime::<Utc>::from_timestamp(t.seconds, 0))
+        .collect();
+    holder.idle_since.into_iter().chain(children).max()
+}
+
 /// A profile name, or the registry's default for `role`.
 pub fn profile_or_default(name: &str, role: &str, registry: &Registry) -> String {
     if !name.is_empty() {
@@ -385,6 +423,31 @@ pub(crate) mod testkit {
             .into(),
             ..Default::default()
         }
+    }
+
+    /// `step` with a sub-agent `id` last seen `status`.
+    pub fn with_child(mut step: wg::Step, id: &str, status: &str, archived: bool) -> wg::Step {
+        let mut s = session_of(&step).unwrap_or_default();
+        s.children.push(wg::SubSession {
+            session_id: id.into(),
+            parent_session_id: s.session_id.clone(),
+            name: "implementer".into(),
+            status: status.into(),
+            archived,
+            ..Default::default()
+        });
+        step.payload = pack(&s).into();
+        step
+    }
+
+    /// A PR at head commit `sha`.
+    pub fn pr_at(url: &str, state: &str, sha: &str) -> wg::Artifact {
+        let mut a = pr(url, state);
+        if let Some(wg::artifact::Artifact::PullRequest(p)) = &mut a.artifact {
+            p.head_sha = sha.into();
+            p.head = format!("feat/{url}");
+        }
+        a
     }
 
     pub fn pr(url: &str, state: &str) -> wg::Artifact {

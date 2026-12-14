@@ -278,6 +278,9 @@ message SubSession {
   bool archived = 7;
   // As on `OmnigentSession`.
   string items_cursor = 8;
+  // When it was first seen idle after it was last busy: a fix round's idle
+  // rule counts from the last of the session tree to go quiet.
+  google.protobuf.Timestamp idle_since = 9;
 }
 
 // A step waiting on a gate node or on the run's PRs.
@@ -320,6 +323,9 @@ message Artifact {
   // The step that produced it.
   uint32 step = 3;
   ArtifactSource source = 4;
+  // When `report_change` last reported it: a report after a fix round's
+  // findings went out is a new change.
+  google.protobuf.Timestamp reported_at = 5;
 }
 
 message PullRequest {
@@ -338,6 +344,9 @@ message PullRequest {
   string checks = 10;
   // Set when the PR is one of a group that lands together.
   Group group = 12;
+  // The head commit, as the code host reports it; empty without one. A fix
+  // round ends when it moves.
+  string head_sha = 13;
   reserved 11;
   reserved "stack";
 }

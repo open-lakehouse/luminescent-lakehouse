@@ -18,7 +18,10 @@ pub mod github;
 pub struct PrStatus {
     pub url: String,
     pub title: String,
+    /// The head branch.
     pub head: String,
+    /// The head commit.
+    pub head_sha: String,
     pub base: String,
     /// `open`, `merged` or `closed`.
     pub state: String,

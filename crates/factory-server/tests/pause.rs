@@ -118,7 +118,8 @@ async fn the_factory_messages_dont_pause() {
     );
     w.driver.message_from(&explore, FACTORY, "Now the tests.");
     r.pass().await.unwrap();
-    // A fix round's message too.
+    // A fix round's message too, once the sub-agent is done.
+    w.driver.idle(&explore);
     w.driver.open_pr("sess-1", PR);
     w.driver.idle("sess-1");
     r.pass().await.unwrap();
