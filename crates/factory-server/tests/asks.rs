@@ -334,6 +334,37 @@ async fn a_decline_stops_and_tells_the_holder() {
     assert_eq!(session_of(&run_of(f, &root, &t).await, 0).follow_ups, 1);
 }
 
+/// A comment that ends its sentence gets no second stop.
+#[tokio::test]
+async fn a_decline_comment_keeps_its_own_stop() {
+    for (comment, want) in [
+        (
+            "Use the Mac.",
+            "Operator declined factory_pushes: Use the Mac. Don't retry it",
+        ),
+        (
+            "Why push now?",
+            "Operator declined factory_pushes: Why push now? Don't retry it",
+        ),
+        (
+            "use the Mac",
+            "Operator declined factory_pushes: use the Mac. Don't retry it",
+        ),
+    ] {
+        let w = World::new().await;
+        let (root, _, r) = started(&w).await;
+        w.driver.ask_with("sess-1", push_gate("e1"));
+        r.pass().await.unwrap();
+        let (item, _) = the_ask(&w, &root).await;
+        resolve(&w, &item, "decline", comment, None).await;
+        r.pass().await.unwrap();
+        let sent = w.driver.session("sess-1").unwrap().sent;
+        let last = sent.last().unwrap();
+        assert!(last.starts_with(want), "{last}");
+        assert!(!last.contains(".."), "{last}");
+    }
+}
+
 #[tokio::test]
 async fn a_decline_without_a_comment_still_tells_the_holder() {
     let w = World::new().await;

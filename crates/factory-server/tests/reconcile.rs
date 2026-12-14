@@ -151,6 +151,7 @@ async fn a_task_runs_to_a_merged_pr() {
         run.state.as_known(),
         Some(wg::RunState::RUN_STATE_COMPLETED)
     );
+    assert_eq!(run.stage, "merged", "no longer awaiting_merge");
     assert!(run.lease_holder.is_empty());
     assert_eq!(phase(f, &t).await, wg::Phase::PHASE_DONE);
     assert_eq!(w.driver.created().len(), 2, "no session more than needed");

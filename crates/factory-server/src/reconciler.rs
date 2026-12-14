@@ -1580,6 +1580,14 @@ impl Reconciler {
                 }
             }
             Action::Complete { node_done } => {
+                // A run waiting for its merge that completes has merged: its
+                // stage says so, not that it still waits. (Set here, not by
+                // the executor, since a task hook may hold the completion.)
+                if run.stage == executor::stage::AWAITING_MERGE
+                    || run.stage == executor::stage::ESCALATED
+                {
+                    run.stage = executor::stage::MERGED.into();
+                }
                 runs::finish(run, wg::RunState::RUN_STATE_COMPLETED, "");
                 if node_done {
                     self.factory
@@ -2426,13 +2434,16 @@ impl Reconciler {
                 }
             }
             AskAction::Decline => {
+                // A comment that ends a sentence already gets no second stop.
                 let comment = if comment.is_empty() {
-                    String::new()
-                } else {
+                    ".".to_owned()
+                } else if comment.ends_with(['.', '!', '?']) {
                     format!(": {comment}")
+                } else {
+                    format!(": {comment}.")
                 };
                 let text = format!(
-                    "Operator declined {tool}{within}{comment}. Don't retry it; carry on another way, or propose."
+                    "Operator declined {tool}{within}{comment} Don't retry it; carry on another way, or propose."
                 );
                 self.restart(root, &item.run, item.step, &holder, &text)
                     .await?;

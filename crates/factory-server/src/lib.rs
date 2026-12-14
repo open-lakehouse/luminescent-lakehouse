@@ -1072,8 +1072,14 @@ impl FactoryService for FactoryApi {
             .resolve_attention(&item.r#ref, "resume", "", &who)
             .await
             .map_err(error)?;
+        // The run as resuming leaves it, as `PauseRun` answers with the
+        // paused one: the reconciler writes it (after restarting a session
+        // whose turn was cancelled), and it's working from then on.
+        let mut resumed = run;
+        resumed.state = wg::RunState::RUN_STATE_WORKING.into();
+        resumed.pause = Default::default();
         Response::ok(v1::ResumeRunResponse {
-            run: run.into(),
+            run: resumed.into(),
             ..Default::default()
         })
     }
