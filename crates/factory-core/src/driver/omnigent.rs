@@ -430,6 +430,7 @@ pub fn ask(e: &ElicitationRequest) -> Ask {
         questions,
         content_preview: e.content_preview.clone().unwrap_or_default(),
         policy_name,
+        phase: e.phase.clone().unwrap_or_default(),
     }
 }
 
@@ -611,6 +612,18 @@ pub fn driver_event(event: &Event) -> Option<DriverEvent> {
         } => Some(DriverEvent::TurnCancelled),
         Event::Unknown { kind, .. } if kind == "session.interrupted" => {
             Some(DriverEvent::Interrupted)
+        }
+        Event::Unknown { kind, data } if kind == "response.elicitation_resolved" => {
+            // The fields are top-level, or under `data` in an envelope.
+            let field = |k: &str| {
+                data.get(k)
+                    .or_else(|| data.get("data").and_then(|d| d.get(k)))
+                    .and_then(Value::as_str)
+            };
+            Some(DriverEvent::AskResolved {
+                elicitation_id: field("elicitation_id")?.to_owned(),
+                answered: field("reason") != Some("unanswered"),
+            })
         }
         Event::SessionStatus { status } => Some(DriverEvent::Status(SessionStatus::parse(status))),
         Event::ElicitationRequest(e) => Some(DriverEvent::Ask(Box::new(ask(e)))),
@@ -958,6 +971,34 @@ mod tests {
             )),
             Some(DriverEvent::Interrupted)
         );
+    }
+
+    /// A reconnect withdraws an ask unanswered; an answer resolves it.
+    #[test]
+    fn a_resolved_ask_says_whether_it_was_answered() {
+        for (data, answered) in [
+            (
+                r#"{"type":"response.elicitation_resolved","elicitation_id":"elicit_1","reason":"unanswered"}"#,
+                false,
+            ),
+            (
+                r#"{"type":"response.elicitation_resolved","elicitation_id":"elicit_1","action":"accept"}"#,
+                true,
+            ),
+            (
+                r#"{"data":{"elicitation_id":"elicit_1","reason":"unanswered"}}"#,
+                false,
+            ),
+        ] {
+            assert_eq!(
+                driver_event(&Event::parse(Some("response.elicitation_resolved"), data)),
+                Some(DriverEvent::AskResolved {
+                    elicitation_id: "elicit_1".into(),
+                    answered,
+                }),
+                "{data}"
+            );
+        }
     }
 
     #[test]

@@ -480,6 +480,66 @@ impl FakeDriver {
                 .retain(|a| a.elicitation_id != elicitation_id);
             s.snapshot.status = SessionStatus::Running;
         });
+        self.emit(
+            holder,
+            vec![DriverEvent::AskResolved {
+                elicitation_id: elicitation_id.into(),
+                answered: true,
+            }],
+        );
+    }
+
+    /// Omnigent withdraws an ask unanswered (`reason: unanswered`), as a
+    /// runner reconnect does: it leaves the pending list of its root
+    /// (`holder`), and the root's stream says so.
+    pub fn withdraw(&self, holder: &str, elicitation_id: &str) {
+        self.update(holder, |s| {
+            s.snapshot
+                .asks
+                .retain(|a| a.elicitation_id != elicitation_id);
+        });
+        self.emit(
+            holder,
+            vec![DriverEvent::AskResolved {
+                elicitation_id: elicitation_id.into(),
+                answered: false,
+            }],
+        );
+    }
+
+    /// A runner reconnect: Omnigent withdraws the ask `old` listed on
+    /// `holder` and raises the same tool call's ask again as `new`, the
+    /// same in everything but its id.
+    pub fn reraise(&self, holder: &str, old: &str, new: &str) {
+        let ask = self.with(|s| {
+            s.sessions[holder]
+                .snapshot
+                .asks
+                .iter()
+                .find(|a| a.elicitation_id == old)
+                .cloned()
+                .expect("no such pending ask")
+        });
+        self.withdraw(holder, old);
+        let asker = ask.target.clone().unwrap_or_else(|| holder.to_owned());
+        self.ask_with(
+            &asker,
+            Ask {
+                elicitation_id: new.into(),
+                ..ask
+            },
+        );
+    }
+
+    /// Whether `holder` lists `elicitation_id` as pending.
+    pub fn pending(&self, holder: &str, elicitation_id: &str) -> bool {
+        self.with(|s| {
+            s.sessions[holder]
+                .snapshot
+                .asks
+                .iter()
+                .any(|a| a.elicitation_id == elicitation_id)
+        })
     }
 
     /// The session fails.
@@ -856,13 +916,13 @@ impl OmnigentDriver for FakeDriver {
                 action,
                 content,
             });
-            if !found {
-                return Err(not_found(&format!(
-                    "{session}'s elicitation {elicitation_id}"
-                )));
-            }
-            Ok(root)
+            // Omnigent answers `202` for an id it doesn't have (a stale
+            // one), and nothing happens.
+            Ok::<_, Error>(found.then_some(root))
         })?;
+        let Some(root) = root else {
+            return Ok(());
+        };
         // An accept or a cancel lets the turn go on. A decline cancels it,
         // and the runner, the root's, loses its tools.
         let declined = action == AskAction::Decline;

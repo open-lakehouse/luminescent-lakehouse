@@ -319,6 +319,8 @@ pub struct Ask {
     /// What is asked about (a tool call's arguments).
     pub content_preview: String,
     pub policy_name: String,
+    /// The policy-engine phase (`tool_call`, `pre_tool_use`).
+    pub phase: String,
 }
 
 /// One of `AskUserQuestion`'s questions.
@@ -456,6 +458,14 @@ pub enum DriverEvent {
     /// The turn ended in an error (`response.failed`).
     TurnFailed(String),
     Ask(Box<Ask>),
+    /// An ask left the pending list (`response.elicitation_resolved`):
+    /// `answered` when someone answered it, false when Omnigent withdrew it
+    /// unanswered (`reason: unanswered`), as a runner reconnect does before
+    /// it raises the same call's ask again under a new id.
+    AskResolved {
+        elicitation_id: String,
+        answered: bool,
+    },
     PullRequests(DetectedPrs),
     /// Someone interrupted the session (`session.interrupted`); no actor.
     Interrupted,

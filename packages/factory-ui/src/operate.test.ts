@@ -122,6 +122,7 @@ describe("attention", () => {
     expect(resolutionLabel(item({ resolution: "answered_elsewhere" }))).toBe(
       "answered in Omnigent",
     );
+    expect(resolutionLabel(item({ resolution: "expired" }))).toBe("closed: its tool call ended");
     expect(resolutionLabel(item({ resolution: "resume", resolvedBy: "ada" }))).toBe(
       "resumed by ada",
     );

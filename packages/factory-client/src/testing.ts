@@ -2129,6 +2129,8 @@ export interface InboxSeed {
   proposalWaiting: string;
   proposalNothing: string;
   answeredElsewhere: string;
+  /** An ask whose tool call ended before the operator's accept landed. */
+  askExpired: string;
   amendmentHeld: string;
   /** The runs they're on. */
   runs: { paused: string; stalled: string; escalated: string };
@@ -2446,6 +2448,25 @@ export function seedInbox(fake: FakeFactory, root: string): InboxSeed {
     }),
     ...resolved(-2400, "", "answered_elsewhere"),
   }).ref;
+  const askExpired = fake.putAttention({
+    ref: "mem:att-expired",
+    kind: AttentionKind.ASK,
+    node: core,
+    run: demo.ref,
+    step: 0,
+    summary: "Allow a push to factory/olai-core-1",
+    detail: packPayload(AskDetailSchema, {
+      sessionId: "sess-demo-1",
+      elicitationId: "elicit_3",
+      supersededIds: ["elicit_1", "elicit_2"],
+      tool: "factory_pushes",
+      mode: "url",
+      message: "Push to factory/olai-core-1?",
+      turn: 2,
+      outcome: "its tool call ended before anyone answered",
+    }),
+    ...resolved(-2300, "", "expired"),
+  }).ref;
   const amendmentHeld = fake.putAttention({
     ref: "mem:att-amendment-held",
     kind: AttentionKind.APPROVAL,
@@ -2472,6 +2493,7 @@ export function seedInbox(fake: FakeFactory, root: string): InboxSeed {
     proposalWaiting,
     proposalNothing,
     answeredElsewhere,
+    askExpired,
     amendmentHeld,
     runs: { paused: demo.ref, stalled: stalledRun.ref, escalated: escalatedRun.ref },
     added: { approved: ui, waiting: schemaTask },

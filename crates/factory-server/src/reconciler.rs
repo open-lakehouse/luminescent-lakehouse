@@ -88,6 +88,12 @@ pub const DRIVE_ERROR_GRACE: chrono::Duration = chrono::Duration::minutes(10);
 /// back within seconds, so one still gone after this has died.
 pub const OUTAGE_GRACE: chrono::Duration = chrono::Duration::minutes(2);
 
+/// How long an ask may be gone from its session's pending list, without an
+/// answer, before its item is closed (`expired`): a runner reconnect
+/// withdraws an ask and raises the same tool call's again under a new id,
+/// which keeps the item.
+pub const ASK_GONE_GRACE: chrono::Duration = chrono::Duration::minutes(2);
+
 /// How the reconciler runs.
 #[derive(Clone)]
 pub struct Config {
@@ -176,6 +182,9 @@ struct Followed {
     /// Whether the last turn was cancelled, as the stream told since the
     /// last pass.
     cancelled: Option<bool>,
+    /// The asks the stream said left the pending list, by id: whether
+    /// someone answered them, or Omnigent withdrew them unanswered.
+    resolved: HashMap<String, bool>,
 }
 
 /// What following a session saw this pass.
@@ -189,6 +198,8 @@ struct Seen {
     /// An interrupt cancelled a turn since the last pass.
     interrupt: bool,
     cancelled: Option<bool>,
+    /// The asks that left the pending list, by id: answered or not.
+    resolved: HashMap<String, bool>,
 }
 
 /// See the [module docs](self).
@@ -722,6 +733,7 @@ impl Reconciler {
                 snapshot,
                 interrupt,
                 cancelled,
+                resolved,
             } = self.follow(&session).await;
             let pending = snapshot.as_ref().map(|s| s.asks.clone());
             let children = if view.missing {
@@ -806,6 +818,10 @@ impl Reconciler {
                         .collect()
                 })
                 .unwrap_or_default();
+            // Close the asks whose tool calls have ended first, so a later
+            // turn's call with the same arguments gets its own item.
+            self.expire_asks(root, run, &session, view.turns, pending.as_deref())
+                .await?;
             for ask in asks {
                 let sub_agent = ask.target.as_ref().map(|t| {
                     names
@@ -813,11 +829,17 @@ impl Reconciler {
                         .cloned()
                         .unwrap_or_else(|| "a sub-agent".into())
                 });
-                self.raise_ask(root, run, index, &session, &ask, sub_agent)
+                let listed = Listed {
+                    holder: &session,
+                    turn: view.turns,
+                    pending: pending.as_deref(),
+                    resolved: &resolved,
+                };
+                self.raise_ask(root, run, index, &listed, &ask, sub_agent)
                     .await?;
             }
             if let Some(pending) = &pending {
-                self.answered_elsewhere(root, run, &session, pending)
+                self.answered_elsewhere(root, run, &session, pending, &resolved)
                     .await?;
             }
             seen.sessions.insert(index, view);
@@ -952,6 +974,7 @@ impl Reconciler {
                         snapshot: None,
                         interrupt: false,
                         cancelled: None,
+                        resolved: f.resolved.clone(),
                     };
                 }
                 Err(e) => tracing::warn!(session, "stream: {e}"),
@@ -985,6 +1008,12 @@ impl Reconciler {
                     }
                     DriverEvent::TurnFailed(e) => f.view.error = e,
                     DriverEvent::Ask(ask) => f.asks.push(*ask),
+                    DriverEvent::AskResolved {
+                        elicitation_id,
+                        answered,
+                    } => {
+                        f.resolved.insert(elicitation_id, answered);
+                    }
                     DriverEvent::PullRequests(prs) => {
                         f.view.prs_synced = prs.synced;
                         f.prs = prs;
@@ -1041,6 +1070,7 @@ impl Reconciler {
             snapshot,
             interrupt: std::mem::take(&mut f.interrupt),
             cancelled: f.cancelled.take(),
+            resolved: f.resolved.clone(),
         }
     }
 
@@ -1168,26 +1198,51 @@ impl Reconciler {
         Ok(())
     }
 
-    /// Raise `ask`, listed on the step's session `holder`, unless an item
-    /// has it already: dedupe is on the session it belongs to and its id.
+    /// Raise `ask`, listed on the step's session, unless an item has it
+    /// already: dedupe is on the session it belongs to and its id, or one it
+    /// had before. An ask for the same tool call as an item's, in the same
+    /// turn, whose id has left the pending list is that call's ask raised
+    /// again (a runner reconnect does that, under a new id): the item takes
+    /// the new id, and nothing new is raised.
     async fn raise_ask(
         &self,
         root: &str,
         run: &wg::Run,
         step: u32,
-        holder: &str,
+        listed: &Listed<'_>,
         ask: &Ask,
         sub_agent: Option<String>,
     ) -> Result<()> {
+        let holder = listed.holder;
         let target = ask.target_or(holder);
-        let known = self
-            .factory
-            .attention(Some(root), true)
-            .await?
-            .iter()
-            .filter_map(ask_detail)
-            .any(|d| d.elicitation_id == ask.elicitation_id && ask_target(&d) == target);
+        let items = self.factory.attention(Some(root), true).await?;
+        let known = items.iter().filter_map(ask_detail).any(|d| {
+            ask_target(&d) == target
+                && (d.elicitation_id == ask.elicitation_id
+                    || d.superseded_ids.contains(&ask.elicitation_id))
+        });
         if known {
+            return Ok(());
+        }
+        let again = items
+            .into_iter()
+            .filter(|a| a.run == run.r#ref && !a.applied)
+            .filter_map(|a| ask_detail(&a).map(|d| (a, d)))
+            .find(|(_, d)| {
+                ask_holder(d) == holder
+                    && same_call(d, ask, holder)
+                    && (d.turn == 0 || d.turn == listed.turn)
+                    && listed.gone(d)
+            });
+        if let Some((mut item, mut d)) = again {
+            tracing::info!(item = %item.r#ref, was = %d.elicitation_id, now = %ask.elicitation_id, "the same tool call's ask, raised again");
+            let was = std::mem::replace(&mut d.elicitation_id, ask.elicitation_id.clone());
+            d.superseded_ids.push(was);
+            d.gone_at = Default::default();
+            item.detail = payload::pack(&d).into();
+            self.factory
+                .update_attention(root, &item, &self.who)
+                .await?;
             return Ok(());
         }
         let questions = ask
@@ -1235,6 +1290,8 @@ impl Reconciler {
                         content_preview: ask.content_preview.clone(),
                         policy_name: ask.policy_name.clone(),
                         sub_agent: sub_agent.unwrap_or_default(),
+                        phase: ask.phase.clone(),
+                        turn: listed.turn,
                         ..Default::default()
                     })
                     .into(),
@@ -1247,34 +1304,110 @@ impl Reconciler {
     }
 
     /// The run's open asks on `holder` that left its pending list without
-    /// the factory resolving them were answered elsewhere (in Omnigent's
-    /// own UI): resolve them with nobody named, and forward nothing.
+    /// the factory resolving them. One someone answered (in Omnigent's own
+    /// UI) is resolved with nobody named, and nothing is forwarded. One
+    /// Omnigent withdrew, or that left without a word, gets `gone_at`: a
+    /// reconnect raises the same call's ask again under a new id within
+    /// seconds, which [`Self::raise_ask`] gives the item. One still gone
+    /// after [`ASK_GONE_GRACE`] is closed as `expired`.
     async fn answered_elsewhere(
         &self,
         root: &str,
         run: &wg::Run,
         holder: &str,
         pending: &[Ask],
+        resolved: &HashMap<String, bool>,
+    ) -> Result<()> {
+        let now = self.now();
+        for mut item in self.factory.attention(Some(root), false).await? {
+            if item.run != run.r#ref {
+                continue;
+            }
+            let Some(mut d) = ask_detail(&item) else {
+                continue;
+            };
+            if ask_holder(&d) != holder {
+                continue;
+            }
+            if pending.iter().any(|a| {
+                a.elicitation_id == d.elicitation_id && a.target_or(holder) == ask_target(&d)
+            }) {
+                if d.gone_at.as_option().is_some() {
+                    d.gone_at = Default::default();
+                    item.detail = payload::pack(&d).into();
+                    self.factory
+                        .update_attention(root, &item, &self.who)
+                        .await?;
+                }
+                continue;
+            }
+            if resolved.get(&d.elicitation_id) == Some(&true) {
+                tracing::info!(item = %item.r#ref, "the ask was answered elsewhere");
+                close(&mut item, ANSWERED_ELSEWHERE, d);
+                self.factory
+                    .update_attention(root, &item, &self.who)
+                    .await?;
+                continue;
+            }
+            match d.gone_at.as_option().map(|t| t.seconds) {
+                None => {
+                    d.gone_at = timestamp(now).into();
+                    item.detail = payload::pack(&d).into();
+                }
+                Some(since) if now.timestamp() - since >= ASK_GONE_GRACE.num_seconds() => {
+                    tracing::info!(item = %item.r#ref, "the ask is gone, and wasn't raised again: closing it");
+                    d.outcome = "Omnigent withdrew it, and it wasn't raised again".into();
+                    close(&mut item, EXPIRED, d);
+                }
+                Some(_) => continue,
+            }
+            self.factory
+                .update_attention(root, &item, &self.who)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Close the run's open asks on `holder` whose tool calls have ended:
+    /// the holder has started a turn since the one that raised them (a
+    /// blocked tool call holds its turn, and a message queues behind it).
+    /// Each is cancelled in Omnigent, so the runner's leftover wait stops
+    /// raising it again on every reconnect, and its item is `expired`.
+    /// `cancel`, never `decline`: a decline interrupts the current turn.
+    async fn expire_asks(
+        &self,
+        root: &str,
+        run: &wg::Run,
+        holder: &str,
+        turns: u32,
+        pending: Option<&[Ask]>,
     ) -> Result<()> {
         for mut item in self.factory.attention(Some(root), false).await? {
             if item.run != run.r#ref {
                 continue;
             }
-            let Some(d) = ask_detail(&item) else {
+            let Some(mut d) = ask_detail(&item) else {
                 continue;
             };
-            if ask_holder(&d) != holder
-                || pending.iter().any(|a| {
-                    a.elicitation_id == d.elicitation_id && a.target_or(holder) == ask_target(&d)
-                })
-            {
+            if ask_holder(&d) != holder || d.turn == 0 || turns <= d.turn {
                 continue;
             }
-            tracing::info!(item = %item.r#ref, "the ask was answered elsewhere");
-            item.resolved = true;
-            item.resolution = ANSWERED_ELSEWHERE.into();
-            item.resolved_at = Timestamp::now().into();
-            item.applied = true;
+            let target = ask_target(&d).to_owned();
+            let listed = pending.is_none_or(|p| {
+                p.iter()
+                    .any(|a| a.elicitation_id == d.elicitation_id && a.target_or(holder) == target)
+            });
+            if listed
+                && let Err(e) = self
+                    .driver
+                    .resolve_ask(&target, &d.elicitation_id, AskAction::Cancel, None)
+                    .await
+            {
+                tracing::warn!(item = %item.r#ref, "cancelling a stale ask: {e}");
+            }
+            tracing::info!(item = %item.r#ref, "the ask's tool call has ended: closing it");
+            d.outcome = "its tool call ended before anyone answered".into();
+            close(&mut item, EXPIRED, d);
             self.factory
                 .update_attention(root, &item, &self.who)
                 .await?;
@@ -1952,7 +2085,8 @@ impl Reconciler {
                         .run(root, &item.run)
                         .await
                         .is_ok_and(|r| runs::is_live(&r));
-                    if live && let Err(e) = self.answer(root, &item, resolution).await {
+                    let resolution = resolution.to_owned();
+                    if live && let Err(e) = self.answer(root, &mut item, &resolution).await {
                         tracing::warn!(item = %item.r#ref, "forwarding the answer: {e}");
                         continue;
                     }
@@ -2186,19 +2320,92 @@ impl Reconciler {
     /// and with it the holder's tools (a sub-agent runs in its parent's
     /// runner), so the holder is stopped and told, and the message counts
     /// as a follow-up: the executor waits for the turn it starts.
-    async fn answer(&self, root: &str, item: &wg::Attention, resolution: &str) -> Result<()> {
-        let detail = ask_detail(item).unwrap_or_default();
-        let (target, holder) = (ask_target(&detail), ask_holder(&detail));
+    ///
+    /// Only to a call that is still waiting: Omnigent accepts an answer to
+    /// an id it no longer has (`202`) and does nothing with it. An ask that
+    /// isn't pending (nor raised again under a new id), or whose holder has
+    /// started a turn since, belongs to a call that has ended. Nothing is
+    /// sent but a `cancel` for a leftover wait, the item says so, and an
+    /// accept tells the holder it came too late.
+    async fn answer(&self, root: &str, item: &mut wg::Attention, resolution: &str) -> Result<()> {
+        let mut detail = ask_detail(item).unwrap_or_default();
+        let (target, holder) = (
+            ask_target(&detail).to_owned(),
+            ask_holder(&detail).to_owned(),
+        );
         let (action, content) = match resolution {
             "accept" => (AskAction::Accept, item.content.as_option().map(from_struct)),
             "decline" => (AskAction::Decline, None),
             _ => (AskAction::Cancel, None),
         };
-        match self
-            .driver
-            .resolve_ask(target, &detail.elicitation_id, action, content)
-            .await
-        {
+        let tool = if detail.tool.is_empty() {
+            "the tool call".to_owned()
+        } else {
+            detail.tool.clone()
+        };
+        let within = if detail.sub_agent.is_empty() {
+            String::new()
+        } else {
+            format!(" in {}", detail.sub_agent)
+        };
+        let snap = match self.driver.snapshot(&holder).await {
+            Ok(snap) => snap,
+            // Gone already, with its session.
+            Err(Error::NotFound(e)) => {
+                tracing::info!(item = %item.r#ref, "the ask is gone: {e}");
+                return Ok(());
+            }
+            Err(e) => return Err(e),
+        };
+        let current = snap
+            .asks
+            .iter()
+            .find(|a| a.elicitation_id == detail.elicitation_id && a.target_or(&holder) == target)
+            .or_else(|| {
+                snap.asks.iter().find(|a| {
+                    same_call(&detail, a, &holder)
+                        && (detail.turn == 0 || snap.turns == detail.turn)
+                })
+            })
+            .map(|a| a.elicitation_id.clone());
+        let ended = detail.turn > 0 && snap.turns > detail.turn;
+        let id = match current {
+            Some(id) if !ended => id,
+            leftover => {
+                tracing::info!(item = %item.r#ref, "the ask's tool call had ended: not sending the {resolution}");
+                if let Some(id) = leftover
+                    && let Err(e) = self
+                        .driver
+                        .resolve_ask(&target, &id, AskAction::Cancel, None)
+                        .await
+                {
+                    tracing::warn!(item = %item.r#ref, "cancelling a stale ask: {e}");
+                }
+                detail.outcome =
+                    format!("its tool call had ended, so the {resolution} wasn't sent");
+                item.detail = payload::pack(&detail).into();
+                let active = self.factory.run(root, &item.run).await.is_ok_and(|r| {
+                    r.steps.iter().any(|s| {
+                        s.index == item.step
+                            && s.state.as_known() == Some(wg::StepState::STEP_STATE_ACTIVE)
+                    })
+                });
+                if action == AskAction::Accept && active {
+                    let text = format!(
+                        "Operator approved {tool}{within}, but that call had already ended. Run it again if it's still needed."
+                    );
+                    self.message_step(root, &item.run, item.step, &holder, &text, false)
+                        .await?;
+                }
+                return Ok(());
+            }
+        };
+        if id != detail.elicitation_id {
+            let was = std::mem::replace(&mut detail.elicitation_id, id.clone());
+            detail.superseded_ids.push(was);
+            item.detail = payload::pack(&detail).into();
+        }
+        match self.driver.resolve_ask(&target, &id, action, content).await {
             Ok(()) => {}
             // Gone already: answered elsewhere, or its session is.
             Err(Error::NotFound(e)) => {
@@ -2207,28 +2414,18 @@ impl Reconciler {
             }
             Err(e) => return Err(e),
         }
-        let tool = if detail.tool.is_empty() {
-            "the tool call"
-        } else {
-            detail.tool.as_str()
-        };
         let comment = item.comment.trim();
         match action {
             AskAction::Accept if !comment.is_empty() => {
                 if let Err(e) = self
                     .driver
-                    .send(target, &format!("Operator on {tool}: {comment}"))
+                    .send(&target, &format!("Operator on {tool}: {comment}"))
                     .await
                 {
                     tracing::warn!(item = %item.r#ref, "sending the comment: {e}");
                 }
             }
             AskAction::Decline => {
-                let within = if detail.sub_agent.is_empty() {
-                    String::new()
-                } else {
-                    format!(" in {}", detail.sub_agent)
-                };
                 let comment = if comment.is_empty() {
                     String::new()
                 } else {
@@ -2237,7 +2434,7 @@ impl Reconciler {
                 let text = format!(
                     "Operator declined {tool}{within}{comment}. Don't retry it; carry on another way, or propose."
                 );
-                self.restart(root, &item.run, item.step, holder, &text)
+                self.restart(root, &item.run, item.step, &holder, &text)
                     .await?;
             }
             _ => {}
@@ -2257,9 +2454,26 @@ impl Reconciler {
         session: &str,
         text: &str,
     ) -> Result<()> {
-        match self.driver.stop(session).await {
-            Ok(()) | Err(Error::NotFound(_)) => {}
-            Err(e) => tracing::warn!(session, "stopping: {e}"),
+        self.message_step(root, run_ref, step, session, text, true)
+            .await
+    }
+
+    /// Send the step's session `text`, after stopping it if `stop`, and count
+    /// the message as one of its follow-ups.
+    async fn message_step(
+        &self,
+        root: &str,
+        run_ref: &str,
+        step: u32,
+        session: &str,
+        text: &str,
+        stop: bool,
+    ) -> Result<()> {
+        if stop {
+            match self.driver.stop(session).await {
+                Ok(()) | Err(Error::NotFound(_)) => {}
+                Err(e) => tracing::warn!(session, "stopping: {e}"),
+            }
         }
         self.driver.send(session, text).await?;
         let mut run = self.factory.run(root, run_ref).await?;
@@ -2404,6 +2618,59 @@ const RUNNER_GONE: &str = "The session's runner went away; carry on with the tas
 
 /// How an ask answered outside the factory is resolved.
 const ANSWERED_ELSEWHERE: &str = "answered_elsewhere";
+
+/// How an ask whose tool call ended unanswered is resolved.
+const EXPIRED: &str = "expired";
+
+/// Where an ask is listed: on the step's session `holder`, in its `turn`,
+/// with its `pending` list when the snapshot was read this pass, and what
+/// its stream said left the list (`resolved`).
+struct Listed<'a> {
+    holder: &'a str,
+    turn: u32,
+    pending: Option<&'a [Ask]>,
+    resolved: &'a HashMap<String, bool>,
+}
+
+impl Listed<'_> {
+    /// Whether the item's ask has left the pending list.
+    fn gone(&self, d: &wg::AskDetail) -> bool {
+        d.gone_at.as_option().is_some()
+            || self.resolved.get(&d.elicitation_id) == Some(&false)
+            || self.pending.is_some_and(|p| {
+                !p.iter().any(|a| {
+                    a.elicitation_id == d.elicitation_id
+                        && a.target_or(self.holder) == ask_target(d)
+                })
+            })
+    }
+}
+
+/// Close an ask item the factory resolves itself, with nothing forwarded.
+fn close(item: &mut wg::Attention, resolution: &str, detail: wg::AskDetail) {
+    item.resolved = true;
+    item.resolution = resolution.into();
+    item.resolved_at = Timestamp::now().into();
+    item.applied = true;
+    item.detail = payload::pack(&detail).into();
+}
+
+/// Whether an item's ask and `ask`, listed on `holder`, are for the same
+/// tool call: Omnigent gives a call's ask a new id each time it raises it,
+/// and nothing else that names the call, so it's the session that asked,
+/// the policy and phase, the prompt and the call's arguments.
+fn same_call(d: &wg::AskDetail, ask: &Ask, holder: &str) -> bool {
+    ask_target(d) == ask.target_or(holder)
+        && d.tool == ask.tool
+        && d.policy_name == ask.policy_name
+        && d.phase == ask.phase
+        && d.message == ask.message
+        && d.content_preview == ask.content_preview
+        && d.questions
+            .iter()
+            .map(|q| &q.question)
+            .eq(ask.questions.iter().map(|q| &q.question))
+}
 
 /// An ASK item's detail.
 /// The revision an amendment's `approval` is about; `None` for one raised
