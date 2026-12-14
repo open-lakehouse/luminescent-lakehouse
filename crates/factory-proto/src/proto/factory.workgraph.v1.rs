@@ -8287,6 +8287,60 @@ pub struct AskDetail {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub sub_agent: ::buffa::alloc::string::String,
+    /// The policy-engine phase (`tool_call`, `pre_tool_use`).
+    ///
+    /// Field 13: `phase`
+    #[serde(
+        rename = "phase",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub phase: ::buffa::alloc::string::String,
+    /// The holder's turn count when it was raised; 0 on items from before.
+    /// A blocked tool call holds its turn, so once the holder has started a
+    /// later one, the call has ended: the ask is closed (`expired`), and an
+    /// answer isn't forwarded.
+    ///
+    /// Field 14: `turn`
+    #[serde(
+        rename = "turn",
+        with = "::buffa::json_helpers::uint32",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
+    )]
+    pub turn: u32,
+    /// When its elicitation left the pending list without an answer (Omnigent
+    /// withdrew it); unset while it's pending. Closed as `expired` once it
+    /// stays gone for a grace, since a reconnect withdraws an ask and raises it
+    /// again under a new id.
+    ///
+    /// Field 15: `gone_at`
+    #[serde(
+        rename = "goneAt",
+        alias = "gone_at",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub gone_at: ::buffa::MessageField<::buffa_types::google::protobuf::Timestamp>,
+    /// The ids Omnigent raised this same tool call's ask under before
+    /// `elicitation_id`: a runner reconnect raises it again under a new one.
+    ///
+    /// Field 16: `superseded_ids`
+    #[serde(
+        rename = "supersededIds",
+        alias = "superseded_ids",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub superseded_ids: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    /// What came of it when its answer couldn't be delivered: the tool call
+    /// had ended.
+    ///
+    /// Field 17: `outcome`
+    #[serde(
+        rename = "outcome",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub outcome: ::buffa::alloc::string::String,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -8306,6 +8360,11 @@ impl ::core::fmt::Debug for AskDetail {
             .field("content_preview", &self.content_preview)
             .field("policy_name", &self.policy_name)
             .field("sub_agent", &self.sub_agent)
+            .field("phase", &self.phase)
+            .field("turn", &self.turn)
+            .field("gone_at", &self.gone_at)
+            .field("superseded_ids", &self.superseded_ids)
+            .field("outcome", &self.outcome)
             .finish()
     }
 }
@@ -8392,6 +8451,26 @@ impl ::buffa::Message for AskDetail {
         }
         if !self.sub_agent.is_empty() {
             size += 1u32 + ::buffa::types::string_encoded_len(&self.sub_agent) as u32;
+        }
+        if !self.phase.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.phase) as u32;
+        }
+        if self.turn != 0u32 {
+            size += 1u32 + ::buffa::types::uint32_encoded_len(self.turn) as u32;
+        }
+        if self.gone_at.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.gone_at.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
+        for v in &self.superseded_ids {
+            size += 2u32 + ::buffa::types::string_encoded_len(v) as u32;
+        }
+        if !self.outcome.is_empty() {
+            size += 2u32 + ::buffa::types::string_encoded_len(&self.outcome) as u32;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
@@ -8500,6 +8579,44 @@ impl ::buffa::Message for AskDetail {
                 )
                 .encode(buf);
             ::buffa::types::encode_string(&self.sub_agent, buf);
+        }
+        if !self.phase.is_empty() {
+            ::buffa::encoding::Tag::new(
+                    13u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(&self.phase, buf);
+        }
+        if self.turn != 0u32 {
+            ::buffa::encoding::Tag::new(14u32, ::buffa::encoding::WireType::Varint)
+                .encode(buf);
+            ::buffa::types::encode_uint32(self.turn, buf);
+        }
+        if self.gone_at.is_set() {
+            ::buffa::encoding::Tag::new(
+                    15u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+            self.gone_at.write_to(__cache, buf);
+        }
+        for v in &self.superseded_ids {
+            ::buffa::encoding::Tag::new(
+                    16u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(v, buf);
+        }
+        if !self.outcome.is_empty() {
+            ::buffa::encoding::Tag::new(
+                    17u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(&self.outcome, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -8640,6 +8757,60 @@ impl ::buffa::Message for AskDetail {
                 }
                 ::buffa::types::merge_string(&mut self.sub_agent, buf)?;
             }
+            13u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 13u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::types::merge_string(&mut self.phase, buf)?;
+            }
+            14u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 14u32,
+                        expected: 0u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                self.turn = ::buffa::types::decode_uint32(buf)?;
+            }
+            15u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 15u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::Message::merge_length_delimited(
+                    self.gone_at.get_or_insert_default(),
+                    buf,
+                    depth,
+                )?;
+            }
+            16u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 16u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                self.superseded_ids.push(::buffa::types::decode_string(buf)?);
+            }
+            17u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 17u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::types::merge_string(&mut self.outcome, buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, depth)?);
@@ -8660,6 +8831,11 @@ impl ::buffa::Message for AskDetail {
         self.content_preview.clear();
         self.policy_name.clear();
         self.sub_agent.clear();
+        self.phase.clear();
+        self.turn = 0u32;
+        self.gone_at = ::buffa::MessageField::none();
+        self.superseded_ids.clear();
+        self.outcome.clear();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -31544,6 +31720,36 @@ pub mod __buffa {
             ///
             /// Field 12: `sub_agent`
             pub sub_agent: &'a str,
+            /// The policy-engine phase (`tool_call`, `pre_tool_use`).
+            ///
+            /// Field 13: `phase`
+            pub phase: &'a str,
+            /// The holder's turn count when it was raised; 0 on items from before.
+            /// A blocked tool call holds its turn, so once the holder has started a
+            /// later one, the call has ended: the ask is closed (`expired`), and an
+            /// answer isn't forwarded.
+            ///
+            /// Field 14: `turn`
+            pub turn: u32,
+            /// When its elicitation left the pending list without an answer (Omnigent
+            /// withdrew it); unset while it's pending. Closed as `expired` once it
+            /// stays gone for a grace, since a reconnect withdraws an ask and raises it
+            /// again under a new id.
+            ///
+            /// Field 15: `gone_at`
+            pub gone_at: ::buffa::MessageFieldView<
+                ::buffa_types::google::protobuf::__buffa::view::TimestampView<'a>,
+            >,
+            /// The ids Omnigent raised this same tool call's ask under before
+            /// `elicitation_id`: a runner reconnect raises it again under a new one.
+            ///
+            /// Field 16: `superseded_ids`
+            pub superseded_ids: ::buffa::RepeatedView<'a, &'a str>,
+            /// What came of it when its answer couldn't be delivered: the tool call
+            /// had ended.
+            ///
+            /// Field 17: `outcome`
+            pub outcome: &'a str,
             pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
         }
         impl<'a> AskDetailView<'a> {
@@ -31734,6 +31940,66 @@ pub mod __buffa {
                             }
                             view.sub_agent = ::buffa::types::borrow_str(&mut cur)?;
                         }
+                        13u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 13u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.phase = ::buffa::types::borrow_str(&mut cur)?;
+                        }
+                        14u32 => {
+                            if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 14u32,
+                                    expected: 0u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.turn = ::buffa::types::decode_uint32(&mut cur)?;
+                        }
+                        15u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 15u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            if depth == 0 {
+                                return Err(::buffa::DecodeError::RecursionLimitExceeded);
+                            }
+                            let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                            match view.gone_at.as_mut() {
+                                Some(existing) => existing._merge_into_view(sub, depth - 1)?,
+                                None => {
+                                    view.gone_at = ::buffa::MessageFieldView::set(
+                                        ::buffa_types::google::protobuf::__buffa::view::TimestampView::_decode_depth(
+                                            sub,
+                                            depth - 1,
+                                        )?,
+                                    );
+                                }
+                            }
+                        }
+                        17u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 17u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.outcome = ::buffa::types::borrow_str(&mut cur)?;
+                        }
                         9u32 => {
                             if tag.wire_type()
                                 != ::buffa::encoding::WireType::LengthDelimited
@@ -31755,6 +32021,19 @@ pub mod __buffa {
                                         depth - 1,
                                     )?,
                                 );
+                        }
+                        16u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 16u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.superseded_ids
+                                .push(::buffa::types::borrow_str(&mut cur)?);
                         }
                         _ => {
                             ::buffa::encoding::skip_field_depth(tag, &mut cur, depth)?;
@@ -31815,6 +32094,22 @@ pub mod __buffa {
                     content_preview: self.content_preview.to_string(),
                     policy_name: self.policy_name.to_string(),
                     sub_agent: self.sub_agent.to_string(),
+                    phase: self.phase.to_string(),
+                    turn: self.turn,
+                    gone_at: match self.gone_at.as_option() {
+                        Some(v) => {
+                            ::buffa::MessageField::<
+                                ::buffa_types::google::protobuf::Timestamp,
+                            >::some(v.to_owned_from_source(__buffa_src))
+                        }
+                        None => ::buffa::MessageField::none(),
+                    },
+                    superseded_ids: self
+                        .superseded_ids
+                        .iter()
+                        .map(|s| s.to_string())
+                        .collect(),
+                    outcome: self.outcome.to_string(),
                     __buffa_unknown_fields: self
                         .__buffa_unknown_fields
                         .to_owned()
@@ -31897,6 +32192,29 @@ pub mod __buffa {
                     size
                         += 1u32
                             + ::buffa::types::string_encoded_len(&self.sub_agent) as u32;
+                }
+                if !self.phase.is_empty() {
+                    size
+                        += 1u32 + ::buffa::types::string_encoded_len(&self.phase) as u32;
+                }
+                if self.turn != 0u32 {
+                    size += 1u32 + ::buffa::types::uint32_encoded_len(self.turn) as u32;
+                }
+                if self.gone_at.is_set() {
+                    let __slot = __cache.reserve();
+                    let inner_size = self.gone_at.compute_size(__cache);
+                    __cache.set(__slot, inner_size);
+                    size
+                        += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                            + inner_size;
+                }
+                for v in &self.superseded_ids {
+                    size += 2u32 + ::buffa::types::string_encoded_len(v) as u32;
+                }
+                if !self.outcome.is_empty() {
+                    size
+                        += 2u32
+                            + ::buffa::types::string_encoded_len(&self.outcome) as u32;
                 }
                 size += self.__buffa_unknown_fields.encoded_len() as u32;
                 size
@@ -32007,6 +32325,47 @@ pub mod __buffa {
                         .encode(buf);
                     ::buffa::types::encode_string(&self.sub_agent, buf);
                 }
+                if !self.phase.is_empty() {
+                    ::buffa::encoding::Tag::new(
+                            13u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(&self.phase, buf);
+                }
+                if self.turn != 0u32 {
+                    ::buffa::encoding::Tag::new(
+                            14u32,
+                            ::buffa::encoding::WireType::Varint,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_uint32(self.turn, buf);
+                }
+                if self.gone_at.is_set() {
+                    ::buffa::encoding::Tag::new(
+                            15u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+                    self.gone_at.write_to(__cache, buf);
+                }
+                for v in &self.superseded_ids {
+                    ::buffa::encoding::Tag::new(
+                            16u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(v, buf);
+                }
+                if !self.outcome.is_empty() {
+                    ::buffa::encoding::Tag::new(
+                            17u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(&self.outcome, buf);
+                }
                 self.__buffa_unknown_fields.write_to(buf);
             }
         }
@@ -32072,6 +32431,32 @@ pub mod __buffa {
                 }
                 if !::buffa::json_helpers::skip_if::is_empty_str(self.sub_agent) {
                     __map.serialize_entry("subAgent", self.sub_agent)?;
+                }
+                if !::buffa::json_helpers::skip_if::is_empty_str(self.phase) {
+                    __map.serialize_entry("phase", self.phase)?;
+                }
+                if !::buffa::json_helpers::skip_if::is_zero_u32(&self.turn) {
+                    struct _W(u32);
+                    impl ::serde::Serialize for _W {
+                        fn serialize<__S: ::serde::Serializer>(
+                            &self,
+                            __s: __S,
+                        ) -> ::core::result::Result<__S::Ok, __S::Error> {
+                            ::buffa::json_helpers::uint32::serialize(&self.0, __s)
+                        }
+                    }
+                    __map.serialize_entry("turn", &_W(self.turn))?;
+                }
+                {
+                    if let ::core::option::Option::Some(__v) = self.gone_at.as_option() {
+                        __map.serialize_entry("goneAt", __v)?;
+                    }
+                }
+                if !self.superseded_ids.is_empty() {
+                    __map.serialize_entry("supersededIds", &*self.superseded_ids)?;
+                }
+                if !::buffa::json_helpers::skip_if::is_empty_str(self.outcome) {
+                    __map.serialize_entry("outcome", self.outcome)?;
                 }
                 __map.end()
             }
@@ -32267,6 +32652,53 @@ pub mod __buffa {
             #[must_use]
             pub fn sub_agent(&self) -> &'_ str {
                 self.0.reborrow().sub_agent
+            }
+            /// The policy-engine phase (`tool_call`, `pre_tool_use`).
+            ///
+            /// Field 13: `phase`
+            #[must_use]
+            pub fn phase(&self) -> &'_ str {
+                self.0.reborrow().phase
+            }
+            /// The holder's turn count when it was raised; 0 on items from before.
+            /// A blocked tool call holds its turn, so once the holder has started a
+            /// later one, the call has ended: the ask is closed (`expired`), and an
+            /// answer isn't forwarded.
+            ///
+            /// Field 14: `turn`
+            #[must_use]
+            pub fn turn(&self) -> u32 {
+                self.0.reborrow().turn
+            }
+            /// When its elicitation left the pending list without an answer (Omnigent
+            /// withdrew it); unset while it's pending. Closed as `expired` once it
+            /// stays gone for a grace, since a reconnect withdraws an ask and raises it
+            /// again under a new id.
+            ///
+            /// Field 15: `gone_at`
+            #[must_use]
+            pub fn gone_at(
+                &self,
+            ) -> &::buffa::MessageFieldView<
+                ::buffa_types::google::protobuf::__buffa::view::TimestampView<'_>,
+            > {
+                &self.0.reborrow().gone_at
+            }
+            /// The ids Omnigent raised this same tool call's ask under before
+            /// `elicitation_id`: a runner reconnect raises it again under a new one.
+            ///
+            /// Field 16: `superseded_ids`
+            #[must_use]
+            pub fn superseded_ids(&self) -> &::buffa::RepeatedView<'_, &'_ str> {
+                &self.0.reborrow().superseded_ids
+            }
+            /// What came of it when its answer couldn't be delivered: the tool call
+            /// had ended.
+            ///
+            /// Field 17: `outcome`
+            #[must_use]
+            pub fn outcome(&self) -> &'_ str {
+                self.0.reborrow().outcome
             }
         }
         impl ::core::convert::From<::buffa::OwnedView<AskDetailView<'static>>>

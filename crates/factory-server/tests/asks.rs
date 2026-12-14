@@ -6,7 +6,7 @@ use factory_core::driver::fake::Call;
 use factory_core::driver::{Ask, AskAction, AskQuestion};
 use factory_core::executor;
 use factory_proto::workgraph::v1 as wg;
-use factory_server::reconciler::Reconciler;
+use factory_server::reconciler::{ASK_GONE_GRACE, Reconciler};
 use factory_server::runs;
 use serde_json::json;
 
@@ -502,5 +502,238 @@ async fn a_failing_retry_holds_up_nothing_else() {
     assert_eq!(
         executor::session_of(&retry.steps[0]).unwrap().session_id,
         session
+    );
+}
+
+// --- one ask, one item (#385) -------------------------------------------
+
+const T0: i64 = 1_800_000_000;
+
+async fn ask_items(w: &World, root: &str) -> Vec<(wg::Attention, wg::AskDetail)> {
+    attention(&w.factory, root, wg::AttentionKind::ATTENTION_KIND_ASK)
+        .await
+        .into_iter()
+        .map(|a| {
+            let d = a.detail.unpack_unchecked().unwrap();
+            (a, d)
+        })
+        .collect()
+}
+
+/// A runner reconnect withdraws the ask and raises the same tool call's
+/// again under a new id, on every wake: one item, which follows the id, and
+/// an accept answers the current one.
+#[tokio::test]
+async fn a_reconnect_raises_the_same_ask_again_and_keeps_its_item() {
+    let w = World::new().await;
+    w.at(T0);
+    let (root, _, r) = started(&w).await;
+    w.driver.ask_with("sess-1", push_gate("e1"));
+    r.pass().await.unwrap();
+    for (was, now) in [("e1", "e2"), ("e2", "e3"), ("e3", "e4")] {
+        w.driver.reraise("sess-1", was, now);
+        r.pass().await.unwrap();
+    }
+    let items = ask_items(&w, &root).await;
+    assert_eq!(items.len(), 1, "{items:?}");
+    let (item, d) = &items[0];
+    assert!(!item.resolved);
+    assert_eq!(d.elicitation_id, "e4");
+    assert_eq!(d.superseded_ids, ["e1", "e2", "e3"]);
+    assert!(d.gone_at.as_option().is_none());
+
+    let before = w.driver.calls().len();
+    resolve(&w, item, "accept", "", None).await;
+    r.pass().await.unwrap();
+    assert_eq!(
+        calls_after(&w, before),
+        [Call::Resolve {
+            session: "sess-1".into(),
+            elicitation_id: "e4".into(),
+            action: AskAction::Accept,
+            content: None,
+        }]
+    );
+}
+
+/// Two asks for the same call at once are two asks: a re-raise is only
+/// one whose earlier id has left the pending list.
+#[tokio::test]
+async fn two_pending_asks_alike_are_two_items() {
+    let w = World::new().await;
+    let (root, _, r) = started(&w).await;
+    w.driver.ask_with("sess-1", push_gate("e1"));
+    w.driver.ask_with("sess-1", push_gate("e2"));
+    r.pass().await.unwrap();
+    assert_eq!(ask_items(&w, &root).await.len(), 2);
+}
+
+/// An ask Omnigent withdraws and doesn't raise again stays open for the
+/// grace, then closes as `expired`, with nothing forwarded.
+#[tokio::test]
+async fn a_withdrawn_ask_closes_after_the_grace() {
+    let w = World::new().await;
+    w.at(T0);
+    let (root, _, r) = started(&w).await;
+    w.driver.ask_with("sess-1", push_gate("e1"));
+    r.pass().await.unwrap();
+    let before = w.driver.calls().len();
+    w.driver.withdraw("sess-1", "e1");
+    r.pass().await.unwrap();
+    let (item, d) = &ask_items(&w, &root).await[0];
+    assert!(!item.resolved);
+    assert_eq!(d.gone_at.seconds, T0);
+
+    w.at(T0 + ASK_GONE_GRACE.num_seconds() - 1);
+    r.pass().await.unwrap();
+    assert!(
+        !ask_items(&w, &root).await[0].0.resolved,
+        "inside the grace"
+    );
+
+    w.at(T0 + ASK_GONE_GRACE.num_seconds());
+    r.pass().await.unwrap();
+    let (item, d) = &ask_items(&w, &root).await[0];
+    assert!(item.resolved && item.applied);
+    assert_eq!(
+        (item.resolution.as_str(), item.resolved_by.as_str()),
+        ("expired", "")
+    );
+    assert!(!d.outcome.is_empty());
+    assert!(calls_after(&w, before).is_empty(), "nothing forwarded");
+}
+
+/// The reconnect's withdraw and its new ask can land in different passes:
+/// the item waits, and takes the new id.
+#[tokio::test]
+async fn a_reraise_inside_the_grace_keeps_the_item() {
+    let w = World::new().await;
+    w.at(T0);
+    let (root, _, r) = started(&w).await;
+    w.driver.ask_with("sess-1", push_gate("e1"));
+    r.pass().await.unwrap();
+    w.driver.withdraw("sess-1", "e1");
+    r.pass().await.unwrap();
+    w.at(T0 + 60);
+    w.driver.ask_with("sess-1", push_gate("e2"));
+    r.pass().await.unwrap();
+    w.at(T0 + 10 * ASK_GONE_GRACE.num_seconds());
+    r.pass().await.unwrap();
+    let items = ask_items(&w, &root).await;
+    assert_eq!(items.len(), 1, "{items:?}");
+    let (item, d) = &items[0];
+    assert!(!item.resolved);
+    assert_eq!(
+        (d.elicitation_id.as_str(), d.superseded_ids.as_slice()),
+        ("e2", ["e1".to_owned()].as_slice())
+    );
+    assert!(d.gone_at.as_option().is_none());
+}
+
+/// The holder started a turn since the ask's: its tool call has ended (it
+/// timed out, and the agent moved on). The leftover wait is cancelled, so
+/// it stops coming back, and the item closes. The same push in the new
+/// turn is a new call, with its own item.
+#[tokio::test]
+async fn an_ask_whose_turn_ended_is_cancelled_and_closed() {
+    let w = World::new().await;
+    let (root, _, r) = started(&w).await;
+    w.driver.ask_with("sess-1", push_gate("e1"));
+    r.pass().await.unwrap();
+    let before = w.driver.calls().len();
+    w.driver.turn("sess-1");
+    r.pass().await.unwrap();
+    assert_eq!(
+        calls_after(&w, before),
+        [Call::Resolve {
+            session: "sess-1".into(),
+            elicitation_id: "e1".into(),
+            action: AskAction::Cancel,
+            content: None,
+        }]
+    );
+    assert!(!w.driver.pending("sess-1", "e1"));
+    let (item, _) = &ask_items(&w, &root).await[0];
+    assert!(item.resolved && item.applied);
+    assert_eq!(item.resolution, "expired");
+
+    w.driver.ask_with("sess-1", push_gate("e2"));
+    r.pass().await.unwrap();
+    let items = ask_items(&w, &root).await;
+    assert_eq!(items.len(), 2);
+    let (fresh, d) = items.iter().find(|(a, _)| !a.resolved).unwrap();
+    assert_eq!(d.elicitation_id, "e2");
+    assert!(d.superseded_ids.is_empty());
+    assert!(!fresh.resolved);
+}
+
+/// An accept that lands after the call ended isn't sent (Omnigent would
+/// take it and do nothing): the leftover wait is cancelled, the item says
+/// so, and the holder is told, as a follow-up.
+#[tokio::test]
+async fn a_late_accept_isnt_sent_and_the_agent_is_told() {
+    let w = World::new().await;
+    let f = &w.factory;
+    let (root, t, r) = started(&w).await;
+    w.driver.ask_with("sess-1", push_gate("e1"));
+    r.pass().await.unwrap();
+    let (item, _) = the_ask(&w, &root).await;
+    // The call times out, the agent moves on, and the operator accepts
+    // before the reconciler sees the new turn.
+    w.driver.turn("sess-1");
+    resolve(&w, &item, "accept", "", None).await;
+    let before = w.driver.calls().len();
+    r.pass().await.unwrap();
+    assert_eq!(
+        calls_after(&w, before),
+        [
+            Call::Resolve {
+                session: "sess-1".into(),
+                elicitation_id: "e1".into(),
+                action: AskAction::Cancel,
+                content: None,
+            },
+            Call::Send {
+                session: "sess-1".into(),
+                text: "Operator approved factory_pushes, but that call had already ended. \
+                       Run it again if it's still needed."
+                    .into(),
+            },
+        ]
+    );
+    let (item, d) = the_ask(&w, &root).await;
+    assert!(item.applied);
+    assert_eq!(
+        d.outcome,
+        "its tool call had ended, so the accept wasn't sent"
+    );
+    assert_eq!(session_of(&run_of(f, &root, &t).await, 0).follow_ups, 1);
+    r.pass().await.unwrap();
+    assert_eq!(calls_after(&w, before).len(), 2, "once");
+}
+
+/// A decline of an ask that's gone isn't sent either, and nothing is
+/// stopped or told: there's no turn of its to cancel.
+#[tokio::test]
+async fn a_late_decline_is_neither_sent_nor_followed_up() {
+    let w = World::new().await;
+    let (root, _, r) = started(&w).await;
+    w.driver.ask_with("sess-1", push_gate("e1"));
+    r.pass().await.unwrap();
+    let (item, _) = the_ask(&w, &root).await;
+    w.driver.withdraw("sess-1", "e1");
+    resolve(&w, &item, "decline", "not now", None).await;
+    let before = w.driver.calls().len();
+    r.pass().await.unwrap();
+    assert!(
+        calls_after(&w, before).is_empty(),
+        "{:?}",
+        calls_after(&w, before)
+    );
+    let (item, d) = the_ask(&w, &root).await;
+    assert!(item.applied);
+    assert_eq!(
+        d.outcome,
+        "its tool call had ended, so the decline wasn't sent"
     );
 }

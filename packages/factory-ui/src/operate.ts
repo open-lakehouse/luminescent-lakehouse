@@ -235,6 +235,7 @@ const RESOLVED: Record<string, string> = {
  * in Omnigent` for an ask answered there. */
 export function resolutionLabel(item: Attention): string {
   if (item.resolution === "answered_elsewhere") return "answered in Omnigent";
+  if (item.resolution === "expired") return "closed: its tool call ended";
   const how = RESOLVED[item.resolution] ?? item.resolution;
   return item.resolvedBy ? `${how} by ${item.resolvedBy}` : how;
 }

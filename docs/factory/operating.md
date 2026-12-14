@@ -61,6 +61,47 @@ Dedupe is on (target, elicitation id). The item also keeps what the inbox
 needs in order to render it: the mode, the requested schema, the questions
 with their options, the policy name and the content preview.
 
+### One ask, one item
+
+Omnigent gives a tool call's ask a new elicitation id every time it raises
+it, and nothing in the ask names the call. The runner raises it again on
+every reconnect: it withdraws the old id (`response.elicitation_resolved`,
+`reason: "unanswered"`) and re-runs the gated call, which raises a new one.
+Its wait isn't tied to the harness's call either, so the ask outlives a call
+that timed out. On the local baseline, a laptop's sleep and wake brought one
+push approval back seven times, the last hours after its call was gone
+(#385). The Omnigent side is filed as #391. So:
+
+- **A re-raise keeps its item.** An ask for the same call as an item's (the
+  same target, tool, policy, phase, message, content preview and questions),
+  raised in the same turn as the item's (`turn`, the holder's turn count when
+  it was raised), whose id has left the pending list, is the same ask raised
+  again. The item takes the new id, and the old one goes to
+  `superseded_ids`. Two asks for the same call that are pending at once are
+  two items.
+- **A withdrawn ask waits for its re-raise.** An item whose id left the
+  pending list gets `gone_at`. If the stream said someone answered it, it is
+  resolved `answered_elsewhere` at once, as before. Otherwise it stays open
+  for `ASK_GONE_GRACE` (2 minutes), since a reconnect's withdraw and re-raise
+  can land in different passes. Still gone after that, it's closed as
+  `expired`, with nothing forwarded.
+- **An ask whose call has ended is closed.** A blocked tool call holds its
+  turn, and a message queues behind it. So once the holder has started a
+  later turn, the call has ended (it timed out, or the agent moved on). The
+  reconciler sends `cancel` for the ask, so the runner's leftover wait stops
+  coming back. It never sends `decline`, which interrupts the current turn.
+  The item is closed as `expired`. The same push in the later turn is a new
+  call, with its own item.
+- **A late answer isn't sent.** Omnigent accepts an answer to an id it no
+  longer has (`202`) and does nothing with it. Before forwarding a
+  resolution, the reconciler reads the holder's snapshot. If the ask isn't
+  pending (nor raised again), or the holder's turn has moved on, nothing is
+  sent except a `cancel` for a leftover wait. The item's `outcome` says "its
+  tool call had ended, so the accept wasn't sent". For an accept, the holder
+  is told, while its step is active: `Operator approved <tool>, but that call
+  had already ended. Run it again if it's still needed.`, counted as a
+  follow-up.
+
 ### Delivering the reply
 
 `ResolveAttention` gains `content`, a `Struct`:
@@ -98,9 +139,11 @@ Two more rules close the loops the first task left open:
 
 - **An ask answered elsewhere.** A person who can edit the session can
   answer in Omnigent's own UI. With read-only shares only the factory can, so
-  today every ask is answered from the inbox. When an ask leaves the target's pending list without the
-  factory resolving it, its item is resolved with no `resolved_by`, marked
-  applied, and nothing is forwarded.
+  today every ask is answered from the inbox. When an ask leaves the target's
+  pending list without the factory resolving it, and the stream says it was
+  answered, its item is resolved with no `resolved_by`, marked applied, and
+  nothing is forwarded. An ask that left without an answer is a withdraw
+  ([One ask, one item](#one-ask-one-item)).
 - **An ask on a finished run.** When a run finishes, its open asks are
   dismissed and marked applied. Today a resolution sent to a session that is
   gone fails on every pass.
@@ -290,7 +333,8 @@ nothing (#266). Now:
 
 | Where | Change |
 |---|---|
-| `AskDetail` | `target_session_id`, `holder_session_id` (the old `session_id` reads as both), `mode`, `requested_schema`, `questions` (`AskQuestion{question, header, multi_select, options[{label, description}]}`), `content_preview` |
+| `AskDetail` | `target_session_id`, `holder_session_id` (the old `session_id` reads as both), `mode`, `requested_schema`, `questions` (`AskQuestion{question, header, multi_select, options[{label, description}]}`), `content_preview`; `phase`, `turn`, `gone_at`, `superseded_ids`, `outcome` ([One ask, one item](#one-ask-one-item)) |
+| `Attention.resolution` | `expired`: the factory closed an ask whose tool call ended, with nothing forwarded |
 | `Attention`, `ResolveAttentionRequest` | `content` (`google.protobuf.Struct`) |
 | `Resolution` | `RESUME`, `CANCEL` |
 | `RunState` | `PAUSED` |
@@ -302,7 +346,7 @@ nothing (#266). Now:
 | amendment `approval` detail | `AmendmentDetail{revision, reasons, outcome}`; `outcome` says why accepting couldn't approve |
 | annotations | `ProposalOutcome{attention, accepted, added, comment}` |
 | `factory.v1` | `PauseRun(run, reason)`, `ResumeRun(run)` |
-| `OmnigentDriver` | `resolve_ask` sends content, `stop`, `archive`, `children`, and the human-authored items since a cursor; a snapshot's `host_id` and `host_online` |
+| `OmnigentDriver` | `AskResolved` events (answered or withdrawn); `resolve_ask` sends content, `stop`, `archive`, `children`, and the human-authored items since a cursor; a snapshot's `host_id` and `host_online` |
 | workgraph-mcp | `propose` takes `task` |
 
 New enum values are appended, so older readers keep unknown values.
@@ -423,5 +467,8 @@ item.
 
 Hosted's own gaps go to Omnigent: a cancelled turn's runner loses its tools
 ([#273](https://github.com/open-lakehouse/luminescent-lakehouse/issues/273)),
-and a tool call can't outlast the 300 s proxy timeout
-([#274](https://github.com/open-lakehouse/luminescent-lakehouse/issues/274)).
+a tool call can't outlast the 300 s proxy timeout
+([#274](https://github.com/open-lakehouse/luminescent-lakehouse/issues/274)),
+and a policy ask is raised again under a new id on every reconnect, long
+after its tool call ended
+([#391](https://github.com/open-lakehouse/luminescent-lakehouse/issues/391)).

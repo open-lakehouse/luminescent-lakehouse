@@ -437,6 +437,24 @@ message AskDetail {
   string policy_name = 11;
   // The sub-agent's name when a sub-agent asked.
   string sub_agent = 12;
+  // The policy-engine phase (`tool_call`, `pre_tool_use`).
+  string phase = 13;
+  // The holder's turn count when it was raised; 0 on items from before.
+  // A blocked tool call holds its turn, so once the holder has started a
+  // later one, the call has ended: the ask is closed (`expired`), and an
+  // answer isn't forwarded.
+  uint32 turn = 14;
+  // When its elicitation left the pending list without an answer (Omnigent
+  // withdrew it); unset while it's pending. Closed as `expired` once it
+  // stays gone for a grace, since a reconnect withdraws an ask and raises it
+  // again under a new id.
+  google.protobuf.Timestamp gone_at = 15;
+  // The ids Omnigent raised this same tool call's ask under before
+  // `elicitation_id`: a runner reconnect raises it again under a new one.
+  repeated string superseded_ids = 16;
+  // What came of it when its answer couldn't be delivered: the tool call
+  // had ended.
+  string outcome = 17;
 }
 
 // One of `AskUserQuestion`'s questions.

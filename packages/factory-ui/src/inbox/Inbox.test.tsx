@@ -254,6 +254,13 @@ describe("Inbox", () => {
     fireEvent.click(r.getByRole("button", { name: "Resolved" }));
     const elsewhere = await r.card(r.seed.answeredElsewhere);
     expect(within(elsewhere).getByTestId("resolved").textContent).toContain("answered in Omnigent");
+    const expired = await r.card(r.seed.askExpired);
+    const closed = within(expired).getByTestId("resolved").textContent ?? "";
+    expect(closed).toContain("closed: its tool call ended");
+    expect(closed).not.toContain("not acted on yet");
+    expect(within(expired).getByTestId("ask-outcome").textContent).toBe(
+      "Its tool call ended before anyone answered.",
+    );
 
     const added = await r.card(r.seed.proposalAdded);
     const footer = within(added).getByTestId("resolved").textContent ?? "";

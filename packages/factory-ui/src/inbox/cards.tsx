@@ -157,7 +157,15 @@ function AskCard({ entry, ask, links }: { entry: InboxItem; ask: AskDetail; link
   };
 
   return (
-    <ItemCard entry={entry} links={links} actions={[accept, decline]}>
+    <ItemCard
+      entry={entry}
+      links={links}
+      actions={[accept, decline]}
+      resolvedDetail={
+        // Why its answer wasn't delivered, or why the factory closed it.
+        ask.outcome ? <span data-testid="ask-outcome">{sentence(ask.outcome)}</span> : null
+      }
+    >
       <p className="text-xs text-muted-foreground" data-testid="ask-from">
         {ask.subAgent ? (
           <>
@@ -194,6 +202,12 @@ function AskCard({ entry, ask, links }: { entry: InboxItem; ask: AskDetail; link
       ) : null}
     </ItemCard>
   );
+}
+
+/** `its tool call ended` → `Its tool call ended.` */
+function sentence(text: string): string {
+  const s = text.charAt(0).toUpperCase() + text.slice(1);
+  return /[.!?]$/.test(s) ? s : `${s}.`;
 }
 
 function prettyJson(text: string): string {
