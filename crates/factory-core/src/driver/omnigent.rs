@@ -466,6 +466,8 @@ pub fn snapshot(s: &api::Session) -> SessionSnapshot {
         // Unset without `include_liveness`: read as online, so an unknown
         // isn't taken for a stop.
         runner_online: s.runner_online.unwrap_or(true),
+        host_id: s.host_id.clone().filter(|h| !h.is_empty()),
+        host_online: s.host_online.unwrap_or(true),
         archived: s.archived,
         items: user_items(s),
         last_turn_cancelled: last_turn_cancelled(s),

@@ -19,7 +19,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file factory/workgraph/v1/records.proto.
  */
 export const file_factory_workgraph_v1_records: GenFile = /*@__PURE__*/
-  fileDesc("CiJmYWN0b3J5L3dvcmtncmFwaC92MS9yZWNvcmRzLnByb3RvEhRmYWN0b3J5LndvcmtncmFwaC52MSLCAQoKQW5ub3RhdGlvbhILCgNyZWYYASABKAkSDAoEbm9kZRgCIAEoCRIMCgRraW5kGAMgASgJEiUKB3BheWxvYWQYBCABKAsyFC5nb29nbGUucHJvdG9idWYuQW55EjQKCnByb3ZlbmFuY2UYBSABKAsyIC5mYWN0b3J5LndvcmtncmFwaC52MS5Qcm92ZW5hbmNlEi4KCmNyZWF0ZWRfYXQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIiwKCExlYXJuaW5nEg4KBmxlc3NvbhgBIAEoCRIQCghldmlkZW5jZRgCIAMoCSIdCg1SZWNvbmNpbGVOb3RlEgwKBHRleHQYASABKAkiSgoNUmV2aWV3VmVyZGljdBILCgNydW4YASABKAkSDAoEc3RlcBgCIAEoDRIMCgRwYXNzGAMgASgIEhAKCGZpbmRpbmdzGAQgASgJIlYKD1Byb3Bvc2FsT3V0Y29tZRIRCglhdHRlbnRpb24YASABKAkSEAoIYWNjZXB0ZWQYAiABKAgSDQoFYWRkZWQYAyABKAkSDwoHY29tbWVudBgEIAEoCSI0Cg9EZWNpc2lvbk91dGNvbWUSDgoGb3B0aW9uGAEgASgJEhEKCXJhdGlvbmFsZRgCIAEoCSLCBgoDUnVuEgsKA3JlZhgBIAEoCRIMCgRub2RlGAIgASgJEg8KB2F0dGVtcHQYAyABKA0SLQoFc3RhdGUYBCABKA4yHi5mYWN0b3J5LndvcmtncmFwaC52MS5SdW5TdGF0ZRISCgpzZXNzaW9uX2lkGAUgASgJEjAKDGxlYXNlX2V4cGlyeRgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEwoLcHJvbXB0X25hbWUYByABKAkSFgoOcHJvbXB0X3ZlcnNpb24YCCABKAkSEAoIdHJhY2VfaWQYCSABKAkSLgoKY3JlYXRlZF9hdBgKIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKdXBkYXRlZF9hdBgLIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEAoIZXhlY3V0b3IYDCABKAkSDQoFc3RhZ2UYDSABKAkSEAoIcmV2aXNpb24YDiABKAkSKQoFc3RlcHMYDyADKAsyGi5mYWN0b3J5LndvcmtncmFwaC52MS5TdGVwEjEKCWFydGlmYWN0cxgQIAMoCzIeLmZhY3Rvcnkud29ya2dyYXBoLnYxLkFydGlmYWN0EhAKCGNvc3RfdXNkGBEgASgBEhQKDGxlYXNlX2hvbGRlchgSIAEoCRITCgtlbnZpcm9ubWVudBgTIAEoCRIPCgdwcm9maWxlGBQgASgJEg0KBWVycm9yGBUgASgJEiwKDmV4ZWN1dG9yX3N0YXRlGBYgASgLMhQuZ29vZ2xlLnByb3RvYnVmLkFueRIwCgd3YWl0aW5nGBcgASgLMh8uZmFjdG9yeS53b3JrZ3JhcGgudjEuUGxhY2VXYWl0EhcKD3JldHJ5X3JlcXVlc3RlZBgYIAEoCRIuCgVwYXVzZRgZIAEoCzIfLmZhY3Rvcnkud29ya2dyYXBoLnYxLlBhdXNlSW5mbxIuCgVpbmJveBgaIAEoCzIfLmZhY3Rvcnkud29ya2dyYXBoLnYxLkluYm94V2FpdBI0CgpsYXN0X2Vycm9yGBsgASgLMiAuZmFjdG9yeS53b3JrZ3JhcGgudjEuRHJpdmVFcnJvciKSAQoKRHJpdmVFcnJvchIPCgdtZXNzYWdlGAEgASgJEg0KBWNvdW50GAIgASgNEiwKCGZpcnN0X2F0GAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBImCgJhdBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDgoGcmFpc2VkGAUgASgIIkUKCUluYm94V2FpdBINCgVpdGVtcxgBIAMoCRIpCgVzaW5jZRgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAidgoJUGF1c2VJbmZvEg4KBnNpZ25hbBgBIAEoCRINCgVhY3RvchgCIAEoCRISCgpzZXNzaW9uX2lkGAMgASgJEiYKAmF0GAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIOCgZkZXRhaWwYBSABKAkiSwoJUGxhY2VXYWl0EhMKC2Vudmlyb25tZW50GAEgASgJEikKBXNpbmNlGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCKVAQoOUGxhbm5lclJlcG9ydHMSEAoIcmVwb3J0ZWQYASADKAkSDwoHcGVuZGluZxgCIAMoCRIMCgRzdGVwGAMgASgNEgwKBHR1cm4YBCABKA0SKwoHc2VudF9hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFwoPYW5zd2VyZWRfcmV0dXJuGAYgASgJIo0CCglQbGFuU3RhdGUSDAoEcm9vdBgBIAEoCRIuCgVwaGFzZRgCIAEoDjIfLmZhY3Rvcnkud29ya2dyYXBoLnYxLlBsYW5QaGFzZRIaChJzdWJtaXR0ZWRfcmV2aXNpb24YAyABKAkSEAoIYXBwcm92YWwYBCABKAkSGQoRYXBwcm92ZWRfcmV2aXNpb24YBSABKAkSNAoKY2hhbmdlZF9ieRgHIAEoCzIgLmZhY3Rvcnkud29ya2dyYXBoLnYxLlByb3ZlbmFuY2USLgoKY2hhbmdlZF9hdBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDQoFbm90ZXMYCSABKAlKBAgGEAcqzQEKCFJ1blN0YXRlEhkKFVJVTl9TVEFURV9VTlNQRUNJRklFRBAAEhQKEFJVTl9TVEFURV9RVUVVRUQQARIVChFSVU5fU1RBVEVfV09SS0lORxACEhwKGFJVTl9TVEFURV9JTlBVVF9SRVFVSVJFRBADEhcKE1JVTl9TVEFURV9DT01QTEVURUQQBBIUChBSVU5fU1RBVEVfRkFJTEVEEAUSFgoSUlVOX1NUQVRFX0NBTkNFTEVEEAYSFAoQUlVOX1NUQVRFX1BBVVNFRBAHKrkBCglQbGFuUGhhc2USGgoWUExBTl9QSEFTRV9VTlNQRUNJRklFRBAAEhQKEFBMQU5fUEhBU0VfRFJBRlQQARIYChRQTEFOX1BIQVNFX1NVQk1JVFRFRBACEhcKE1BMQU5fUEhBU0VfUkVUVVJORUQQAxIYChRQTEFOX1BIQVNFX0VYRUNVVElORxAEEhMKD1BMQU5fUEhBU0VfRE9ORRAFEhgKFFBMQU5fUEhBU0VfQUJBTkRPTkVEEAZiBnByb3RvMw", [file_factory_workgraph_v1_execution, file_factory_workgraph_v1_graph, file_google_protobuf_any, file_google_protobuf_timestamp]);
+  fileDesc("CiJmYWN0b3J5L3dvcmtncmFwaC92MS9yZWNvcmRzLnByb3RvEhRmYWN0b3J5LndvcmtncmFwaC52MSLCAQoKQW5ub3RhdGlvbhILCgNyZWYYASABKAkSDAoEbm9kZRgCIAEoCRIMCgRraW5kGAMgASgJEiUKB3BheWxvYWQYBCABKAsyFC5nb29nbGUucHJvdG9idWYuQW55EjQKCnByb3ZlbmFuY2UYBSABKAsyIC5mYWN0b3J5LndvcmtncmFwaC52MS5Qcm92ZW5hbmNlEi4KCmNyZWF0ZWRfYXQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIiwKCExlYXJuaW5nEg4KBmxlc3NvbhgBIAEoCRIQCghldmlkZW5jZRgCIAMoCSIdCg1SZWNvbmNpbGVOb3RlEgwKBHRleHQYASABKAkiSgoNUmV2aWV3VmVyZGljdBILCgNydW4YASABKAkSDAoEc3RlcBgCIAEoDRIMCgRwYXNzGAMgASgIEhAKCGZpbmRpbmdzGAQgASgJIlYKD1Byb3Bvc2FsT3V0Y29tZRIRCglhdHRlbnRpb24YASABKAkSEAoIYWNjZXB0ZWQYAiABKAgSDQoFYWRkZWQYAyABKAkSDwoHY29tbWVudBgEIAEoCSI0Cg9EZWNpc2lvbk91dGNvbWUSDgoGb3B0aW9uGAEgASgJEhEKCXJhdGlvbmFsZRgCIAEoCSL1BgoDUnVuEgsKA3JlZhgBIAEoCRIMCgRub2RlGAIgASgJEg8KB2F0dGVtcHQYAyABKA0SLQoFc3RhdGUYBCABKA4yHi5mYWN0b3J5LndvcmtncmFwaC52MS5SdW5TdGF0ZRISCgpzZXNzaW9uX2lkGAUgASgJEjAKDGxlYXNlX2V4cGlyeRgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEwoLcHJvbXB0X25hbWUYByABKAkSFgoOcHJvbXB0X3ZlcnNpb24YCCABKAkSEAoIdHJhY2VfaWQYCSABKAkSLgoKY3JlYXRlZF9hdBgKIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKdXBkYXRlZF9hdBgLIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEAoIZXhlY3V0b3IYDCABKAkSDQoFc3RhZ2UYDSABKAkSEAoIcmV2aXNpb24YDiABKAkSKQoFc3RlcHMYDyADKAsyGi5mYWN0b3J5LndvcmtncmFwaC52MS5TdGVwEjEKCWFydGlmYWN0cxgQIAMoCzIeLmZhY3Rvcnkud29ya2dyYXBoLnYxLkFydGlmYWN0EhAKCGNvc3RfdXNkGBEgASgBEhQKDGxlYXNlX2hvbGRlchgSIAEoCRITCgtlbnZpcm9ubWVudBgTIAEoCRIPCgdwcm9maWxlGBQgASgJEg0KBWVycm9yGBUgASgJEiwKDmV4ZWN1dG9yX3N0YXRlGBYgASgLMhQuZ29vZ2xlLnByb3RvYnVmLkFueRIwCgd3YWl0aW5nGBcgASgLMh8uZmFjdG9yeS53b3JrZ3JhcGgudjEuUGxhY2VXYWl0EhcKD3JldHJ5X3JlcXVlc3RlZBgYIAEoCRIuCgVwYXVzZRgZIAEoCzIfLmZhY3Rvcnkud29ya2dyYXBoLnYxLlBhdXNlSW5mbxIuCgVpbmJveBgaIAEoCzIfLmZhY3Rvcnkud29ya2dyYXBoLnYxLkluYm94V2FpdBI0CgpsYXN0X2Vycm9yGBsgASgLMiAuZmFjdG9yeS53b3JrZ3JhcGgudjEuRHJpdmVFcnJvchIxCgdvZmZsaW5lGBwgASgLMiAuZmFjdG9yeS53b3JrZ3JhcGgudjEuSG9zdE91dGFnZSJxCgpIb3N0T3V0YWdlEhIKCnNlc3Npb25faWQYASABKAkSDwoHaG9zdF9pZBgCIAEoCRITCgtob3N0X29ubGluZRgDIAEoCBIpCgVzaW5jZRgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAikgEKCkRyaXZlRXJyb3ISDwoHbWVzc2FnZRgBIAEoCRINCgVjb3VudBgCIAEoDRIsCghmaXJzdF9hdBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASJgoCYXQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg4KBnJhaXNlZBgFIAEoCCJFCglJbmJveFdhaXQSDQoFaXRlbXMYASADKAkSKQoFc2luY2UYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wInYKCVBhdXNlSW5mbxIOCgZzaWduYWwYASABKAkSDQoFYWN0b3IYAiABKAkSEgoKc2Vzc2lvbl9pZBgDIAEoCRImCgJhdBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDgoGZGV0YWlsGAUgASgJIksKCVBsYWNlV2FpdBITCgtlbnZpcm9ubWVudBgBIAEoCRIpCgVzaW5jZRgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAilQEKDlBsYW5uZXJSZXBvcnRzEhAKCHJlcG9ydGVkGAEgAygJEg8KB3BlbmRpbmcYAiADKAkSDAoEc3RlcBgDIAEoDRIMCgR0dXJuGAQgASgNEisKB3NlbnRfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhcKD2Fuc3dlcmVkX3JldHVybhgGIAEoCSKNAgoJUGxhblN0YXRlEgwKBHJvb3QYASABKAkSLgoFcGhhc2UYAiABKA4yHy5mYWN0b3J5LndvcmtncmFwaC52MS5QbGFuUGhhc2USGgoSc3VibWl0dGVkX3JldmlzaW9uGAMgASgJEhAKCGFwcHJvdmFsGAQgASgJEhkKEWFwcHJvdmVkX3JldmlzaW9uGAUgASgJEjQKCmNoYW5nZWRfYnkYByABKAsyIC5mYWN0b3J5LndvcmtncmFwaC52MS5Qcm92ZW5hbmNlEi4KCmNoYW5nZWRfYXQYCCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg0KBW5vdGVzGAkgASgJSgQIBhAHKs0BCghSdW5TdGF0ZRIZChVSVU5fU1RBVEVfVU5TUEVDSUZJRUQQABIUChBSVU5fU1RBVEVfUVVFVUVEEAESFQoRUlVOX1NUQVRFX1dPUktJTkcQAhIcChhSVU5fU1RBVEVfSU5QVVRfUkVRVUlSRUQQAxIXChNSVU5fU1RBVEVfQ09NUExFVEVEEAQSFAoQUlVOX1NUQVRFX0ZBSUxFRBAFEhYKElJVTl9TVEFURV9DQU5DRUxFRBAGEhQKEFJVTl9TVEFURV9QQVVTRUQQByq5AQoJUGxhblBoYXNlEhoKFlBMQU5fUEhBU0VfVU5TUEVDSUZJRUQQABIUChBQTEFOX1BIQVNFX0RSQUZUEAESGAoUUExBTl9QSEFTRV9TVUJNSVRURUQQAhIXChNQTEFOX1BIQVNFX1JFVFVSTkVEEAMSGAoUUExBTl9QSEFTRV9FWEVDVVRJTkcQBBITCg9QTEFOX1BIQVNFX0RPTkUQBRIYChRQTEFOX1BIQVNFX0FCQU5ET05FRBAGYgZwcm90bzM", [file_factory_workgraph_v1_execution, file_factory_workgraph_v1_graph, file_google_protobuf_any, file_google_protobuf_timestamp]);
 
 /**
  * An append-only note on a node.
@@ -404,6 +404,16 @@ export type Run = Message<"factory.workgraph.v1.Run"> & {
    * @generated from field: factory.workgraph.v1.DriveError last_error = 27;
    */
   lastError?: DriveError | undefined;
+
+  /**
+   * Set while a followed session's runner is gone without the factory
+   * stopping it: its host went offline (a laptop sleeps), or the runner
+   * died. Nobody stepped in, so the run isn't paused. It waits, its
+   * executor isn't asked, and it carries on once the runner is back.
+   *
+   * @generated from field: factory.workgraph.v1.HostOutage offline = 28;
+   */
+  offline?: HostOutage | undefined;
 };
 
 /**
@@ -412,6 +422,49 @@ export type Run = Message<"factory.workgraph.v1.Run"> & {
  */
 export const RunSchema: GenMessage<Run> = /*@__PURE__*/
   messageDesc(file_factory_workgraph_v1_records, 6);
+
+/**
+ * A run's session lost its runner, and the factory didn't stop it.
+ *
+ * @generated from message factory.workgraph.v1.HostOutage
+ */
+export type HostOutage = Message<"factory.workgraph.v1.HostOutage"> & {
+  /**
+   * The step's session (or a sub-agent's) whose runner is gone.
+   *
+   * @generated from field: string session_id = 1;
+   */
+  sessionId: string;
+
+  /**
+   * The host it runs on, when Omnigent says.
+   *
+   * @generated from field: string host_id = 2;
+   */
+  hostId: string;
+
+  /**
+   * Whether the host is connected: false while it's offline; true when
+   * only the runner is gone, which the factory restarts after a grace.
+   *
+   * @generated from field: bool host_online = 3;
+   */
+  hostOnline: boolean;
+
+  /**
+   * Since when, unchanged while the outage lasts.
+   *
+   * @generated from field: google.protobuf.Timestamp since = 4;
+   */
+  since?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message factory.workgraph.v1.HostOutage.
+ * Use `create(HostOutageSchema)` to create a new message.
+ */
+export const HostOutageSchema: GenMessage<HostOutage> = /*@__PURE__*/
+  messageDesc(file_factory_workgraph_v1_records, 7);
 
 /**
  * Driving a run keeps failing.
@@ -456,7 +509,7 @@ export type DriveError = Message<"factory.workgraph.v1.DriveError"> & {
  * Use `create(DriveErrorSchema)` to create a new message.
  */
 export const DriveErrorSchema: GenMessage<DriveError> = /*@__PURE__*/
-  messageDesc(file_factory_workgraph_v1_records, 7);
+  messageDesc(file_factory_workgraph_v1_records, 8);
 
 /**
  * The inbox items a run waits on.
@@ -484,7 +537,7 @@ export type InboxWait = Message<"factory.workgraph.v1.InboxWait"> & {
  * Use `create(InboxWaitSchema)` to create a new message.
  */
 export const InboxWaitSchema: GenMessage<InboxWait> = /*@__PURE__*/
-  messageDesc(file_factory_workgraph_v1_records, 8);
+  messageDesc(file_factory_workgraph_v1_records, 9);
 
 /**
  * Why a run paused: what a person did, on which session, or `PauseRun`.
@@ -493,7 +546,9 @@ export const InboxWaitSchema: GenMessage<InboxWait> = /*@__PURE__*/
  */
 export type PauseInfo = Message<"factory.workgraph.v1.PauseInfo"> & {
   /**
-   * `message`, `interrupt`, `stop`, `archive` or `operator`.
+   * `message`, `interrupt`, `archive` or `operator`. (`stop` on records
+   * from before a lost runner stopped pausing runs: Omnigent names nobody
+   * for a stop, so it's read as an outage now, `Run.offline`.)
    *
    * @generated from field: string signal = 1;
    */
@@ -532,7 +587,7 @@ export type PauseInfo = Message<"factory.workgraph.v1.PauseInfo"> & {
  * Use `create(PauseInfoSchema)` to create a new message.
  */
 export const PauseInfoSchema: GenMessage<PauseInfo> = /*@__PURE__*/
-  messageDesc(file_factory_workgraph_v1_records, 9);
+  messageDesc(file_factory_workgraph_v1_records, 10);
 
 /**
  * A run waiting for a place in a capped environment. Waiting runs get places
@@ -557,7 +612,7 @@ export type PlaceWait = Message<"factory.workgraph.v1.PlaceWait"> & {
  * Use `create(PlaceWaitSchema)` to create a new message.
  */
 export const PlaceWaitSchema: GenMessage<PlaceWait> = /*@__PURE__*/
-  messageDesc(file_factory_workgraph_v1_records, 10);
+  messageDesc(file_factory_workgraph_v1_records, 11);
 
 /**
  * What a planning run (`plan.v1`) has reported to its planner session: the
@@ -615,7 +670,7 @@ export type PlannerReports = Message<"factory.workgraph.v1.PlannerReports"> & {
  * Use `create(PlannerReportsSchema)` to create a new message.
  */
 export const PlannerReportsSchema: GenMessage<PlannerReports> = /*@__PURE__*/
-  messageDesc(file_factory_workgraph_v1_records, 11);
+  messageDesc(file_factory_workgraph_v1_records, 12);
 
 /**
  * A plan's lifecycle, one per root (docs/factory/architecture.md §1). Only
@@ -682,7 +737,7 @@ export type PlanState = Message<"factory.workgraph.v1.PlanState"> & {
  * Use `create(PlanStateSchema)` to create a new message.
  */
 export const PlanStateSchema: GenMessage<PlanState> = /*@__PURE__*/
-  messageDesc(file_factory_workgraph_v1_records, 12);
+  messageDesc(file_factory_workgraph_v1_records, 13);
 
 /**
  * The run lifecycle, after A2A and MCP tasks.

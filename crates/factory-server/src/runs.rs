@@ -74,22 +74,21 @@ pub async fn intervene(
     Ok(())
 }
 
-/// An intervention's summary.
+/// An intervention's summary. Omnigent names who did it for a message or
+/// an interrupt (an item's `created_by`); when it doesn't, nobody is named.
 fn describe(info: &wg::PauseInfo) -> String {
-    let who = if info.actor.is_empty() {
-        "Someone"
-    } else {
-        info.actor.as_str()
-    };
-    let what = match info.signal.as_str() {
-        "message" => format!("{who} messaged {}, so the run is paused", info.session_id),
-        "interrupt" => format!(
-            "{who} interrupted {}, so the run is paused",
-            info.session_id
-        ),
-        "stop" => format!("{who} stopped {}, so the run is paused", info.session_id),
-        "archive" => format!("{who} archived {}, so the run is paused", info.session_id),
-        _ => format!("{who} paused the run"),
+    let s = &info.session_id;
+    let what = match (info.signal.as_str(), info.actor.as_str()) {
+        ("message", "") => format!("{s} got a message, so the run is paused"),
+        ("message", who) => format!("{who} messaged {s}, so the run is paused"),
+        ("interrupt", "") => format!("{s} was interrupted, so the run is paused"),
+        ("interrupt", who) => format!("{who} interrupted {s}, so the run is paused"),
+        ("stop", "") => format!("{s} was stopped, so the run is paused"),
+        ("stop", who) => format!("{who} stopped {s}, so the run is paused"),
+        ("archive", "") => format!("{s} was archived, so the run is paused"),
+        ("archive", who) => format!("{who} archived {s}, so the run is paused"),
+        (_, "") => "The run was paused".to_owned(),
+        (_, who) => format!("{who} paused the run"),
     };
     if info.detail.is_empty() {
         what
@@ -370,6 +369,37 @@ mod tests {
                 })
                 .into(),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn an_intervention_names_nobody_it_doesnt_know() {
+        let info = |signal: &str, actor: &str| wg::PauseInfo {
+            signal: signal.into(),
+            actor: actor.into(),
+            session_id: "sess-1".into(),
+            ..Default::default()
+        };
+        for (signal, actor, summary) in [
+            (
+                "interrupt",
+                "",
+                "sess-1 was interrupted, so the run is paused",
+            ),
+            (
+                "interrupt",
+                "alice",
+                "alice interrupted sess-1, so the run is paused",
+            ),
+            ("message", "", "sess-1 got a message, so the run is paused"),
+            ("archive", "", "sess-1 was archived, so the run is paused"),
+            ("stop", "", "sess-1 was stopped, so the run is paused"),
+            ("operator", "", "The run was paused"),
+            ("operator", "bob", "bob paused the run"),
+        ] {
+            let got = describe(&info(signal, actor));
+            assert_eq!(got, summary);
+            assert!(!got.contains("Someone"), "{got}");
         }
     }
 

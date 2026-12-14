@@ -28,6 +28,7 @@ import {
   formProblems,
   isLive,
   type Picks,
+  pausePassive,
   pauseSignal,
   proposalOutcome,
   questionContent,
@@ -585,17 +586,25 @@ function InterventionCard({
     >
       {pause ? (
         <div className="flex flex-col gap-1 text-xs" data-testid="intervention">
-          <span>
-            <span className="font-medium">{pause.actor || "Someone"}</span>{" "}
-            {pauseSignal(pause.signal)}
-            {pause.sessionId ? (
-              <>
-                {" "}
-                on <SessionLink id={pause.sessionId} links={links} />
-              </>
-            ) : null}
-            {at ? ` at ${at.toLocaleString()}` : ""}
-          </span>
+          {pause.actor ? (
+            <span>
+              <span className="font-medium">{pause.actor}</span> {pauseSignal(pause.signal)}
+              {pause.sessionId ? (
+                <>
+                  {" "}
+                  on <SessionLink id={pause.sessionId} links={links} />
+                </>
+              ) : null}
+              {at ? ` at ${at.toLocaleString()}` : ""}
+            </span>
+          ) : (
+            // Omnigent didn't say who: name nobody.
+            <span>
+              {pause.sessionId ? <SessionLink id={pause.sessionId} links={links} /> : "The run"}{" "}
+              {pausePassive(pause.signal)}
+              {at ? ` at ${at.toLocaleString()}` : ""}
+            </span>
+          )}
           {pause.detail ? <q className="text-muted-foreground">{pause.detail}</q> : null}
         </div>
       ) : null}

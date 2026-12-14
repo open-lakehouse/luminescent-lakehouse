@@ -93,6 +93,31 @@ fn run_conditions(run: &wg::Run) -> Vec<wg::Condition> {
             "a run holds the lease".into(),
         )),
     }
+    if let Some(out) = run.offline.as_option() {
+        let since = out
+            .since
+            .as_option()
+            .and_then(|t| chrono::DateTime::from_timestamp(t.seconds, 0))
+            .map(|t| format!(" since {}", t.to_rfc3339()))
+            .unwrap_or_default();
+        let (reason, message) = if out.host_online {
+            (
+                "RunnerOffline",
+                format!("the runner of {} is gone{since}", out.session_id),
+            )
+        } else if out.host_id.is_empty() {
+            (
+                "HostOffline",
+                format!("the host of {} is offline{since}", out.session_id),
+            )
+        } else {
+            (
+                "HostOffline",
+                format!("the host {} is offline{since}", out.host_id),
+            )
+        };
+        cs.push(cond(condition::HOST_OFFLINE, true, reason, message));
+    }
     if let Some(inbox) = run.inbox.as_option() {
         cs.push(cond(
             condition::WAITING_ON_INBOX,
@@ -121,6 +146,10 @@ pub mod condition {
     pub const STARTING: &str = "Starting";
     /// A live run's session waits on an ask or a proposal (`Run.inbox`).
     pub const WAITING_ON_INBOX: &str = "WaitingOnInbox";
+    /// A live run's session lost its runner, the factory didn't stop it,
+    /// and the run waits for it (`Run.offline`): `HostOffline` while its
+    /// host is, `RunnerOffline` while only the runner is gone.
+    pub const HOST_OFFLINE: &str = "HostOffline";
     pub const STALLED: &str = "Stalled";
     pub const DRIFTED: &str = "Drifted";
     /// A live run is in review (its stage is `in_review` or `fixing`).

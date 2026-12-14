@@ -187,18 +187,21 @@ async fn the_factory_interrupt_doesnt_pause() {
     assert_eq!(pause(&run_of(f, &root, &t).await).signal, "interrupt");
 }
 
+/// A runner the factory didn't stop isn't a person stepping in: Omnigent
+/// names nobody for a stop, and a host that goes offline looks the same
+/// (tests/outage.rs has the wait).
 #[tokio::test]
-async fn a_stop_the_factory_didnt_make_pauses_the_run() {
+async fn a_runner_the_factory_didnt_stop_doesnt_pause_the_run() {
     let w = World::new().await;
     let f = &w.factory;
     let (root, t, r) = started(&w).await;
-    w.driver.stop_by_person("sess-1");
+    w.driver.runner_lost("sess-1");
     r.pass().await.unwrap();
-    let p = pause(&run_of(f, &root, &t).await);
-    assert_eq!(
-        (p.signal.as_str(), p.session_id.as_str()),
-        ("stop", "sess-1")
-    );
+    let run = run_of(f, &root, &t).await;
+    assert_eq!(state(&run), wg::RunState::RUN_STATE_WORKING);
+    assert!(run.pause.as_option().is_none());
+    assert!(run.offline.as_option().is_some());
+    assert!(interventions(&w, &root).await.is_empty());
 }
 
 #[tokio::test]

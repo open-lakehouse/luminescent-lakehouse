@@ -17093,6 +17093,17 @@ pub struct Run {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub last_error: ::buffa::MessageField<DriveError>,
+    /// Set while a followed session's runner is gone without the factory
+    /// stopping it: its host went offline (a laptop sleeps), or the runner
+    /// died. Nobody stepped in, so the run isn't paused. It waits, its
+    /// executor isn't asked, and it carries on once the runner is back.
+    ///
+    /// Field 28: `offline`
+    #[serde(
+        rename = "offline",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub offline: ::buffa::MessageField<HostOutage>,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -17127,6 +17138,7 @@ impl ::core::fmt::Debug for Run {
             .field("pause", &self.pause)
             .field("inbox", &self.inbox)
             .field("last_error", &self.last_error)
+            .field("offline", &self.offline)
             .finish()
     }
 }
@@ -17293,6 +17305,14 @@ impl ::buffa::Message for Run {
         if self.last_error.is_set() {
             let __slot = __cache.reserve();
             let inner_size = self.last_error.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 2u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
+        if self.offline.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.offline.compute_size(__cache);
             __cache.set(__slot, inner_size);
             size
                 += 2u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
@@ -17527,6 +17547,15 @@ impl ::buffa::Message for Run {
                 .encode(buf);
             ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
             self.last_error.write_to(__cache, buf);
+        }
+        if self.offline.is_set() {
+            ::buffa::encoding::Tag::new(
+                    28u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+            self.offline.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -17849,6 +17878,20 @@ impl ::buffa::Message for Run {
                     depth,
                 )?;
             }
+            28u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 28u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::Message::merge_length_delimited(
+                    self.offline.get_or_insert_default(),
+                    buf,
+                    depth,
+                )?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, depth)?);
@@ -17884,6 +17927,7 @@ impl ::buffa::Message for Run {
         self.pause = ::buffa::MessageField::none();
         self.inbox = ::buffa::MessageField::none();
         self.last_error = ::buffa::MessageField::none();
+        self.offline = ::buffa::MessageField::none();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -17914,6 +17958,252 @@ pub const __RUN_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_r
     type_url: "type.googleapis.com/factory.workgraph.v1.Run",
     to_json: ::buffa::type_registry::any_to_json::<Run>,
     from_json: ::buffa::type_registry::any_from_json::<Run>,
+    is_wkt: false,
+};
+/// A run's session lost its runner, and the factory didn't stop it.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct HostOutage {
+    /// The step's session (or a sub-agent's) whose runner is gone.
+    ///
+    /// Field 1: `session_id`
+    #[serde(
+        rename = "sessionId",
+        alias = "session_id",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub session_id: ::buffa::alloc::string::String,
+    /// The host it runs on, when Omnigent says.
+    ///
+    /// Field 2: `host_id`
+    #[serde(
+        rename = "hostId",
+        alias = "host_id",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub host_id: ::buffa::alloc::string::String,
+    /// Whether the host is connected: false while it's offline; true when
+    /// only the runner is gone, which the factory restarts after a grace.
+    ///
+    /// Field 3: `host_online`
+    #[serde(
+        rename = "hostOnline",
+        alias = "host_online",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub host_online: bool,
+    /// Since when, unchanged while the outage lasts.
+    ///
+    /// Field 4: `since`
+    #[serde(
+        rename = "since",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub since: ::buffa::MessageField<::buffa_types::google::protobuf::Timestamp>,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for HostOutage {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("HostOutage")
+            .field("session_id", &self.session_id)
+            .field("host_id", &self.host_id)
+            .field("host_online", &self.host_online)
+            .field("since", &self.since)
+            .finish()
+    }
+}
+impl HostOutage {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/factory.workgraph.v1.HostOutage";
+}
+impl ::buffa::DefaultInstance for HostOutage {
+    fn default_instance() -> &'static Self {
+        static VALUE: ::buffa::__private::OnceBox<HostOutage> = ::buffa::__private::OnceBox::new();
+        VALUE.get_or_init(|| ::buffa::alloc::boxed::Box::new(Self::default()))
+    }
+}
+impl ::buffa::MessageName for HostOutage {
+    const PACKAGE: &'static str = "factory.workgraph.v1";
+    const NAME: &'static str = "HostOutage";
+    const FULL_NAME: &'static str = "factory.workgraph.v1.HostOutage";
+    const TYPE_URL: &'static str = "type.googleapis.com/factory.workgraph.v1.HostOutage";
+}
+impl ::buffa::Message for HostOutage {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// The result is a `u32`; the protobuf specification requires all
+    /// messages to fit within 2 GiB (2,147,483,647 bytes), so a
+    /// compliant message will never overflow this type.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u32;
+        if !self.session_id.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.session_id) as u32;
+        }
+        if !self.host_id.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.host_id) as u32;
+        }
+        if self.host_online {
+            size += 1u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+        }
+        if self.since.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.since.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u32;
+        size
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::bytes::BufMut,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.session_id.is_empty() {
+            ::buffa::encoding::Tag::new(
+                    1u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(&self.session_id, buf);
+        }
+        if !self.host_id.is_empty() {
+            ::buffa::encoding::Tag::new(
+                    2u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(&self.host_id, buf);
+        }
+        if self.host_online {
+            ::buffa::encoding::Tag::new(3u32, ::buffa::encoding::WireType::Varint)
+                .encode(buf);
+            ::buffa::types::encode_bool(self.host_online, buf);
+        }
+        if self.since.is_set() {
+            ::buffa::encoding::Tag::new(
+                    4u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+            self.since.write_to(__cache, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        depth: u32,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 1u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::types::merge_string(&mut self.session_id, buf)?;
+            }
+            2u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 2u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::types::merge_string(&mut self.host_id, buf)?;
+            }
+            3u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 3u32,
+                        expected: 0u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                self.host_online = ::buffa::types::decode_bool(buf)?;
+            }
+            4u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 4u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::Message::merge_length_delimited(
+                    self.since.get_or_insert_default(),
+                    buf,
+                    depth,
+                )?;
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, depth)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.session_id.clear();
+        self.host_id.clear();
+        self.host_online = false;
+        self.since = ::buffa::MessageField::none();
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for HostOutage {
+    const PROTO_FQN: &'static str = "factory.workgraph.v1.HostOutage";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for HostOutage {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __HOST_OUTAGE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/factory.workgraph.v1.HostOutage",
+    to_json: ::buffa::type_registry::any_to_json::<HostOutage>,
+    from_json: ::buffa::type_registry::any_from_json::<HostOutage>,
     is_wkt: false,
 };
 /// Driving a run keeps failing.
@@ -18379,7 +18669,9 @@ pub const __INBOX_WAIT_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa:
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct PauseInfo {
-    /// `message`, `interrupt`, `stop`, `archive` or `operator`.
+    /// `message`, `interrupt`, `archive` or `operator`. (`stop` on records
+    /// from before a lost runner stopped pausing runs: Omnigent names nobody
+    /// for a stop, so it's read as an outage now, `Run.offline`.)
     ///
     /// Field 1: `signal`
     #[serde(
@@ -45427,6 +45719,15 @@ pub mod __buffa {
             pub last_error: ::buffa::MessageFieldView<
                 super::super::__buffa::view::DriveErrorView<'a>,
             >,
+            /// Set while a followed session's runner is gone without the factory
+            /// stopping it: its host went offline (a laptop sleeps), or the runner
+            /// died. Nobody stepped in, so the run isn't paused. It waits, its
+            /// executor isn't asked, and it carries on once the runner is back.
+            ///
+            /// Field 28: `offline`
+            pub offline: ::buffa::MessageFieldView<
+                super::super::__buffa::view::HostOutageView<'a>,
+            >,
             pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
         }
         impl<'a> RunView<'a> {
@@ -45875,6 +46176,32 @@ pub mod __buffa {
                                 }
                             }
                         }
+                        28u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 28u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            if depth == 0 {
+                                return Err(::buffa::DecodeError::RecursionLimitExceeded);
+                            }
+                            let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                            match view.offline.as_mut() {
+                                Some(existing) => existing._merge_into_view(sub, depth - 1)?,
+                                None => {
+                                    view.offline = ::buffa::MessageFieldView::set(
+                                        super::super::__buffa::view::HostOutageView::_decode_depth(
+                                            sub,
+                                            depth - 1,
+                                        )?,
+                                    );
+                                }
+                            }
+                        }
                         15u32 => {
                             if tag.wire_type()
                                 != ::buffa::encoding::WireType::LengthDelimited
@@ -46042,6 +46369,14 @@ pub mod __buffa {
                         Some(v) => {
                             ::buffa::MessageField::<
                                 super::super::DriveError,
+                            >::some(v.to_owned_from_source(__buffa_src))
+                        }
+                        None => ::buffa::MessageField::none(),
+                    },
+                    offline: match self.offline.as_option() {
+                        Some(v) => {
+                            ::buffa::MessageField::<
+                                super::super::HostOutage,
                             >::some(v.to_owned_from_source(__buffa_src))
                         }
                         None => ::buffa::MessageField::none(),
@@ -46221,6 +46556,14 @@ pub mod __buffa {
                 if self.last_error.is_set() {
                     let __slot = __cache.reserve();
                     let inner_size = self.last_error.compute_size(__cache);
+                    __cache.set(__slot, inner_size);
+                    size
+                        += 2u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                            + inner_size;
+                }
+                if self.offline.is_set() {
+                    let __slot = __cache.reserve();
+                    let inner_size = self.offline.compute_size(__cache);
                     __cache.set(__slot, inner_size);
                     size
                         += 2u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
@@ -46466,6 +46809,15 @@ pub mod __buffa {
                     ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
                     self.last_error.write_to(__cache, buf);
                 }
+                if self.offline.is_set() {
+                    ::buffa::encoding::Tag::new(
+                            28u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+                    self.offline.write_to(__cache, buf);
+                }
                 self.__buffa_unknown_fields.write_to(buf);
             }
         }
@@ -46615,6 +46967,11 @@ pub mod __buffa {
                         .as_option()
                     {
                         __map.serialize_entry("lastError", __v)?;
+                    }
+                }
+                {
+                    if let ::core::option::Option::Some(__v) = self.offline.as_option() {
+                        __map.serialize_entry("offline", __v)?;
                     }
                 }
                 __map.end()
@@ -46932,6 +47289,20 @@ pub mod __buffa {
             > {
                 &self.0.reborrow().last_error
             }
+            /// Set while a followed session's runner is gone without the factory
+            /// stopping it: its host went offline (a laptop sleeps), or the runner
+            /// died. Nobody stepped in, so the run isn't paused. It waits, its
+            /// executor isn't asked, and it carries on once the runner is back.
+            ///
+            /// Field 28: `offline`
+            #[must_use]
+            pub fn offline(
+                &self,
+            ) -> &::buffa::MessageFieldView<
+                super::super::__buffa::view::HostOutageView<'_>,
+            > {
+                &self.0.reborrow().offline
+            }
         }
         impl ::core::convert::From<::buffa::OwnedView<RunView<'static>>>
         for RunOwnedView {
@@ -46956,6 +47327,456 @@ pub mod __buffa {
             type ViewHandle = RunOwnedView;
         }
         impl ::serde::Serialize for RunOwnedView {
+            fn serialize<__S: ::serde::Serializer>(
+                &self,
+                __s: __S,
+            ) -> ::core::result::Result<__S::Ok, __S::Error> {
+                ::serde::Serialize::serialize(&self.0, __s)
+            }
+        }
+        /// A run's session lost its runner, and the factory didn't stop it.
+        #[derive(Clone, Debug, Default)]
+        pub struct HostOutageView<'a> {
+            /// The step's session (or a sub-agent's) whose runner is gone.
+            ///
+            /// Field 1: `session_id`
+            pub session_id: &'a str,
+            /// The host it runs on, when Omnigent says.
+            ///
+            /// Field 2: `host_id`
+            pub host_id: &'a str,
+            /// Whether the host is connected: false while it's offline; true when
+            /// only the runner is gone, which the factory restarts after a grace.
+            ///
+            /// Field 3: `host_online`
+            pub host_online: bool,
+            /// Since when, unchanged while the outage lasts.
+            ///
+            /// Field 4: `since`
+            pub since: ::buffa::MessageFieldView<
+                ::buffa_types::google::protobuf::__buffa::view::TimestampView<'a>,
+            >,
+            pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+        }
+        impl<'a> HostOutageView<'a> {
+            /// Decode from `buf`, enforcing a recursion depth limit for nested messages.
+            ///
+            /// Called by [`::buffa::MessageView::decode_view`] with [`::buffa::RECURSION_LIMIT`]
+            /// and by generated sub-message decode arms with `depth - 1`.
+            ///
+            /// **Not part of the public API.** Named with a leading underscore to
+            /// signal that it is for generated-code use only.
+            #[doc(hidden)]
+            pub fn _decode_depth(
+                buf: &'a [u8],
+                depth: u32,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                let mut view = Self::default();
+                view._merge_into_view(buf, depth)?;
+                ::core::result::Result::Ok(view)
+            }
+            /// Merge fields from `buf` into this view (proto merge semantics).
+            ///
+            /// Repeated fields append; singular fields last-wins; singular
+            /// MESSAGE fields merge recursively. Used by sub-message decode
+            /// arms when the same field appears multiple times on the wire.
+            ///
+            /// **Not part of the public API.**
+            #[doc(hidden)]
+            pub fn _merge_into_view(
+                &mut self,
+                buf: &'a [u8],
+                depth: u32,
+            ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+                let _ = depth;
+                #[allow(unused_variables)]
+                let view = self;
+                let mut cur: &'a [u8] = buf;
+                while !cur.is_empty() {
+                    let before_tag = cur;
+                    let tag = ::buffa::encoding::Tag::decode(&mut cur)?;
+                    match tag.field_number() {
+                        1u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 1u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.session_id = ::buffa::types::borrow_str(&mut cur)?;
+                        }
+                        2u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 2u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.host_id = ::buffa::types::borrow_str(&mut cur)?;
+                        }
+                        3u32 => {
+                            if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 3u32,
+                                    expected: 0u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.host_online = ::buffa::types::decode_bool(&mut cur)?;
+                        }
+                        4u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 4u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            if depth == 0 {
+                                return Err(::buffa::DecodeError::RecursionLimitExceeded);
+                            }
+                            let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                            match view.since.as_mut() {
+                                Some(existing) => existing._merge_into_view(sub, depth - 1)?,
+                                None => {
+                                    view.since = ::buffa::MessageFieldView::set(
+                                        ::buffa_types::google::protobuf::__buffa::view::TimestampView::_decode_depth(
+                                            sub,
+                                            depth - 1,
+                                        )?,
+                                    );
+                                }
+                            }
+                        }
+                        _ => {
+                            ::buffa::encoding::skip_field_depth(tag, &mut cur, depth)?;
+                            let span_len = before_tag.len() - cur.len();
+                            view.__buffa_unknown_fields
+                                .push_raw(&before_tag[..span_len]);
+                        }
+                    }
+                }
+                ::core::result::Result::Ok(())
+            }
+        }
+        impl<'a> ::buffa::MessageView<'a> for HostOutageView<'a> {
+            type Owned = super::super::HostOutage;
+            fn decode_view(
+                buf: &'a [u8],
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                Self::_decode_depth(buf, ::buffa::RECURSION_LIMIT)
+            }
+            fn decode_view_with_limit(
+                buf: &'a [u8],
+                depth: u32,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                Self::_decode_depth(buf, depth)
+            }
+            fn to_owned_message(&self) -> super::super::HostOutage {
+                self.to_owned_from_source(None)
+            }
+            #[allow(clippy::useless_conversion, clippy::needless_update)]
+            fn to_owned_from_source(
+                &self,
+                __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+            ) -> super::super::HostOutage {
+                #[allow(unused_imports)]
+                use ::buffa::alloc::string::ToString as _;
+                let _ = __buffa_src;
+                super::super::HostOutage {
+                    session_id: self.session_id.to_string(),
+                    host_id: self.host_id.to_string(),
+                    host_online: self.host_online,
+                    since: match self.since.as_option() {
+                        Some(v) => {
+                            ::buffa::MessageField::<
+                                ::buffa_types::google::protobuf::Timestamp,
+                            >::some(v.to_owned_from_source(__buffa_src))
+                        }
+                        None => ::buffa::MessageField::none(),
+                    },
+                    __buffa_unknown_fields: self
+                        .__buffa_unknown_fields
+                        .to_owned()
+                        .unwrap_or_default()
+                        .into(),
+                    ..::core::default::Default::default()
+                }
+            }
+        }
+        impl<'a> ::buffa::ViewEncode<'a> for HostOutageView<'a> {
+            #[allow(clippy::needless_borrow, clippy::let_and_return)]
+            fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+                #[allow(unused_imports)]
+                use ::buffa::Enumeration as _;
+                let mut size = 0u32;
+                if !self.session_id.is_empty() {
+                    size
+                        += 1u32
+                            + ::buffa::types::string_encoded_len(&self.session_id)
+                                as u32;
+                }
+                if !self.host_id.is_empty() {
+                    size
+                        += 1u32
+                            + ::buffa::types::string_encoded_len(&self.host_id) as u32;
+                }
+                if self.host_online {
+                    size += 1u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+                }
+                if self.since.is_set() {
+                    let __slot = __cache.reserve();
+                    let inner_size = self.since.compute_size(__cache);
+                    __cache.set(__slot, inner_size);
+                    size
+                        += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                            + inner_size;
+                }
+                size += self.__buffa_unknown_fields.encoded_len() as u32;
+                size
+            }
+            #[allow(clippy::needless_borrow)]
+            fn write_to(
+                &self,
+                __cache: &mut ::buffa::SizeCache,
+                buf: &mut impl ::buffa::bytes::BufMut,
+            ) {
+                #[allow(unused_imports)]
+                use ::buffa::Enumeration as _;
+                if !self.session_id.is_empty() {
+                    ::buffa::encoding::Tag::new(
+                            1u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(&self.session_id, buf);
+                }
+                if !self.host_id.is_empty() {
+                    ::buffa::encoding::Tag::new(
+                            2u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(&self.host_id, buf);
+                }
+                if self.host_online {
+                    ::buffa::encoding::Tag::new(
+                            3u32,
+                            ::buffa::encoding::WireType::Varint,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_bool(self.host_online, buf);
+                }
+                if self.since.is_set() {
+                    ::buffa::encoding::Tag::new(
+                            4u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+                    self.since.write_to(__cache, buf);
+                }
+                self.__buffa_unknown_fields.write_to(buf);
+            }
+        }
+        /// Serializes this view as protobuf JSON.
+        ///
+        /// Implicit-presence fields with default values are omitted, `required`
+        /// fields are always emitted, explicit-presence (`optional`) fields are
+        /// emitted only when set, bytes fields are base64-encoded, and enum
+        /// values are their proto name strings.
+        ///
+        /// This impl uses `serialize_map(None)` because the number of emitted
+        /// fields depends on default-omission rules; serializers that require
+        /// known map lengths (e.g. `bincode`) will return a runtime error.
+        /// Use the owned message type for those formats.
+        impl<'__a> ::serde::Serialize for HostOutageView<'__a> {
+            fn serialize<__S: ::serde::Serializer>(
+                &self,
+                __s: __S,
+            ) -> ::core::result::Result<__S::Ok, __S::Error> {
+                use ::serde::ser::SerializeMap as _;
+                let mut __map = __s.serialize_map(::core::option::Option::None)?;
+                if !::buffa::json_helpers::skip_if::is_empty_str(self.session_id) {
+                    __map.serialize_entry("sessionId", self.session_id)?;
+                }
+                if !::buffa::json_helpers::skip_if::is_empty_str(self.host_id) {
+                    __map.serialize_entry("hostId", self.host_id)?;
+                }
+                if self.host_online {
+                    __map.serialize_entry("hostOnline", &self.host_online)?;
+                }
+                {
+                    if let ::core::option::Option::Some(__v) = self.since.as_option() {
+                        __map.serialize_entry("since", __v)?;
+                    }
+                }
+                __map.end()
+            }
+        }
+        impl<'a> ::buffa::MessageName for HostOutageView<'a> {
+            const PACKAGE: &'static str = "factory.workgraph.v1";
+            const NAME: &'static str = "HostOutage";
+            const FULL_NAME: &'static str = "factory.workgraph.v1.HostOutage";
+            const TYPE_URL: &'static str = "type.googleapis.com/factory.workgraph.v1.HostOutage";
+        }
+        impl<'v> ::buffa::DefaultViewInstance for HostOutageView<'v> {
+            fn default_view_instance<'a>() -> &'a Self
+            where
+                Self: 'a,
+            {
+                static VALUE: ::buffa::__private::OnceBox<HostOutageView<'static>> = ::buffa::__private::OnceBox::new();
+                VALUE
+                    .get_or_init(|| ::buffa::alloc::boxed::Box::new(
+                        <HostOutageView<'static>>::default(),
+                    ))
+            }
+        }
+        impl ::buffa::ViewReborrow for HostOutageView<'static> {
+            type Reborrowed<'b> = HostOutageView<'b>;
+            fn reborrow<'b>(this: &'b Self) -> &'b Self::Reborrowed<'b> {
+                this
+            }
+        }
+        /** Self-contained, `'static` owned view of a `HostOutage` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`HostOutageView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`HostOutageView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+        #[derive(Clone, Debug)]
+        pub struct HostOutageOwnedView(::buffa::OwnedView<HostOutageView<'static>>);
+        impl HostOutageOwnedView {
+            /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+            ///
+            /// The view borrows directly from the buffer's data; the buffer is
+            /// retained inside the returned handle.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+            /// protobuf data.
+            pub fn decode(
+                bytes: ::buffa::bytes::Bytes,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                ::core::result::Result::Ok(
+                    HostOutageOwnedView(::buffa::OwnedView::decode(bytes)?),
+                )
+            }
+            /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+            /// max message size).
+            ///
+            /// # Errors
+            ///
+            /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+            /// exceeds the configured limits.
+            pub fn decode_with_options(
+                bytes: ::buffa::bytes::Bytes,
+                opts: &::buffa::DecodeOptions,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                ::core::result::Result::Ok(
+                    HostOutageOwnedView(
+                        ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+                    ),
+                )
+            }
+            /// Build from an owned message via an encode → decode round-trip.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`::buffa::DecodeError`] if the re-encoded bytes are
+            /// somehow invalid (should not happen for well-formed messages).
+            pub fn from_owned(
+                msg: &super::super::HostOutage,
+            ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+                ::core::result::Result::Ok(
+                    HostOutageOwnedView(::buffa::OwnedView::from_owned(msg)?),
+                )
+            }
+            /// Borrow the full [`HostOutageView`] with its lifetime tied to `&self`.
+            #[must_use]
+            pub fn view(&self) -> &HostOutageView<'_> {
+                self.0.reborrow()
+            }
+            /// Convert to the owned message type.
+            #[must_use]
+            pub fn to_owned_message(&self) -> super::super::HostOutage {
+                self.0.to_owned_message()
+            }
+            /// The underlying bytes buffer.
+            #[must_use]
+            pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+                self.0.bytes()
+            }
+            /// Consume the handle, returning the underlying bytes buffer.
+            #[must_use]
+            pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+                self.0.into_bytes()
+            }
+            /// The step's session (or a sub-agent's) whose runner is gone.
+            ///
+            /// Field 1: `session_id`
+            #[must_use]
+            pub fn session_id(&self) -> &'_ str {
+                self.0.reborrow().session_id
+            }
+            /// The host it runs on, when Omnigent says.
+            ///
+            /// Field 2: `host_id`
+            #[must_use]
+            pub fn host_id(&self) -> &'_ str {
+                self.0.reborrow().host_id
+            }
+            /// Whether the host is connected: false while it's offline; true when
+            /// only the runner is gone, which the factory restarts after a grace.
+            ///
+            /// Field 3: `host_online`
+            #[must_use]
+            pub fn host_online(&self) -> bool {
+                self.0.reborrow().host_online
+            }
+            /// Since when, unchanged while the outage lasts.
+            ///
+            /// Field 4: `since`
+            #[must_use]
+            pub fn since(
+                &self,
+            ) -> &::buffa::MessageFieldView<
+                ::buffa_types::google::protobuf::__buffa::view::TimestampView<'_>,
+            > {
+                &self.0.reborrow().since
+            }
+        }
+        impl ::core::convert::From<::buffa::OwnedView<HostOutageView<'static>>>
+        for HostOutageOwnedView {
+            fn from(inner: ::buffa::OwnedView<HostOutageView<'static>>) -> Self {
+                HostOutageOwnedView(inner)
+            }
+        }
+        impl ::core::convert::From<HostOutageOwnedView>
+        for ::buffa::OwnedView<HostOutageView<'static>> {
+            fn from(wrapper: HostOutageOwnedView) -> Self {
+                wrapper.0
+            }
+        }
+        impl ::core::convert::AsRef<::buffa::OwnedView<HostOutageView<'static>>>
+        for HostOutageOwnedView {
+            fn as_ref(&self) -> &::buffa::OwnedView<HostOutageView<'static>> {
+                &self.0
+            }
+        }
+        impl ::buffa::HasMessageView for super::super::HostOutage {
+            type View<'a> = HostOutageView<'a>;
+            type ViewHandle = HostOutageOwnedView;
+        }
+        impl ::serde::Serialize for HostOutageOwnedView {
             fn serialize<__S: ::serde::Serializer>(
                 &self,
                 __s: __S,
@@ -47853,7 +48674,9 @@ pub mod __buffa {
         /// Why a run paused: what a person did, on which session, or `PauseRun`.
         #[derive(Clone, Debug, Default)]
         pub struct PauseInfoView<'a> {
-            /// `message`, `interrupt`, `stop`, `archive` or `operator`.
+            /// `message`, `interrupt`, `archive` or `operator`. (`stop` on records
+            /// from before a lost runner stopped pausing runs: Omnigent names nobody
+            /// for a stop, so it's read as an outage now, `Run.offline`.)
             ///
             /// Field 1: `signal`
             pub signal: &'a str,
@@ -48270,7 +49093,9 @@ pub mod __buffa {
             pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
                 self.0.into_bytes()
             }
-            /// `message`, `interrupt`, `stop`, `archive` or `operator`.
+            /// `message`, `interrupt`, `archive` or `operator`. (`stop` on records
+            /// from before a lost runner stopped pausing runs: Omnigent names nobody
+            /// for a stop, so it's read as an outage now, `Run.offline`.)
             ///
             /// Field 1: `signal`
             #[must_use]
@@ -50164,6 +50989,7 @@ pub mod __buffa {
         reg.register_json_any(super::__PROPOSAL_OUTCOME_JSON_ANY);
         reg.register_json_any(super::__DECISION_OUTCOME_JSON_ANY);
         reg.register_json_any(super::__RUN_JSON_ANY);
+        reg.register_json_any(super::__HOST_OUTAGE_JSON_ANY);
         reg.register_json_any(super::__DRIVE_ERROR_JSON_ANY);
         reg.register_json_any(super::__INBOX_WAIT_JSON_ANY);
         reg.register_json_any(super::__PAUSE_INFO_JSON_ANY);
@@ -50388,6 +51214,10 @@ pub use self::__buffa::view::DecisionOutcomeOwnedView;
 pub use self::__buffa::view::RunView;
 #[doc(inline)]
 pub use self::__buffa::view::RunOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::HostOutageView;
+#[doc(inline)]
+pub use self::__buffa::view::HostOutageOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::DriveErrorView;
 #[doc(inline)]

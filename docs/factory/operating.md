@@ -181,12 +181,21 @@ For each followed session and its descendants:
 |---|---|
 | a message | a user item or `session.input.consumed` with `user_authored: true` whose `created_by` isn't the author of the session's initial input, which is the factory's own identity. That needs no configuration. A parent's message to its child and a sub-agent's finished notice carry the factory's identity too, so they don't count. |
 | an interrupt | `session.interrupted`, followed by `response.cancelled` (not `incomplete`) and a user item `[System: interrupted] …` without `user_authored`, whose `created_by` is who interrupted. That item is in the snapshot, so a dropped stream doesn't lose it. One whose `created_by` is the factory's identity is the factory's own. Since the factory's own interrupts weren't observed on hosted, `factory_interrupt_at` (no factory interrupt in the 60 s before it) stays as the guard. |
-| a stop or archive | a session the factory didn't stop or archive that is stopped or archived. Owner-only today, so only the factory can do it, but it's checked in case hosted opens it up. A stop is read only while the session runs or waits (`runner_online` false with `include_liveness`), since a suspended sandbox's idle session may have no runner either. |
+| an archive | a session the factory didn't archive that is archived. Owner-only today, so only the factory can do it, but it's checked in case hosted opens it up. |
+
+A stop isn't on the list. A runner the factory didn't stop that goes away
+(`runner_online` false with `include_liveness`) is an outage, not a person
+stepping in ([below](#when-the-host-goes-offline)). Omnigent records nobody
+for a `stop_session`, and a host that goes offline gives exactly the same
+signal. The local baseline's runs (#384) found that on a laptop that slept.
+Its run paused with "Someone stopped …" and stayed paused all night. When
+Omnigent doesn't say who did something, the inbox and the run view name
+nobody ("sess-1 was interrupted"), and never write "someone".
 
 ### The `paused` state
 
 `RunState` gains `PAUSED`. `Run` gains `pause`: the signal (`message`,
-`interrupt`, `archive`, `stop` or `operator`), the actor when it's known, the
+`interrupt`, `archive` or `operator`; `stop` only on older records), the actor when it's known, the
 session, when, and a short detail. A new attention kind, `intervention`, carries
 the same record.
 
@@ -223,6 +232,35 @@ paused updates the same item and doesn't raise a new one.
 session (signal `operator`). `PauseRun` never touches the sessions. `ResumeRun`
 touches them only to restart a holder whose last turn was cancelled.
 
+## When the host goes offline
+
+A run's sessions run on a host. On the local factory that host is the
+operator's laptop, and a laptop sleeps. While its host is offline, a session
+has no runner, and its status is whatever it was when the host went away.
+Nobody stepped in, so the run doesn't pause. It waits:
+
+- A followed session that lost its runner (`runner_online` false) while it
+  ran or waited, and that the factory didn't stop, is an outage. The run
+  records it as `offline` (`HostOutage`): the session, its host,
+  `host_online`, and since when.
+- While `offline` is set, the executor isn't asked, as for a paused run. A
+  session that reads idle or failed during the outage can't stall, retry or
+  advance the run. The run's state stays what it was (`WORKING` or
+  `INPUT_REQUIRED`). Its sessions are still followed and their asks raised,
+  and it keeps its place.
+- The node shows `HostOffline`, with reason `HostOffline` while the host is
+  offline, or `RunnerOffline` while the host is online and only the runner
+  is gone. The run view shows "Waiting: the host local is offline since …".
+  Nothing goes to the inbox, however long the outage lasts: a laptop asleep
+  overnight is normal.
+- The outage ends when the runner is back. The record is cleared and the
+  executor reads the sessions as they are now. A PR opened before the sleep
+  goes on to review.
+- A runner that is still gone `OUTAGE_GRACE` (2 minutes) after its host came
+  back has died. The reconciler stops the session and sends it `The session's
+  runner went away; carry on with the task`, counted as a follow-up. The
+  message starts a new runner. A host that is still offline is only waited on.
+
 ## Accepted proposals
 
 An agent's `propose` used to record only text, and accepting it changed
@@ -256,15 +294,15 @@ nothing (#266). Now:
 | `Attention`, `ResolveAttentionRequest` | `content` (`google.protobuf.Struct`) |
 | `Resolution` | `RESUME`, `CANCEL` |
 | `RunState` | `PAUSED` |
-| `Run` | `pause` (`PauseInfo`); `retry_requested`, the reason `RetryRun` gave for a live run, until the reconciler has ended it and queued the next; `inbox` (`InboxWait`), the open asks and proposals it waits on; `last_error` (`DriveError`), the error driving it keeps failing with |
-| `Condition` types | `Queued`, `Starting`, `WaitingOnInbox`; `Running` only once the run works |
+| `Run` | `offline` (`HostOutage`), while a session's runner is gone and the run waits for it; `pause` (`PauseInfo`); `retry_requested`, the reason `RetryRun` gave for a live run, until the reconciler has ended it and queued the next; `inbox` (`InboxWait`), the open asks and proposals it waits on; `last_error` (`DriveError`), the error driving it keeps failing with |
+| `Condition` types | `Queued`, `Starting`, `WaitingOnInbox`, `HostOffline`; `Running` only once the run works |
 | `AttentionKind` | `INTERVENTION`, with `PauseInfo` as its detail |
 | `OmnigentSession` | `children` (`SubSession`), `stopped`, `archived`, `factory_interrupt_at`; `items_cursor` (on `SubSession` too: how far the history has been read for a person stepping in, so a restart or a resume doesn't read it again) and `last_turn_cancelled` |
 | `proposal` detail | `ProposalDetail{text, draft: TaskDraft, added, outcome}` |
 | amendment `approval` detail | `AmendmentDetail{revision, reasons, outcome}`; `outcome` says why accepting couldn't approve |
 | annotations | `ProposalOutcome{attention, accepted, added, comment}` |
 | `factory.v1` | `PauseRun(run, reason)`, `ResumeRun(run)` |
-| `OmnigentDriver` | `resolve_ask` sends content, `stop`, `archive`, `children`, and the human-authored items since a cursor |
+| `OmnigentDriver` | `resolve_ask` sends content, `stop`, `archive`, `children`, and the human-authored items since a cursor; a snapshot's `host_id` and `host_online` |
 | workgraph-mcp | `propose` takes `task` |
 
 New enum values are appended, so older readers keep unknown values.

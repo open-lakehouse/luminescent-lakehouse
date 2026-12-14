@@ -264,11 +264,28 @@ export function pauseSignal(signal: string): string {
   return PAUSE_SIGNAL[signal] ?? signal;
 }
 
-/** Who stepped in, how, and where: `ada sent a message on sess-2`. */
+const PAUSE_PASSIVE: Record<string, string> = {
+  message: "got a message",
+  interrupt: "was interrupted",
+  stop: "was stopped",
+  archive: "was archived",
+  operator: "was paused",
+};
+
+/** What happened, without naming anyone (when Omnigent didn't say who):
+ * `was interrupted`, `got a message`. */
+export function pausePassive(signal: string): string {
+  return PAUSE_PASSIVE[signal] ?? signal;
+}
+
+/** Who stepped in, how, and where: `ada sent a message on sess-2`. With no
+ * actor, nobody is named: `sess-2 was interrupted`, `the run was paused`. */
 export function pauseLabel(p: PauseInfo): string {
-  const who = p.actor || "someone";
+  if (!p.actor) {
+    return `${p.sessionId || "the run"} ${pausePassive(p.signal)}`;
+  }
   const where = p.sessionId ? ` on ${p.sessionId}` : "";
-  return `${who} ${pauseSignal(p.signal)}${where}`;
+  return `${p.actor} ${pauseSignal(p.signal)}${where}`;
 }
 
 export function date(t: Timestamp | undefined): Date | undefined {
@@ -339,6 +356,31 @@ export function runStateLabel(run: Run): string {
 export function inboxWait(run: Run): { items: string[]; since?: Date } | undefined {
   if (!run.inbox || !isLive(run)) return undefined;
   return { items: run.inbox.items, since: date(run.inbox.since) };
+}
+
+/** A live run's session whose runner is gone, which the run waits for
+ * (`Run.offline`): its host is offline, or only its runner is. */
+export function hostOutage(
+  run: Run,
+): { sessionId: string; hostId: string; hostOnline: boolean; since?: Date } | undefined {
+  const o = run.offline;
+  if (!o || !isLive(run)) return undefined;
+  return {
+    sessionId: o.sessionId,
+    hostId: o.hostId,
+    hostOnline: o.hostOnline,
+    since: date(o.since),
+  };
+}
+
+/** `the host local is offline`, or `the runner of sess-1 is gone`. */
+export function hostOutageLabel(o: {
+  sessionId: string;
+  hostId: string;
+  hostOnline: boolean;
+}): string {
+  if (o.hostOnline) return `the runner of ${o.sessionId} is gone`;
+  return o.hostId ? `the host ${o.hostId} is offline` : `the host of ${o.sessionId} is offline`;
 }
 
 /** The error driving a run keeps failing with: the message, how often and

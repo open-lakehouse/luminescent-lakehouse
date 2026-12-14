@@ -24,6 +24,12 @@
 //!    starts the next attempt, an accepted `approval` approves the current
 //!    revision.
 //!
+//! A run whose session lost its runner without the factory stopping it
+//! (its host went offline, a laptop asleep, or the runner died) isn't one a
+//! person stepped into: it records the outage (`Run.offline`) and waits,
+//! without asking its executor, and carries on once the runner is back. A
+//! runner still gone [`OUTAGE_GRACE`] after its host came back is restarted.
+//!
 //! A pass that fails to drive a run (Omnigent unreachable, a 5xx) leaves
 //! the run as it was, to try again next pass, and keeps the error on it
 //! (`Run.last_error`); after [`DRIVE_ERROR_GRACE`] a `stalled` item tells a
@@ -76,6 +82,11 @@ use crate::runs::{self, Execution};
 /// How long driving a run may keep failing (Omnigent unreachable, a 5xx)
 /// before a person is told, with a `stalled` item.
 pub const DRIVE_ERROR_GRACE: chrono::Duration = chrono::Duration::minutes(10);
+
+/// How long a session's runner may stay gone while its host is online
+/// before the reconciler restarts it: a reconnecting host brings its runners
+/// back within seconds, so one still gone after this has died.
+pub const OUTAGE_GRACE: chrono::Duration = chrono::Duration::minutes(2);
 
 /// How the reconciler runs.
 #[derive(Clone)]
@@ -538,17 +549,29 @@ impl Reconciler {
         };
 
         let mut interventions = Vec::new();
+        let mut outages = Vec::new();
         let seen = self
-            .observe(root, &node, &mut run, pass, &mut interventions)
+            .observe(
+                root,
+                &node,
+                &mut run,
+                pass,
+                &mut interventions,
+                &mut outages,
+            )
             .await?;
         if let Some(info) = interventions.into_iter().next() {
             tracing::info!(run = %run.r#ref, signal = %info.signal, actor = %info.actor, session = %info.session_id, "a person stepped in: pausing");
             runs::intervene(&self.factory, root, &mut run, info, &self.who).await?;
         }
-        // A paused run's sessions are followed, but nothing moves it on.
+        self.record_outage(&mut run, outages).await?;
+        // A paused run's sessions are followed, but nothing moves it on; nor
+        // does anything while a session's runner is gone, whose status is
+        // whatever it was when its host went away.
         let paused = run.state.as_known() == Some(wg::RunState::RUN_STATE_PAUSED);
+        let offline = run.offline.as_option().is_some();
         let all_runs = self.factory.runs(root).await?;
-        let actions = if paused {
+        let actions = if paused || offline {
             Vec::new()
         } else {
             exec.next(&ExecContext {
@@ -597,8 +620,9 @@ impl Reconciler {
         record_inbox(&mut run, &seen);
         // Driven without an error: whatever failed before has stopped.
         run.last_error = Default::default();
-        // A paused run's state stays: only resuming changes it.
-        if paused || !runs::is_live(&run) {
+        // A paused run's state stays: only resuming changes it. An offline
+        // one's stays until its runner is back.
+        if paused || offline || !runs::is_live(&run) {
         } else if run.waiting.as_option().is_some() {
             run.state = wg::RunState::RUN_STATE_QUEUED.into();
         } else if !run.steps.is_empty() {
@@ -665,7 +689,8 @@ impl Reconciler {
 
     /// Observe the run: its active sessions, their PRs, the code host, the
     /// node's verdicts and attention. Folds what it sees into the run, and
-    /// collects what people did in its sessions (`interventions`).
+    /// collects what people did in its sessions (`interventions`) and the
+    /// sessions whose runners are gone (`outages`).
     async fn observe(
         &self,
         root: &str,
@@ -673,9 +698,15 @@ impl Reconciler {
         run: &mut wg::Run,
         pass: u64,
         interventions: &mut Vec<wg::PauseInfo>,
+        outages: &mut Vec<wg::HostOutage>,
     ) -> Result<Observations> {
         let mut seen = Observations::at(self.now());
         seen.plan = self.factory.plan_state(root).await?;
+        let was_offline = run
+            .offline
+            .as_option()
+            .map(|o| o.session_id.clone())
+            .unwrap_or_default();
         let active: Vec<(u32, String)> = run
             .steps
             .iter()
@@ -715,7 +746,8 @@ impl Reconciler {
                 }
                 if let Some(snap) = &snapshot {
                     payload.last_turn_cancelled |= snap.last_turn_cancelled;
-                    self.detect_in(&session, snap, &mut payload, interventions)
+                    let lost = was_offline == session;
+                    self.detect_in(&session, snap, &mut payload, interventions, outages, lost)
                         .await;
                 }
                 let guard = payload.factory_interrupt_at.as_option().map(|t| t.seconds);
@@ -1014,14 +1046,17 @@ impl Reconciler {
 
     /// What people did in the step's session `holder` and the sub-agents
     /// that run under it, from their histories since the payload's
-    /// cursors: messages and interrupts that aren't the factory's, and a
-    /// stop or archive it didn't make.
+    /// cursors: messages and interrupts that aren't the factory's, and an
+    /// archive it didn't make. A runner it didn't stop is an outage; one
+    /// already `lost` stays one until the runner is back.
     async fn detect_in(
         &self,
         holder: &str,
         snap: &SessionSnapshot,
         payload: &mut wg::OmnigentSession,
         found: &mut Vec<wg::PauseInfo>,
+        outages: &mut Vec<wg::HostOutage>,
+        lost: bool,
     ) {
         let now = self.now();
         let author = snap.initial_author();
@@ -1036,13 +1071,25 @@ impl Reconciler {
         if snap.archived && !payload.archived {
             found.push(pause_info("archive", "", holder, now, ""));
         }
-        // A suspended sandbox's idle session may have no runner either:
-        // only a running one without a runner was stopped.
+        // A running session whose runner the factory didn't stop has lost
+        // it: its host went offline (a laptop sleeps), or the runner died.
+        // That isn't a person stepping in. Omnigent records nobody for a
+        // stop, and only the owner, the factory, may send one. A suspended
+        // sandbox's idle session may have no runner either, and nothing
+        // waits on it. Once lost, though, the session's status is whatever
+        // it was when the runner went: an idle one isn't done, so the outage
+        // lasts until the runner is back.
         if !snap.runner_online
             && !payload.stopped
-            && matches!(snap.status, SessionStatus::Running | SessionStatus::Waiting)
+            && (lost || matches!(snap.status, SessionStatus::Running | SessionStatus::Waiting))
         {
-            found.push(pause_info("stop", "", holder, now, ""));
+            outages.push(wg::HostOutage {
+                session_id: holder.into(),
+                host_id: snap.host_id.clone().unwrap_or_default(),
+                host_online: snap.host_online,
+                since: timestamp(now).into(),
+                ..Default::default()
+            });
         }
         // The sub-agents a person may have messaged are the ones running.
         let busy: Vec<String> = payload
@@ -1069,6 +1116,56 @@ impl Reconciler {
                 ));
             }
         }
+    }
+
+    /// Record the run's outage (`Run.offline`), or clear it once every
+    /// runner is back. The outage keeps the time it started. A runner still
+    /// gone [`OUTAGE_GRACE`] after its host is online has died: the step's
+    /// session is stopped and told to carry on, which starts a new one, and
+    /// that message counts as a follow-up.
+    async fn record_outage(&self, run: &mut wg::Run, outages: Vec<wg::HostOutage>) -> Result<()> {
+        let Some(mut outage) = outages.into_iter().next() else {
+            if let Some(was) = run.offline.as_option() {
+                tracing::info!(run = %run.r#ref, session = %was.session_id, "the session's runner is back");
+            }
+            run.offline = Default::default();
+            return Ok(());
+        };
+        match run.offline.as_option() {
+            Some(was) if was.session_id == outage.session_id => {
+                outage.since = was.since.clone();
+            }
+            _ => {
+                tracing::info!(run = %run.r#ref, session = %outage.session_id, host = %outage.host_id, host_online = outage.host_online, "the session's runner is gone: waiting");
+            }
+        }
+        let since = outage.since.as_option().map_or(0, |t| t.seconds);
+        let dead =
+            outage.host_online && self.now().timestamp() - since >= OUTAGE_GRACE.num_seconds();
+        if !dead {
+            run.offline = outage.into();
+            return Ok(());
+        }
+        let Some(step) = run
+            .steps
+            .iter_mut()
+            .find(|s| executor::session_of(s).is_some_and(|p| p.session_id == outage.session_id))
+        else {
+            run.offline = outage.into();
+            return Ok(());
+        };
+        let mut payload = executor::session_of(step).expect("found by its session");
+        tracing::info!(run = %run.r#ref, session = %outage.session_id, "the session's runner died: restarting it");
+        match self.driver.stop(&outage.session_id).await {
+            Ok(()) | Err(Error::NotFound(_)) => {}
+            Err(e) => tracing::warn!(session = %outage.session_id, "stopping: {e}"),
+        }
+        self.driver.send(&outage.session_id, RUNNER_GONE).await?;
+        payload.follow_ups += 1;
+        payload.stopped = false;
+        step.payload = payload::pack(&payload).into();
+        run.offline = Default::default();
+        Ok(())
     }
 
     /// Raise `ask`, listed on the step's session `holder`, unless an item
@@ -2301,6 +2398,9 @@ fn pause_info(
 
 /// What a resumed run's restarted session is told.
 const RESUMED: &str = "An operator resumed the run; carry on with the task";
+
+/// What a session whose runner died is told when it's restarted.
+const RUNNER_GONE: &str = "The session's runner went away; carry on with the task";
 
 /// How an ask answered outside the factory is resolved.
 const ANSWERED_ELSEWHERE: &str = "answered_elsewhere";

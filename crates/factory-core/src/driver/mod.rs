@@ -357,6 +357,12 @@ pub struct SessionSnapshot {
     /// Whether a runner serves the session. False once it's stopped, until the
     /// next message starts one.
     pub runner_online: bool,
+    /// The connected host the session runs on; `None` for a managed
+    /// sandbox's session before it's provisioned.
+    pub host_id: Option<String>,
+    /// Whether that host is connected. A sleeping or disconnected host takes
+    /// its runners with it, and nobody stopped them.
+    pub host_online: bool,
     pub archived: bool,
     /// Its user messages, oldest first: the initial input, the factory's
     /// follow-ups, a person's, and the `[System: …]` notices.
