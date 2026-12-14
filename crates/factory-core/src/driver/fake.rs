@@ -202,6 +202,7 @@ impl FakeDriver {
                         labels: labels.all(),
                         turns: 1,
                         runner_online: true,
+                        host_online: true,
                         ..Default::default()
                     },
                     ..Default::default()
@@ -433,10 +434,36 @@ impl FakeDriver {
         );
     }
 
-    /// Someone other than the factory stops the session's runner while it
-    /// runs.
-    pub fn stop_by_person(&self, id: &str) {
+    /// The session's runner goes away while it runs, without the factory
+    /// stopping it and with nobody named: what a crashed runner looks like,
+    /// or a stop Omnigent records no actor for. Its host stays online.
+    pub fn runner_lost(&self, id: &str) {
         self.update(id, |x| x.snapshot.runner_online = false);
+    }
+
+    /// The host goes offline (a laptop sleeps): its sessions lose their
+    /// runners, and their status stays what it was.
+    pub fn host_offline(&self, host: &str) {
+        self.set_host(host, false);
+    }
+
+    /// The host reconnects, and its sessions' runners with it.
+    pub fn host_online(&self, host: &str) {
+        self.set_host(host, true);
+    }
+
+    fn set_host(&self, host: &str, online: bool) {
+        self.with(|s| {
+            for h in s.hosts.iter_mut().filter(|h| h.id == host) {
+                h.online = online;
+            }
+            for x in s.sessions.values_mut() {
+                if x.snapshot.host_id.as_deref() == Some(host) {
+                    x.snapshot.host_online = online;
+                    x.snapshot.runner_online = online;
+                }
+            }
+        });
     }
 
     /// Someone other than the factory archives the session.
@@ -497,6 +524,7 @@ impl FakeDriver {
                         status: SessionStatus::Running,
                         turns: 1,
                         runner_online: true,
+                        host_online: true,
                         ..Default::default()
                     },
                     parent: Some(parent.into()),
@@ -548,6 +576,8 @@ impl FakeDriver {
                     harness: request.harness.clone(),
                     branch: request.branch.clone(),
                     runner_online: true,
+                    host_id: request.target.host_id().map(str::to_owned),
+                    host_online: true,
                     ..Default::default()
                 },
                 sent: vec![request.prompt.clone()],

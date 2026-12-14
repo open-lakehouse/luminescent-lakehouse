@@ -24,6 +24,8 @@ import { useState } from "react";
 import { ordinal, prLabel, pullRequests, queuePlace, stageLabel, usd } from "../model.js";
 import {
   date,
+  hostOutage,
+  hostOutageLabel,
   inboxWait,
   lastError,
   lastErrorLabel,
@@ -87,6 +89,7 @@ export function RunView({ root, run: ref, onOpenSession, onOpenNode, onOpenInbox
   const pausedAt = date(run.pause?.at);
   const inbox = inboxWait(run);
   const failing = lastError(run);
+  const outage = hostOutage(run);
 
   return (
     <section
@@ -162,6 +165,18 @@ export function RunView({ root, run: ref, onOpenSession, onOpenNode, onOpenInbox
           </p>
           <p className="break-words font-mono text-xs">{failing.message}</p>
         </div>
+      ) : null}
+      {outage ? (
+        <p
+          className="rounded-md border border-amber-500/50 bg-amber-500/10 p-2"
+          data-testid="run-host-offline"
+        >
+          Waiting: {hostOutageLabel(outage)}
+          {outage.since ? ` since ${outage.since.toLocaleString()}` : ""}.{" "}
+          {outage.hostOnline
+            ? "The factory restarts it if it doesn't come back."
+            : "The run carries on when the host reconnects."}
+        </p>
       ) : null}
       {inbox ? (
         <div

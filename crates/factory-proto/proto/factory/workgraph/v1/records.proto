@@ -139,6 +139,24 @@ message Run {
   // the first pass that drives it without one. A refusal that can't go away
   // (a lasting 4xx from Omnigent) fails the run instead, as its `error`.
   DriveError last_error = 27;
+  // Set while a followed session's runner is gone without the factory
+  // stopping it: its host went offline (a laptop sleeps), or the runner
+  // died. Nobody stepped in, so the run isn't paused. It waits, its
+  // executor isn't asked, and it carries on once the runner is back.
+  HostOutage offline = 28;
+}
+
+// A run's session lost its runner, and the factory didn't stop it.
+message HostOutage {
+  // The step's session (or a sub-agent's) whose runner is gone.
+  string session_id = 1;
+  // The host it runs on, when Omnigent says.
+  string host_id = 2;
+  // Whether the host is connected: false while it's offline; true when
+  // only the runner is gone, which the factory restarts after a grace.
+  bool host_online = 3;
+  // Since when, unchanged while the outage lasts.
+  google.protobuf.Timestamp since = 4;
 }
 
 // Driving a run keeps failing.
@@ -164,7 +182,9 @@ message InboxWait {
 
 // Why a run paused: what a person did, on which session, or `PauseRun`.
 message PauseInfo {
-  // `message`, `interrupt`, `stop`, `archive` or `operator`.
+  // `message`, `interrupt`, `archive` or `operator`. (`stop` on records
+  // from before a lost runner stopped pausing runs: Omnigent names nobody
+  // for a stop, so it's read as an outage now, `Run.offline`.)
   string signal = 1;
   // Who did it, when Omnigent says (an item's `created_by`); for
   // `operator`, who called `PauseRun`.

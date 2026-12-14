@@ -132,6 +132,13 @@ describe("attention", () => {
       pauseLabel(create(PauseInfoSchema, { signal: "interrupt", actor: "ada", sessionId: "s" })),
     ).toBe("ada interrupted it on s");
   });
+
+  test("a pause Omnigent names nobody for names nobody", () => {
+    expect(pauseLabel(create(PauseInfoSchema, { signal: "interrupt", sessionId: "s" }))).toBe(
+      "s was interrupted",
+    );
+    expect(pauseLabel(create(PauseInfoSchema, { signal: "operator" }))).toBe("the run was paused");
+  });
 });
 
 describe("runs", () => {

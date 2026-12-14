@@ -135,6 +135,28 @@ describe("RunView", () => {
     expect(opened).toBe(1);
   });
 
+  test("a run whose host is offline says it waits for it", async () => {
+    const r = setup((fake, root) => {
+      const ref = seedRunWaits(fake, root).inbox;
+      const run = fake.graphs.get(root)?.runs.find((x) => x.ref === ref);
+      if (!run) throw new Error("no run");
+      fake.putRun({
+        ...run,
+        offline: {
+          $typeName: "factory.workgraph.v1.HostOutage",
+          sessionId: "sess-inbox-1",
+          hostId: "local",
+          hostOnline: false,
+        },
+      });
+      return ref;
+    });
+    await r.view();
+    const wait = await waitFor(() => r.getByTestId("run-host-offline"));
+    expect(wait.textContent).toContain("Waiting: the host local is offline");
+    expect(wait.textContent).toContain("carries on when the host reconnects");
+  });
+
   test("an unknown run says so", async () => {
     const r = setup(() => "mem:nope");
     const alert = await waitFor(() => r.getByRole("alert"));
