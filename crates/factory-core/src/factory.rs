@@ -1089,6 +1089,8 @@ impl Factory {
     /// Add reported artifacts to a run: PRs (a PR group, in order) merged
     /// by URL with what Omnigent and the code host said, and releases.
     ///
+    /// Each reported PR's artifact gets `reported_at`.
+    ///
     /// Several PRs in one report are one group in landing order: unless the
     /// reporter set their `group`, they get `position` 1..n, `of` n, and the
     /// run's ref as the name.
@@ -1134,7 +1136,17 @@ impl Factory {
             step,
         );
         crate::artifact::merge_releases(&mut run, &releases, step);
-        run.updated_at = buffa_types::google::protobuf::Timestamp::now().into();
+        // A report after a fix round's findings is a new change, even when
+        // the head hasn't been seen to move.
+        let now = buffa_types::google::protobuf::Timestamp::now();
+        for a in &mut run.artifacts {
+            if let Some(wg::artifact::Artifact::PullRequest(p)) = &a.artifact
+                && prs.iter().any(|r| r.url == p.url)
+            {
+                a.reported_at = now.clone().into();
+            }
+        }
+        run.updated_at = now.into();
         self.put_run(&run, provenance).await?;
         Ok(run)
     }

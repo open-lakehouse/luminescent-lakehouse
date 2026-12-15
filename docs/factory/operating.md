@@ -160,7 +160,7 @@ archived when its run ends.**
 | the run reaches `awaiting_merge`, and gives its place back | stops the implementing session |
 | a fix round or retry messages a stopped session | nothing more: the message relaunches it on a new sandbox |
 | the run is completed, failed or canceled | interrupts whatever still runs, then archives every step's session and every descendant |
-| `RetryRun` on a live run | the reconciler interrupts and archives the old attempt's sessions, then queues the next attempt |
+| `RetryRun` on a live run | the reconciler interrupts and archives the old attempt's sessions, then queues the next attempt. While a sub-agent of the run is busy (a fix in flight), the retry waits for it, for at most `RETRY_DRAIN_GRACE` (10 minutes) from the request (`Run.retry_requested_at`). A busy step session alone doesn't hold it. The next attempt starts with the failed one's open PRs. |
 | the server starts | archives the unarchived sessions of runs that aren't live (an idempotent sweep that cleans up after a crash) |
 
 Stopping rather than archiving keeps the session's transcript and its place in

@@ -78,6 +78,7 @@ pub fn merge_prs(run: &mut wg::Run, incoming: &[wg::PullRequest], source: Source
         }
         set(&mut have.title, &pr.title);
         set(&mut have.head, &pr.head);
+        set(&mut have.head_sha, &pr.head_sha);
         set(&mut have.base, &pr.base);
         match source {
             Source::ARTIFACT_SOURCE_CODE_HOST => {
@@ -110,6 +111,7 @@ pub fn from_status(status: &PrStatus) -> wg::PullRequest {
         url: status.url.clone(),
         title: status.title.clone(),
         head: status.head.clone(),
+        head_sha: status.head_sha.clone(),
         base: status.base.clone(),
         state: status.state.clone(),
         draft: status.draft,
@@ -255,6 +257,16 @@ mod tests {
                 ],
                 Box::new(|p| p.title == "t" && p.head == "h"),
                 R,
+            ),
+            (
+                "the code host's head commit moves",
+                vec![
+                    (C, pr(u, |p| p.head_sha = "a1".into())),
+                    (C, pr(u, |p| p.head_sha = "b2".into())),
+                    (O, pr(u, |_| {})),
+                ],
+                Box::new(|p| p.head_sha == "b2"),
+                C,
             ),
             (
                 "only the code host sets checks",

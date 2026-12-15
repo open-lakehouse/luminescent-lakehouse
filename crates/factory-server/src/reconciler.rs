@@ -53,6 +53,9 @@
 //! sessions are interrupted if they still run, then archived, each step's
 //! sub-agents before the step's own session. `RetryRun` on a live run goes
 //! through the same: the reconciler ends the attempt, then queues the next.
+//! While a sub-agent of the run is busy (a fix in flight) the retry waits,
+//! for at most [`RETRY_DRAIN_GRACE`]. The next attempt after a failed one
+//! starts with its open PRs (`runs::queue_run`).
 //! [`SessionSweep`] does it once at start-up for runs that ended before.
 //!
 //! Session streams are drained at the start of each pass, so a pass sees
@@ -87,6 +90,10 @@ pub const DRIVE_ERROR_GRACE: chrono::Duration = chrono::Duration::minutes(10);
 /// before the reconciler restarts it: a reconnecting host brings its runners
 /// back within seconds, so one still gone after this has died.
 pub const OUTAGE_GRACE: chrono::Duration = chrono::Duration::minutes(2);
+
+/// How long a `RetryRun` waits for a run's busy sub-agents (a fix in
+/// flight) before it ends the attempt anyway.
+pub const RETRY_DRAIN_GRACE: chrono::Duration = chrono::Duration::minutes(10);
 
 /// How long an ask may be gone from its session's pending list, without an
 /// answer, before its item is closed (`expired`): a runner reconnect
@@ -538,9 +545,6 @@ impl Reconciler {
         else {
             return Ok(());
         };
-        if !run.retry_requested.is_empty() {
-            return self.retry_requested(root, run).await;
-        }
         let before = run.clone();
         let state = self.factory.graph(root).await?;
         let node = state
@@ -576,13 +580,20 @@ impl Reconciler {
             runs::intervene(&self.factory, root, &mut run, info, &self.who).await?;
         }
         self.record_outage(&mut run, outages).await?;
+        // A retry ends the attempt, unless a sub-agent is mid-fix: then it
+        // waits for that to finish (and push), for a while. Its executor
+        // isn't asked meanwhile.
+        let retrying = !run.retry_requested.is_empty();
+        if retrying && !self.drains(&run) {
+            return self.retry_requested(root, run).await;
+        }
         // A paused run's sessions are followed, but nothing moves it on; nor
         // does anything while a session's runner is gone, whose status is
         // whatever it was when its host went away.
         let paused = run.state.as_known() == Some(wg::RunState::RUN_STATE_PAUSED);
         let offline = run.offline.as_option().is_some();
         let all_runs = self.factory.runs(root).await?;
-        let actions = if paused || offline {
+        let actions = if paused || offline || retrying {
             Vec::new()
         } else {
             exec.next(&ExecContext {
@@ -664,6 +675,7 @@ impl Reconciler {
             let stored = self.factory.run(root, &run.r#ref).await?;
             if run.retry_requested.is_empty() {
                 run.retry_requested = stored.retry_requested;
+                run.retry_requested_at = stored.retry_requested_at;
             }
             match stored.state.as_known() {
                 Some(wg::RunState::RUN_STATE_CANCELED) if runs::is_live(&run) => {
@@ -751,7 +763,7 @@ impl Reconciler {
                 && let Some(mut payload) = executor::session_of(step)
             {
                 if let Some(children) = &children {
-                    record_children(&mut payload, children);
+                    record_children(&mut payload, children, self.now());
                 }
                 if let Some(c) = cancelled {
                     payload.last_turn_cancelled = c;
@@ -1876,6 +1888,30 @@ impl Reconciler {
 
     /// `RetryRun` asked for the next attempt of a live run: end this one
     /// (interrupt, archive), then queue the next.
+    /// Whether a requested retry waits: one of the run's sub-agents is
+    /// busy (as just observed), and the retry was asked for less than
+    /// [`RETRY_DRAIN_GRACE`] ago. A busy step session alone doesn't hold it:
+    /// interrupting that is what a retry does.
+    fn drains(&self, run: &wg::Run) -> bool {
+        let Some(at) = run
+            .retry_requested_at
+            .as_option()
+            .and_then(|t| DateTime::<Utc>::from_timestamp(t.seconds, 0))
+        else {
+            return false;
+        };
+        let busy = run
+            .steps
+            .iter()
+            .filter(|s| s.state.as_known() == Some(wg::StepState::STEP_STATE_ACTIVE))
+            .any(executor::sub_agents_busy);
+        if busy && self.now() - at < RETRY_DRAIN_GRACE {
+            tracing::debug!(run = %run.r#ref, "retry waits for a busy sub-agent");
+            return true;
+        }
+        false
+    }
+
     async fn retry_requested(&self, root: &str, mut run: wg::Run) -> Result<()> {
         let reason = std::mem::take(&mut run.retry_requested);
         self.interrupt_active(&mut run).await;
@@ -1963,7 +1999,7 @@ impl Reconciler {
     async fn refresh_children(&self, s: &mut wg::OmnigentSession) -> bool {
         match self.driver.children(&s.session_id).await {
             Ok(children) => {
-                record_children(s, &children);
+                record_children(s, &children, self.now());
                 true
             }
             Err(Error::NotFound(_)) => true,
@@ -2826,24 +2862,38 @@ fn unarchived(s: &wg::OmnigentSession) -> Vec<(String, String)> {
 
 /// Fold the session's listed children into its payload. A child already
 /// recorded and no longer listed (archived elsewhere) keeps its record.
-fn record_children(s: &mut wg::OmnigentSession, children: &[ChildSession]) {
+/// Record `children` in `s`: their statuses, and when each was first seen
+/// idle since it was last busy (`idle_since`, which a fix round's idle rule
+/// counts from).
+fn record_children(s: &mut wg::OmnigentSession, children: &[ChildSession], now: DateTime<Utc>) {
     for c in children {
         let status = c.status.as_str().to_owned();
-        match s.children.iter_mut().find(|r| r.session_id == c.id) {
-            Some(r) => {
+        let idle = c.status == SessionStatus::Idle;
+        let r = match s.children.iter().position(|r| r.session_id == c.id) {
+            Some(i) => {
+                let r = &mut s.children[i];
                 r.status = status;
                 if !c.name.is_empty() {
                     r.name.clone_from(&c.name);
                 }
+                r
             }
-            None => s.children.push(wg::SubSession {
-                session_id: c.id.clone(),
-                parent_session_id: c.parent.clone(),
-                name: c.name.clone(),
-                status,
-                stopped: s.stopped,
-                ..Default::default()
-            }),
+            None => {
+                s.children.push(wg::SubSession {
+                    session_id: c.id.clone(),
+                    parent_session_id: c.parent.clone(),
+                    name: c.name.clone(),
+                    status,
+                    stopped: s.stopped,
+                    ..Default::default()
+                });
+                s.children.last_mut().expect("just pushed")
+            }
+        };
+        if !idle {
+            r.idle_since = Default::default();
+        } else if r.idle_since.as_option().is_none() {
+            r.idle_since = timestamp(now).into();
         }
     }
 }

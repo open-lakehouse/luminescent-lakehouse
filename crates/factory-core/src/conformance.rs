@@ -405,6 +405,15 @@ async fn leases_runs(f: &Factory) {
         .await
         .unwrap();
     assert_eq!(again.artifacts.len(), 2, "merged by URL");
+    let at = |r: &wg::Run, i: usize| {
+        r.artifacts[i]
+            .reported_at
+            .as_option()
+            .map(|t| (t.seconds, t.nanos))
+    };
+    assert!(at(&reported, 0).is_some() && at(&reported, 1).is_some());
+    assert!(at(&again, 0) >= at(&reported, 0), "a report stamps its PRs");
+    assert_eq!(at(&again, 1), at(&reported, 1), "and only those");
     assert!(matches!(
         f.report_artifacts(&run.r#ref, &[wg::Artifact::default()], &p)
             .await,

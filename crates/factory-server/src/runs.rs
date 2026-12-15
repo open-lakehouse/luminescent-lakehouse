@@ -113,13 +113,11 @@ pub async fn queue_run(
             "{node} already has a live run"
         )));
     }
-    let attempt = runs
+    let prev = runs
         .iter()
         .filter(|r| r.node == node)
-        .map(|r| r.attempt)
-        .max()
-        .unwrap_or(0)
-        + 1;
+        .max_by_key(|r| r.attempt);
+    let attempt = prev.map_or(0, |r| r.attempt) + 1;
     let revision = factory.graph(root).await?.approved.unwrap_or_default();
     let now = Timestamp::now();
     let run = wg::Run {
@@ -133,10 +131,32 @@ pub async fn queue_run(
         environment: environment.into(),
         created_at: now.clone().into(),
         updated_at: now.into(),
+        artifacts: prev.map(carried).unwrap_or_default(),
         ..Default::default()
     };
     factory.put_run(&run, provenance).await?;
     Ok(run)
+}
+
+/// What the attempt after `prev` starts with: a failed attempt's open PRs
+/// (a stall's retry, `RetryRun`), which the next one continues instead of
+/// opening new ones. A canceled or completed attempt's aren't carried.
+fn carried(prev: &wg::Run) -> Vec<wg::Artifact> {
+    if prev.state.as_known() != Some(wg::RunState::RUN_STATE_FAILED) {
+        return Vec::new();
+    }
+    prev.artifacts
+        .iter()
+        .filter(|a| {
+            matches!(&a.artifact, Some(wg::artifact::Artifact::PullRequest(p))
+                if p.state != "merged" && p.state != "closed")
+        })
+        .map(|a| wg::Artifact {
+            // Its step is the earlier attempt's.
+            step: 0,
+            ..a.clone()
+        })
+        .collect()
 }
 
 /// End a run: `state` with `error`, its active steps closed, its lease
@@ -295,6 +315,8 @@ fn key(run: &str, since: &Timestamp) -> (i64, i32, String) {
 /// Retry `run`. A live run is handed to the reconciler, which ends it
 /// (interrupts and archives its sessions, fails it with `reason`) and then
 /// queues the next attempt: the run comes back with `retry_requested` set.
+/// While one of its sub-agents is busy (a fix in flight), the reconciler
+/// holds the retry, for at most `RETRY_DRAIN_GRACE`.
 /// An ended run's next attempt, with the same executor and overrides, is
 /// queued now and comes back.
 pub async fn retry(
@@ -307,6 +329,7 @@ pub async fn retry(
     if is_live(run) {
         let mut asked = run.clone();
         reason.clone_into(&mut asked.retry_requested);
+        asked.retry_requested_at = Timestamp::now().into();
         asked.updated_at = Timestamp::now().into();
         factory.put_run(&asked, provenance).await?;
         return Ok(asked);

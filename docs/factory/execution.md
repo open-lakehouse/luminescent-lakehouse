@@ -504,9 +504,9 @@ same ones (`factory_core::executor::report`).
 
 | Stage | Step | Leaves when |
 |---|---|---|
-| `implementing` | a session on `profile`, a new worktree branch from `base_branch` | the session is idle and has at least one PR |
+| `implementing` | a session on `profile`, a new worktree branch from `base_branch` | the session and its sub-agents are idle, and it has at least one PR |
 | `in_review` | a session on `review_profile`, given the PRs | it posts a verdict |
-| `fixing` | a message into the implementing session with the findings, up to K rounds | the session is idle again, then back to `in_review` |
+| `fixing` | a message into the implementing session with the findings, up to K rounds | the change moves (a PR's head commit, or `report_change` reports again) once the session's turn has ended, then back to `in_review` |
 | `awaiting_merge` | a wait on the PRs | every PR is merged: the node is `done` |
 | `merged` | none: the run is completed | |
 
@@ -530,6 +530,30 @@ same ones (`factory_core::executor::report`).
   repository URL) fails the run once, with Omnigent's message as its error,
   and raises a `stalled` item. Retrying the create can't succeed, so it
   isn't retried on every pass; a person's `retry` starts the next attempt.
+- A fix round ends when the change does, not when the implementing
+  session's turn does. An orchestrating implementer ends its turn while its
+  sub-agent writes the fix (#390). The code host reports each PR's head
+  commit (`PullRequest.head_sha`), and the run records the heads each review
+  started on (`TaskReviews`, its `executor_state`). Once the session's
+  follow-up turn has ended, a moved head, a new PR, or a `report_change`
+  after the findings went out starts the next review, even while a
+  sub-agent still runs. Until then the round waits while the session tree
+  (the session and its unarchived sub-agents, as the stop rules follow it)
+  is busy or the inbox holds it. Once the whole tree has been quiet for
+  `PR_SYNC_GRACE` it stalls: "the implementing session went idle without
+  changing the PR(s)". Without a code host no head is known, and the tree
+  going idle ends the round.
+- A review of the heads the last one reviewed doesn't count as a round
+  (`TaskReviews.rounds`), so K counts reviews of new changes.
+- The fix-round message names the PRs' head branches, which an agent may
+  have renamed from the branch Omnigent created.
+- The attempt after one that failed in review (a stall's retry, `RetryRun`)
+  continues it. The next attempt starts with the failed one's open PRs
+  (`runs::queue_run`), and its prompt lists them with their branches, says
+  to push there rather than open new PRs, and quotes the last review's
+  findings as data. With findings open, it starts from the heads that review
+  saw: it goes to review once they move, and stalls like a fix round
+  otherwise.
 - Review escalation after K rounds is an attention item, not a failure.
 - For a PR group, the run waits until every member is merged. For a gh stack
   (an extension's task hook), the lower layers merge first, as `gh stack`

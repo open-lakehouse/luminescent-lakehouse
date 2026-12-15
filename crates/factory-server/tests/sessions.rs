@@ -88,6 +88,8 @@ async fn sessions_stop_when_nothing_waits_and_are_archived_when_the_run_ends() {
     let f = &w.factory;
     let (root, t, r) = started(&w).await;
     let explore = w.driver.spawn_child("sess-1", "explore");
+    // A busy sub-agent holds the implementing stage: it finishes first.
+    w.driver.idle(&explore);
     to_review(&w, &r).await;
     let checker = w.driver.spawn_child("sess-2", "checker");
     r.pass().await.unwrap();
@@ -137,12 +139,15 @@ async fn sessions_stop_when_nothing_waits_and_are_archived_when_the_run_ends() {
 }
 
 /// Changes requested: the reviewer is stopped, and the fix round's message
-/// names the branch, since the implementer may restart on a fresh clone.
+/// names the branch, since the implementer may restart on a fresh clone:
+/// the PR's head, which the agent may have renamed from the branch
+/// Omnigent created (#390).
 #[tokio::test]
 async fn a_fix_round_names_the_branch_to_check_out() {
     let w = World::new().await;
     let f = &w.factory;
     let (root, t, r) = started(&w).await;
+    w.host.update(PR, |p| p.head = "feat/renamed".into());
     to_review(&w, &r).await;
     let run = run_of(f, &root, &t).await;
     verdict(f, &t, &run.r#ref, 1, false).await;
@@ -151,10 +156,14 @@ async fn a_fix_round_names_the_branch_to_check_out() {
     let run = run_of(f, &root, &t).await;
     assert_eq!(run.stage, "fixing");
     assert_eq!(lifecycle(&w)[2..], ["stop sess-2"]);
-    let branch = session_of(&run, 0).spec.into_option().unwrap().branch;
+    let created = session_of(&run, 0).spec.into_option().unwrap().branch;
     let sent = w.driver.session("sess-1").unwrap().sent;
     let fix = sent.last().unwrap();
-    assert!(fix.contains(&format!("Check out `{branch}`")), "{fix}");
+    assert!(fix.contains("Check out `feat/renamed`"), "{fix}");
+    assert!(
+        created.is_empty() || !fix.contains(&format!("`{created}`")),
+        "{fix}"
+    );
     assert!(fix.contains("rename the thing"));
 }
 
@@ -193,7 +202,9 @@ async fn a_retried_attempt_archives_its_sessions_first() {
     let (root, t, r) = started(&w).await;
     let explore = w.driver.spawn_child("sess-1", "explore");
     r.pass().await.unwrap();
-    // Idle without a PR: the attempt stalls and is retried.
+    // Idle without a PR, its sub-agent too: the attempt stalls and is
+    // retried.
+    w.driver.idle(&explore);
     w.driver.idle("sess-1");
     r.pass().await.unwrap();
     r.pass().await.unwrap();
@@ -242,6 +253,7 @@ async fn retrying_a_live_run_ends_it_first() {
     let f = &w.factory;
     let (root, t, r) = started(&w).await;
     let explore = w.driver.spawn_child("sess-1", "explore");
+    w.driver.idle(&explore);
     r.pass().await.unwrap();
 
     let run = run_of(f, &root, &t).await;
@@ -274,6 +286,152 @@ async fn retrying_a_live_run_ends_it_first() {
             "create sess-2".into(),
         ]
     );
+}
+
+/// A run in its fix round whose implementer handed the findings to a
+/// sub-agent and ended its turn: the sub-agent is still writing the fix.
+/// Returns the run's ref and the sub-agent's session.
+async fn mid_fix(
+    w: &World,
+    root: &str,
+    t: &str,
+    r: &factory_server::reconciler::Reconciler,
+) -> (String, String) {
+    let f = &w.factory;
+    w.host.update(PR, |p| {
+        p.head = "feat/x".into();
+        p.head_sha = "a1".into();
+    });
+    to_review(w, r).await;
+    let run = run_of(f, root, t).await;
+    verdict(f, t, &run.r#ref, 1, false).await;
+    r.pass().await.unwrap();
+    assert_eq!(run_of(f, root, t).await.stage, "fixing");
+    // The follow-up turn: it dispatches the fix and ends.
+    w.driver.turn("sess-1");
+    let fixer = w.driver.spawn_child("sess-1", "implementer");
+    w.driver.idle("sess-1");
+    r.pass().await.unwrap();
+    r.pass().await.unwrap();
+    let run = run_of(f, root, t).await;
+    assert_eq!(run.stage, "fixing", "the round waits for the sub-agent");
+    (run.r#ref, fixer)
+}
+
+/// #390: the fix round ends when the PR's head moves, not when the
+/// implementer's turn does; a moved head starts the next review.
+#[tokio::test]
+async fn a_fix_round_waits_for_the_head_to_move() {
+    let w = World::new().await;
+    let f = &w.factory;
+    let (root, t, r) = started(&w).await;
+    let (_, fixer) = mid_fix(&w, &root, &t, &r).await;
+    // The sub-agent finishes without pushing: still waiting, in the grace.
+    w.driver.idle(&fixer);
+    r.pass().await.unwrap();
+    assert_eq!(run_of(f, &root, &t).await.stage, "fixing");
+    assert_eq!(
+        w.driver.created().len(),
+        2,
+        "no review of an unchanged head"
+    );
+    // Its push lands.
+    w.host.update(PR, |p| p.head_sha = "b2".into());
+    r.pass().await.unwrap();
+    let run = run_of(f, &root, &t).await;
+    assert_eq!(run.stage, "in_review");
+    let state: wg::TaskReviews = factory_core::executor::executor_state(&run);
+    assert_eq!(state.heads[0].sha, "b2");
+    assert_eq!(state.rounds.len(), 2);
+}
+
+/// A head that never moves stalls the run by the idle rule, counted from
+/// when the last of the session tree went quiet.
+#[tokio::test]
+async fn an_unchanged_head_stalls_after_the_grace() {
+    let w = World::new().await;
+    let f = &w.factory;
+    let (root, t, r) = started(&w).await;
+    let (run_ref, fixer) = mid_fix(&w, &root, &t, &r).await;
+    let start = w.clock.load(std::sync::atomic::Ordering::SeqCst);
+    w.at(start + 300);
+    w.driver.idle(&fixer);
+    r.pass().await.unwrap();
+    w.at(start + 601);
+    r.pass().await.unwrap();
+    assert_eq!(run_of(f, &root, &t).await.stage, "fixing", "quiet for 301s");
+    w.at(start + 300 + 601);
+    r.pass().await.unwrap();
+    let old = f.run(&root, &run_ref).await.unwrap();
+    assert_eq!(
+        old.error,
+        "the implementing session went idle without changing the PR(s)"
+    );
+}
+
+/// `RetryRun` while a sub-agent is mid-fix waits for it, then ends the
+/// attempt. The next attempt carries the PR and the open findings.
+#[tokio::test]
+async fn a_retry_waits_for_a_busy_sub_agent() {
+    let w = World::new().await;
+    let f = &w.factory;
+    let (root, t, r) = started(&w).await;
+    let (run_ref, fixer) = mid_fix(&w, &root, &t, &r).await;
+    let run = f.run(&root, &run_ref).await.unwrap();
+    runs::retry(f, &root, &run, "retried", &who())
+        .await
+        .unwrap();
+    r.pass().await.unwrap();
+    let held = f.run(&root, &run_ref).await.unwrap();
+    assert!(runs::is_live(&held), "held while the sub-agent works");
+    assert_eq!(held.retry_requested, "retried");
+    assert!(!lifecycle(&w).iter().any(|c| c.starts_with("interrupt")));
+    assert!(!session_of(&held, 0).children[0].archived);
+
+    w.driver.idle(&fixer);
+    r.pass().await.unwrap();
+    let old = f.run(&root, &run_ref).await.unwrap();
+    assert_eq!(old.state.as_known(), Some(wg::RunState::RUN_STATE_FAILED));
+    assert!(session_of(&old, 0).children[0].archived);
+    let next = run_of(f, &root, &t).await;
+    assert_eq!(next.attempt, 2);
+    let carried: Vec<&str> = factory_core::executor::pull_requests(&next)
+        .iter()
+        .map(|p| p.url.as_str())
+        .collect();
+    assert_eq!(carried, [PR], "the next attempt starts with the open PR");
+
+    r.pass().await.unwrap();
+    let prompt = w.driver.created().last().unwrap().prompt.clone();
+    assert!(prompt.contains("## Continuing"), "{prompt}");
+    assert!(
+        prompt.contains(&format!("- {PR} (branch `feat/x`)")),
+        "{prompt}"
+    );
+    assert!(prompt.contains("rename the thing"), "{prompt}");
+}
+
+/// A sub-agent that never finishes holds a retry for `RETRY_DRAIN_GRACE`
+/// at most.
+#[tokio::test]
+async fn a_retry_waits_at_most_the_grace() {
+    let w = World::new().await;
+    let f = &w.factory;
+    let (root, t, r) = started(&w).await;
+    let (run_ref, _) = mid_fix(&w, &root, &t, &r).await;
+    let run = f.run(&root, &run_ref).await.unwrap();
+    let asked = runs::retry(f, &root, &run, "retried", &who())
+        .await
+        .unwrap();
+    let at = asked.retry_requested_at.as_option().unwrap().seconds;
+    w.at(at + 60);
+    r.pass().await.unwrap();
+    assert!(runs::is_live(&f.run(&root, &run_ref).await.unwrap()));
+    w.at(at + factory_server::reconciler::RETRY_DRAIN_GRACE.num_seconds());
+    r.pass().await.unwrap();
+    let old = f.run(&root, &run_ref).await.unwrap();
+    assert_eq!(old.state.as_known(), Some(wg::RunState::RUN_STATE_FAILED));
+    assert!(session_of(&old, 0).children[0].archived);
 }
 
 /// A run whose sessions an earlier version left: ended, not archived.
