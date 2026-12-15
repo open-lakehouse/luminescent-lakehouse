@@ -65,6 +65,11 @@ message Environment {
   // merge; a run that finds every place taken waits, first come, first served.
   // See docs/factory/hosts.md.
   uint32 max_sessions = 5;
+  // Environment variables for every session that runs here, such as a
+  // shared `CARGO_TARGET_DIR`. Plain values the registry is read with, so
+  // never a secret: an egress route adds those. A profile's `env` wins per
+  // name. Waits on Omnigent taking a session's env at create (#398).
+  map<string, string> env = 6;
 }
 
 // Where to run, chosen when work is submitted. Unset fields fall through to
@@ -143,6 +148,9 @@ message Profile {
   // registry its sessions may call, by id. An environment's egress routes
   // are such services, so a session names a route and holds no credential.
   repeated string mcp_registry_services = 9;
+  // Environment variables for its sessions, over its environment's
+  // (`Environment.env`), name by name.
+  map<string, string> env = 10;
 }
 
 // A repository a plan targets.
@@ -237,6 +245,9 @@ message ResolvedSessionSpec {
   // The branch holds no work of its own: a review's, at the PR's head. Its
   // run's end deletes it whatever the PRs' state.
   bool scratch_branch = 22;
+  // The environment variables it was created with: its environment's
+  // `env`, with its profile's over them.
+  map<string, string> env = 23;
 }
 
 // A step that ran on an Omnigent session.

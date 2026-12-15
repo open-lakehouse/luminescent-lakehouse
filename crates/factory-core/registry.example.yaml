@@ -34,6 +34,11 @@ environments:
     description: The operator's machine, through a registered Omnigent host.
     placement: { host: local, workspace_root: /workspace }
     capabilities: [gh, gh-stack, "toolchain:rust", "toolchain:node"]
+    # Environment variables for every session here, such as one build
+    # directory for all of a host's worktrees. A profile's `env` wins per
+    # name. Plain values, never a secret. Omnigent can't take them at create
+    # yet (#398), so factory-server refuses a registry that sets any.
+    # env: { CARGO_TARGET_DIR: /workspace/.target }
   - name: sandbox
     description: A managed sandbox from an Omnigent sandbox provider, on an image with gh, gh-stack and the target toolchains.
     placement: { managed: { provider: example, sandbox_profile: factory-host } }

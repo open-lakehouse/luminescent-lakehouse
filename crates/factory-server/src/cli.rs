@@ -622,6 +622,7 @@ fn reconciler(
     if let Some(token) = omnigent_token {
         driver = driver.with_token(token);
     }
+    crate::reconciler::check_registry(factory.registry(), &driver)?;
     let code_host = code_host(args, github_app)?;
     let tick = std::time::Duration::from_secs(args.tick.max(1));
     let config = crate::reconciler::Config {

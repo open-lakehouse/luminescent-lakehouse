@@ -1899,3 +1899,65 @@ async fn without_a_code_host_a_worktree_is_cut_from_the_remote_branch() {
     let req = &w.driver.created()[0];
     assert_eq!(req.base_branch.as_deref(), Some("origin/main"));
 }
+
+/// An environment's `env`, with its profile's over it, reaches the session's
+/// create and its recorded spec (#382).
+#[tokio::test]
+async fn a_session_gets_its_environments_env() {
+    let yaml = EXAMPLE
+        .replace(
+            "    placement: { host: local, workspace_root: /workspace }\n",
+            "    placement: { host: local, workspace_root: /workspace }\n    env: { CARGO_TARGET_DIR: /workspace/.target, RUST_LOG: info }\n",
+        )
+        .replace(
+            "agent: factory-executor\n",
+            "agent: factory-executor\n    env: { RUST_LOG: debug }\n",
+        );
+    assert_ne!(yaml, EXAMPLE);
+    let w = World::with_registry(&yaml).await;
+    let f = &w.factory;
+    let root = plan(f).await;
+    let t = add_task(f, &root, "Build it", REPO).await;
+    execute(f, &root).await;
+    w.reconciler("r1").pass().await.unwrap();
+
+    let want = std::collections::BTreeMap::from([
+        (
+            "CARGO_TARGET_DIR".to_owned(),
+            "/workspace/.target".to_owned(),
+        ),
+        ("RUST_LOG".to_owned(), "debug".to_owned()),
+    ]);
+    assert_eq!(w.driver.created()[0].env, want);
+    let run = run_of(f, &root, &t).await;
+    let spec = session_of(&run, 0).spec.into_option().unwrap();
+    assert_eq!(
+        spec.env
+            .into_iter()
+            .collect::<std::collections::BTreeMap<_, _>>(),
+        want
+    );
+}
+
+/// Omnigent can't take a session's env yet (#398): a registry that sets one
+/// is refused at start with the Omnigent driver, and taken with one that can.
+#[tokio::test]
+async fn a_registry_with_env_needs_a_driver_that_sends_it() {
+    let yaml = EXAMPLE.replace(
+        "agent: factory-executor\n",
+        "agent: factory-executor\n    env: { RUST_LOG: debug }\n",
+    );
+    let registry = factory_core::Registry::from_yaml(&yaml).unwrap();
+    let omnigent = factory_core::driver::omnigent::OmnigentAdapter::new(
+        "http://localhost:1/".parse().unwrap(),
+    );
+    let err = factory_server::reconciler::check_registry(&registry, &omnigent).unwrap_err();
+    assert!(err.to_string().contains("#398"), "{err}");
+    factory_server::reconciler::check_registry(
+        &registry,
+        &factory_core::driver::fake::FakeDriver::new(),
+    )
+    .unwrap();
+    let plain = factory_core::Registry::from_yaml(EXAMPLE).unwrap();
+    factory_server::reconciler::check_registry(&plain, &omnigent).unwrap();
+}
