@@ -21,7 +21,7 @@ use factory_core::feed::{self, ListenConfig};
 use factory_core::pg::{self, Credentials, LakebaseCredentials, PgSource, StaticCredentials};
 use factory_core::token::TokenSource;
 
-use crate::git_credential::GitCredentialRefresher;
+use crate::git_credential::{DatabricksGitCredential, GitCredentialRefresher, TokenFile};
 use factory_core::{Factory, FactoryBuilder, Registry, Schema, olai};
 use tower_http::cors::CorsLayer;
 use tower_http::services::{ServeDir, ServeFile};
@@ -215,9 +215,18 @@ pub struct Args {
         default_missing_value = "true"
     )]
     git_credential_refresh: bool,
+    /// Keep the GitHub App's installation token in this file, for sessions
+    /// on a host on this machine (the local factory, owner mode): their git
+    /// credential helper and `GH_TOKEN` read it. Needs `--github app`. The
+    /// file holds the token and a newline, mode 0600; a new token replaces
+    /// it ten minutes before the current one expires. Works with or without
+    /// --git-credential-refresh (both get the same token).
+    #[arg(long, env = "FACTORY_GIT_CREDENTIAL_FILE")]
+    git_credential_file: Option<PathBuf>,
     /// The owner (user or organization) whose installation token
-    /// --git-credential-refresh writes; needed when the App is installed on
-    /// more than one. Only one owner's token reaches the sessions.
+    /// --git-credential-refresh and --git-credential-file write; needed when
+    /// the App is installed on more than one. Only one owner's token reaches
+    /// the sessions.
     #[arg(long, env = "FACTORY_GIT_CREDENTIAL_OWNER")]
     git_credential_owner: Option<String>,
     /// Seconds between reconciler passes when nothing happens.
@@ -578,7 +587,7 @@ pub async fn run(
         None => tracing::info!("no --omnigent-url: nothing will be dispatched"),
     }
     let _git_credential = refresher.map(|r| {
-        tracing::info!(owner = ?args.git_credential_owner, "keeping the git credential fresh");
+        tracing::info!(owner = ?args.git_credential_owner, refresher = ?r, "keeping the GitHub App's token fresh");
         AbortOnDrop(r.spawn())
     });
 
@@ -719,34 +728,42 @@ fn code_host(
     Ok(Some(Arc::new(GitHub::new(auth))))
 }
 
-/// The task `--git-credential-refresh` starts: the App's tokens, written as
-/// the Omnigent principal (`omnigent`), else as the App's own principal.
+/// The task `--git-credential-refresh` and `--git-credential-file` start:
+/// the App's tokens, written to the file, and to the Databricks credential
+/// as the Omnigent principal (`omnigent`), else as the App's own principal.
 fn git_credential_refresher(
     args: &Args,
     app: Option<&Arc<GitHubApp>>,
     omnigent: Option<&Arc<DatabricksOAuth>>,
 ) -> Result<Option<GitCredentialRefresher>, Box<dyn std::error::Error>> {
-    if !args.git_credential_refresh {
-        return Ok(None);
-    }
-    let app =
-        app.ok_or("--git-credential-refresh writes the GitHub App's tokens: needs --github app")?;
-    let databricks: Arc<dyn TokenSource> = match omnigent {
-        Some(oauth) => oauth.clone(),
-        None => Arc::new(DatabricksOAuth::from_env().map_err(|e| {
-            format!("--git-credential-refresh writes as --omnigent-client-id or the App's principal: {e}")
-        })?),
+    let flag = match (&args.git_credential_file, args.git_credential_refresh) {
+        (None, false) => return Ok(None),
+        (Some(_), _) => "--git-credential-file",
+        (None, true) => "--git-credential-refresh",
     };
-    let host = std::env::var(databricks::HOST_ENV)
-        .ok()
-        .filter(|h| !h.is_empty())
-        .ok_or("--git-credential-refresh writes to $DATABRICKS_HOST: set DATABRICKS_HOST")?;
-    Ok(Some(GitCredentialRefresher::new(
-        app.clone(),
-        args.git_credential_owner.clone(),
-        databricks::workspace_url(&host),
-        databricks,
-    )))
+    let app =
+        app.ok_or_else(|| format!("{flag} writes the GitHub App's tokens: needs --github app"))?;
+    let mut refresher = GitCredentialRefresher::new(app.clone(), args.git_credential_owner.clone());
+    if let Some(path) = &args.git_credential_file {
+        refresher = refresher.with_sink(TokenFile::new(path));
+    }
+    if args.git_credential_refresh {
+        let databricks: Arc<dyn TokenSource> = match omnigent {
+            Some(oauth) => oauth.clone(),
+            None => Arc::new(DatabricksOAuth::from_env().map_err(|e| {
+                format!("--git-credential-refresh writes as --omnigent-client-id or the App's principal: {e}")
+            })?),
+        };
+        let host = std::env::var(databricks::HOST_ENV)
+            .ok()
+            .filter(|h| !h.is_empty())
+            .ok_or("--git-credential-refresh writes to $DATABRICKS_HOST: set DATABRICKS_HOST")?;
+        refresher = refresher.with_sink(DatabricksGitCredential::new(
+            databricks::workspace_url(&host),
+            databricks,
+        ));
+    }
+    Ok(Some(refresher))
 }
 
 #[cfg(test)]
@@ -1302,5 +1319,31 @@ mod tests {
         assert!(app.is_some());
         assert_eq!(args.git_credential_owner.as_deref(), Some("open-lakehouse"));
         assert!(code_host(&args, app.as_ref()).unwrap().is_some());
+    }
+
+    #[test]
+    fn git_credential_file_needs_the_app_but_not_databricks() {
+        let args =
+            Args::try_parse_from(["factory-server", "--git-credential-file", "/tmp/t"]).unwrap();
+        assert_eq!(args.git_credential_file, Some(PathBuf::from("/tmp/t")));
+        let err = git_credential_refresher(&args, None, None)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            err.contains("--git-credential-file") && err.contains("needs --github app"),
+            "{err}"
+        );
+
+        // With the App, the file alone needs no Databricks principal or host.
+        let app = Arc::new(
+            GitHubApp::new("1", factory_core::codehost::github::testing::test_key()).unwrap(),
+        );
+        let refresher = git_credential_refresher(&args, Some(&app), None)
+            .unwrap()
+            .expect("a refresher for the file");
+        let debug = format!("{refresher:?}");
+        assert!(debug.contains("token file /tmp/t"), "{debug}");
+        assert!(!debug.contains("databricks"), "{debug}");
     }
 }

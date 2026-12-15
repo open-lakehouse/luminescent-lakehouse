@@ -246,6 +246,33 @@ FACTORY_GIT_CREDENTIAL_REFRESH=1 \
   - **Open:** `gh`'s token is written into the sandbox at launch, so a
     session past its first hour may lose `gh` even though git keeps working
     ([hosts.md](../../docs/factory/hosts.md#open-questions)).
+- **The sessions' GitHub on an external host** (`--git-credential-file
+  <PATH>`, `FACTORY_GIT_CREDENTIAL_FILE`; needs `--github app`). A host on
+  the operator's machine (the local factory, owner mode) gets the same token
+  from a file: PATH holds the installation token and a newline, mode 0600.
+  The same task as above writes it, on the same schedule: a new token ten
+  minutes before the current one expires, retried with the same backoff. Each
+  write goes to a new file beside it and is renamed over it, so a reader never
+  sees part of a token, and the file is 0600 whatever its mode was before.
+  The directory is created when it's missing. Both flags can be on, and then
+  both sinks get the same token, for the same `--git-credential-owner`. The
+  file isn't removed when the server stops: the token in it works until it
+  expires (an hour at most), and the next start writes a new one. The host
+  reads it with a git credential helper and `GH_TOKEN`:
+
+  ```sh
+  FILE=~/.local/state/factory/github-token
+  git config --global credential.https://github.com.helper \
+    "!f() { test \"\$1\" = get && printf 'username=x-access-token\npassword=%s\n' \"\$(cat $FILE)\"; }; f"
+  gh() { GH_TOKEN="$(cat "$FILE")" command gh "$@"; }
+  ```
+
+  It's a file and not a loopback endpoint on this server because `gh` takes
+  a token from `GH_TOKEN` (or its `hosts.yml`) either way, so an endpoint
+  would need a client and a second secret, its bearer token, stored beside
+  the session anyway. It would also add a route that hands out a push
+  credential, which the `/mcp` token policies don't cover. A file also keeps
+  working while the server restarts.
 
 `just factory-app-build` builds the App's binary: a static
 `x86_64-unknown-linux-musl` build with `cargo zigbuild`, size-optimized

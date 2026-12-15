@@ -160,6 +160,37 @@ its own Databricks credential:
 A long-lived token of a bot account would avoid the refresh, but it can't be
 scoped to an installation, and it would need rotating by hand.
 
+**On an external host.** A host the operator runs (the local factory, owner
+mode) has no Databricks Git credential to read, so without the App's token
+its sessions push with the operator's own `gh` and git credentials. Those
+reach every repo the person can push to, and only push asks bound them. So
+the same task also keeps the token in a file (`--git-credential-file`): the
+token and a newline, mode 0600, replaced by a rename ten minutes before it
+expires. The host's git credential helper and `GH_TOKEN` read it
+([factory-server's README](../../crates/factory-server/README.md#running-as-a-databricks-app)
+has both). The same one-owner limit applies, and with both sinks on, both get
+the same token.
+
+- **A file, not an endpoint.** A loopback `git credential` endpoint on
+  factory-server, behind `/mcp`'s static tokens, was the alternative. `gh`
+  doesn't use git's credential helpers, so either way it needs the token in
+  `GH_TOKEN`, from a wrapper. With an endpoint that wrapper needs a client
+  and a second secret, the endpoint's own token, stored where the session can
+  read it, which guards nothing more on one user's machine. The endpoint
+  would also be a route that hands out a push credential, which the `/mcp`
+  token policies (workgraph tools) don't describe. And a file keeps working
+  while the server restarts: its token is good until it expires.
+- **A default, not a boundary.** The session still runs as the operator, so
+  it could read their keychain, `~/.config/gh` or ssh-agent. Giving the host
+  only this credential makes the App's token the path every agent takes.
+  Running the host as a dedicated user, with none of the operator's
+  credentials, would enforce it. The file then has to be readable by that
+  user, so the server runs as that user, or a later change gives the file a
+  group.
+- The composition wires it up: `omni host` with only this credential, and
+  pushes through the API so GitHub signs the commits as the App
+  (lakehouse-data's `docs/proposals/factory-push-credentials.md`).
+
 **The App's installation is the factory's boundary.** The factory can only
 clone, push to and open PRs on repos the factory App is installed on, so
 setting it up includes picking those repos. That limit is intended: the
@@ -270,7 +301,8 @@ environments:
    tests with `FakeDriver`.
 2. **The GitHub credential refresher** in factory-server, beside
    `--github app`, tested against a fake Git credentials API. Built:
-   `--git-credential-refresh` ([factory-server's README](../../crates/factory-server/README.md#running-as-a-databricks-app)).
+   `--git-credential-refresh` ([factory-server's README](../../crates/factory-server/README.md#running-as-a-databricks-app)),
+   and `--git-credential-file` for an external host (#388).
 3. **lakehouse-data:** a managed `sandbox` environment in its registry, the
    factory service principal's grants, and the setup skill for the executor
    and reviewer. Then one task end to end on it. Built, and the task ran:
