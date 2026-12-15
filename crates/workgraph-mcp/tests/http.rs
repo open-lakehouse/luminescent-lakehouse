@@ -173,11 +173,21 @@ fn client_config(apps: bool) -> ClientConfig {
     ClientConfig::new(capabilities, Implementation::new("test-agent", "0"))
 }
 
+/// An agent's client (2025-11-25, as Omnigent's), or with `apps` an MCP Apps
+/// host's: on 2026-07-28, whose capabilities travel with every request. The
+/// server keeps no session, so a 2025-11-25 client's `initialize` declaration
+/// wouldn't reach its next request (the desktop repeats it in each `_meta`).
 async fn connect(served: &Served, token: &str, apps: bool) -> Client {
-    let transport = StreamableHttpClientTransport::from_config(
-        StreamableHttpClientTransportConfig::with_uri(served.url.as_str()).auth_header(token),
-    );
-    client_config(apps).serve(transport).await.unwrap()
+    let transport =
+        StreamableHttpClientTransportConfig::with_uri(served.url.as_str()).auth_header(token);
+    if apps {
+        connect_versioned(transport, true, rmcp::model::ProtocolVersion::LATEST).await
+    } else {
+        client_config(false)
+            .serve(StreamableHttpClientTransport::from_config(transport))
+            .await
+            .unwrap()
+    }
 }
 
 async fn names(client: &Client) -> Vec<String> {
@@ -1581,11 +1591,19 @@ async fn connect_hosted(
     apps: bool,
     version: rmcp::model::ProtocolVersion,
 ) -> Client {
+    let transport = StreamableHttpClientTransportConfig::with_uri(url).auth_header(token);
+    connect_versioned(transport, apps, version).await
+}
+
+/// A client over `transport` on `version`, as [`connect_hosted`].
+async fn connect_versioned(
+    transport: StreamableHttpClientTransportConfig,
+    apps: bool,
+    version: rmcp::model::ProtocolVersion,
+) -> Client {
     use rmcp::service::{ClientLifecycleMode, ClientServiceExt};
 
-    let transport = StreamableHttpClientTransport::from_config(
-        StreamableHttpClientTransportConfig::with_uri(url).auth_header(token),
-    );
+    let transport = StreamableHttpClientTransport::from_config(transport);
     let config = client_config(apps);
     if version.has_initialize() {
         config
@@ -1855,4 +1873,119 @@ async fn four_eyes_sends_the_plans_drafters_with_approve() {
                 .all(|a| a.3.is_empty() && !a.4)
         );
     }
+}
+
+// A restart under a connected client (#389).
+
+/// A factory-server process's `/mcp`: its own runtime, so stopping it ends
+/// the listener and every open connection, as a restart does. The work graph
+/// and the configured tokens outlive it, as the store and the command line do.
+struct Process(Option<tokio::runtime::Runtime>);
+
+impl Process {
+    /// Serve `config`'s endpoint over a fresh server on `addr` (port 0: any).
+    async fn start(
+        factory: &Arc<Factory>,
+        tokens: &Tokens,
+        config: rmcp::transport::streamable_http_server::StreamableHttpServerConfig,
+        addr: std::net::SocketAddr,
+    ) -> (Self, std::net::SocketAddr) {
+        let server = WorkgraphMcp::new(factory.clone()).unwrap();
+        let router = http::router(server, tokens.clone(), http::PATH, config);
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let (bound, listening) = tokio::sync::oneshot::channel();
+        runtime.spawn(async move {
+            let socket = tokio::net::TcpSocket::new_v4().unwrap();
+            // The old process's port, while its connections linger in TIME_WAIT.
+            socket.set_reuseaddr(true).unwrap();
+            socket.bind(addr).unwrap();
+            let listener = socket.listen(64).unwrap();
+            bound.send(listener.local_addr().unwrap()).unwrap();
+            axum::serve(listener, router).await
+        });
+        let addr = listening.await.unwrap();
+        (Self(Some(runtime)), addr)
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        if let Some(runtime) = self.0.take() {
+            runtime.shutdown_background();
+        }
+    }
+}
+
+/// An executor's client speaking `version` on a server in `config`, which is
+/// restarted between two calls; the result of the call after the restart.
+async fn across_a_restart(
+    config: impl Fn() -> rmcp::transport::streamable_http_server::StreamableHttpServerConfig,
+    version: rmcp::model::ProtocolVersion,
+) -> (Value, Result<CallToolResult, rmcp::ServiceError>) {
+    let builder = FactoryBuilder::new();
+    let factory = factory(builder).await;
+    let root = factory_core::demo::seed(&factory).await.unwrap();
+    let tokens = Tokens::new();
+    let token = tokens.mint(
+        Grant::new("factory-executor", ToolPolicy::all())
+            .role("executor")
+            .root(root.clone()),
+    );
+    let (process, addr) =
+        Process::start(&factory, &tokens, config(), ([127, 0, 0, 1], 0).into()).await;
+    // Omnigent's MCP client doesn't open a new session on `404 Session not
+    // found`, unlike rmcp's by default.
+    let transport =
+        StreamableHttpClientTransportConfig::with_uri(format!("http://{addr}{}", http::PATH))
+            .auth_header(token)
+            .reinit_on_expired_session(false);
+    let client = connect_versioned(transport, false, version).await;
+    let before = call(&client, "plan_read", json!({})).await;
+
+    drop(process);
+    let (_restarted, again) = Process::start(&factory, &tokens, config(), addr).await;
+    assert_eq!(again, addr);
+    let after = try_call(
+        &client,
+        "add_item",
+        json!({ "parent": root, "kind": "task", "title": "After the restart" }),
+    )
+    .await;
+    (before, after)
+}
+
+#[tokio::test]
+async fn a_restart_is_invisible_to_a_connected_client() {
+    use rmcp::model::ProtocolVersion;
+
+    // factory-server's `/mcp` (token mode): no session to lose, so the same
+    // client's next call reaches the restarted server. Omnigent's client
+    // speaks 2025-11-25, whose `initialize` used to open a session.
+    for version in [ProtocolVersion::V_2025_11_25, ProtocolVersion::LATEST] {
+        let (before, after) = across_a_restart(|| http::config(&[]), version.clone()).await;
+        let after = after.unwrap_or_else(|e| panic!("{version:?}: {e}"));
+        assert_ne!(
+            after.is_error,
+            Some(true),
+            "{version:?}: {:?}",
+            after.content
+        );
+        assert!(before["items"].as_array().unwrap().len() > 1);
+    }
+}
+
+#[tokio::test]
+async fn a_session_does_not_survive_a_restart() {
+    // The control: with sessions kept in memory, as `/mcp` had them, the
+    // restarted server doesn't know a 2025-11-25 client's `Mcp-Session-Id`.
+    let (_, after) = across_a_restart(
+        || http::config(&[]).with_legacy_session_mode(true),
+        rmcp::model::ProtocolVersion::V_2025_11_25,
+    )
+    .await;
+    assert!(after.is_err(), "{after:?}");
 }

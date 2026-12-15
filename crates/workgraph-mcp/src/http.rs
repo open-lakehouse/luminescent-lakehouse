@@ -7,9 +7,15 @@
 //! or the host identity provider's principals
 //! ([`PrincipalAuth`](crate::auth::PrincipalAuth)).
 //!
+//! No endpoint keeps an MCP session: every request stands on its own, its
+//! credential its auth and its `_meta` its client's capabilities. So a
+//! restarted server, or another one on the same store, answers a client
+//! mid-conversation (#389): there's no `Mcp-Session-Id` to lose, and nothing
+//! here sends a client anything unasked (no elicitation, no `GET` stream).
+//!
 //! [`hosted_router`] serves the same tools from a host that keeps nothing
-//! between requests (the `workgraph` Neon Function): no MCP sessions, and
-//! POST only.
+//! between requests (the `workgraph` Neon Function): POST only, and no `Host`
+//! check.
 //!
 //! [`roles_router`] publishes the server's [role catalog](crate::auth::Roles::catalog)
 //! without a token: which roles it grants and the tools each reaches, what a
@@ -44,10 +50,19 @@ pub const ROLES_PATH: &str = "/roles";
 /// How often an open SSE stream is pinged, so proxies keep it open.
 const SSE_KEEP_ALIVE: Duration = Duration::from_secs(15);
 
-/// The Streamable HTTP config: SSE keep-alive, and `allowed_hosts` for the
-/// inbound `Host` check (rmcp's loopback-only default when empty).
+/// The Streamable HTTP config: the stateless protocol for every client
+/// (`legacy_session_mode: false`, so a pre-2026 client's `initialize` opens
+/// no session and an `Mcp-Session-Id` it still sends is ignored), SSE
+/// keep-alive on a tool call's response, and `allowed_hosts` for the inbound
+/// `Host` check (rmcp's loopback-only default when empty).
+///
+/// A 2026-07-28 client sends its capabilities in every request's `_meta`; a
+/// 2025-11-25 client's `initialize` declaration is gone by its next request,
+/// so such a client declares MCP Apps per request (as the desktop does).
 pub fn config(allowed_hosts: &[String]) -> StreamableHttpServerConfig {
-    let config = StreamableHttpServerConfig::default().with_sse_keep_alive(Some(SSE_KEEP_ALIVE));
+    let config = StreamableHttpServerConfig::default()
+        .with_sse_keep_alive(Some(SSE_KEEP_ALIVE))
+        .with_legacy_session_mode(false);
     if allowed_hosts.is_empty() {
         config
     } else {
@@ -55,15 +70,12 @@ pub fn config(allowed_hosts: &[String]) -> StreamableHttpServerConfig {
     }
 }
 
-/// The config of a server that keeps nothing between requests: the stateless
-/// protocol for every client (`legacy_session_mode: false`, so a pre-2026
-/// client's `initialize` opens no session), and no `Host` check. That check
-/// guards a loopback server against DNS rebinding; a public endpoint has the
-/// tokens, and its hostname isn't known ahead (each Neon branch has its own).
+/// The config of a public host: [`config`] without the `Host` check. That
+/// check guards a loopback server against DNS rebinding; a public endpoint
+/// has the tokens, and its hostname isn't known ahead (each Neon branch has
+/// its own).
 pub fn hosted_config() -> StreamableHttpServerConfig {
-    config(&[])
-        .with_legacy_session_mode(false)
-        .disable_allowed_hosts()
+    config(&[]).disable_allowed_hosts()
 }
 
 /// The MCP endpoint at `path` for a stateless host: [`hosted_config`], and
@@ -85,14 +97,17 @@ async fn post_only(req: Request, next: Next) -> Response {
         .into_response()
 }
 
-/// The session store of a stateful endpoint: sessions never time out.
-/// rmcp's default drops one after five idle minutes, and an agent's session
-/// sits idle that long while it waits on a sub-agent. Its next call then
-/// gets `404 Session not found`, which not every client recovers from.
-pub fn sessions() -> Arc<LocalSessionManager> {
-    let mut sessions = LocalSessionManager::default();
-    sessions.session_config.keep_alive = None;
-    Arc::new(sessions)
+/// The service over `server`. rmcp wants a session manager; with
+/// `legacy_session_mode` off (every [`config`]), it never holds a session.
+fn service(
+    server: WorkgraphMcp,
+    config: StreamableHttpServerConfig,
+) -> StreamableHttpService<WorkgraphMcp, LocalSessionManager> {
+    StreamableHttpService::new(
+        move || Ok(server.clone()),
+        Arc::new(LocalSessionManager::default()),
+        config,
+    )
 }
 
 /// The MCP endpoint at `path`, serving the callers `auth` grants. Merge it
@@ -103,7 +118,7 @@ pub fn router(
     path: &str,
     config: StreamableHttpServerConfig,
 ) -> Router {
-    let mcp = StreamableHttpService::new(move || Ok(server.clone()), sessions(), config);
+    let mcp = service(server, config);
     Router::new()
         .nest_service(path, mcp)
         .layer(axum::middleware::from_fn_with_state(
@@ -137,7 +152,7 @@ pub fn roles_router(catalog: RoleCatalog) -> Router {
 ///
 /// Never serve it on a socket: anyone who can connect gets the grant.
 pub fn local_router(server: WorkgraphMcp, path: &str) -> Router {
-    let mcp = StreamableHttpService::new(move || Ok(server.clone()), sessions(), config(&[]));
+    let mcp = service(server, config(&[]));
     Router::new()
         .nest_service(path, mcp)
         .layer(axum::middleware::from_fn(local_host))

@@ -394,16 +394,12 @@ fn mcp(
         );
     }
     // The Host is the App's own domain, which the proxy has already vetted:
-    // no loopback check, unless hosts are named. And no sessions: every agent
-    // reaches the App through the Apps proxy or an AI Gateway MCP service, so
-    // a session the App kept in memory would be lost on every restart, and
-    // Omnigent's MCP client doesn't open a new one on `404 Session not found`.
+    // no loopback check, unless hosts are named.
     let config = if args.mcp_allowed_hosts.is_empty() {
-        http::config(&[]).disable_allowed_hosts()
+        http::hosted_config()
     } else {
         http::config(&args.mcp_allowed_hosts)
-    }
-    .with_legacy_session_mode(false);
+    };
     Ok(http::router(server, auth, http::PATH, config))
 }
 
@@ -1106,18 +1102,17 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn apps_mode_serves_mcp_without_sessions() {
-        // An agent's MCP session idles for minutes while it waits on a
-        // sub-agent, and the App restarts on every deploy: with no session to
-        // lose, a call after either still works.
-        let auth = apps_auth_for(&["user:ada@example.com=operator:*"]);
-        let base = routes_for(Some(auth), &["--apps-proxy"]).await;
+    /// `initialize` opens no session, and a later call works without one.
+    async fn assert_mcp_without_sessions(
+        base: &str,
+        headers: reqwest::header::HeaderMap,
+        host: &str,
+    ) {
         let http = reqwest::Client::new();
         let post = |body: serde_json::Value| {
             http.post(format!("{base}{}", workgraph_mcp::http::PATH))
-                .headers(proxied("ada@example.com"))
-                .header("host", "factory.example.databricksapps.com")
+                .headers(headers.clone())
+                .header("host", host)
                 .header("accept", "application/json, text/event-stream")
                 .json(&body)
                 .send()
@@ -1139,6 +1134,32 @@ mod tests {
         assert_eq!(list.status(), 200);
         let body = list.text().await.unwrap();
         assert!(body.contains("item_read"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn apps_mode_serves_mcp_without_sessions() {
+        // An agent's MCP session idles for minutes while it waits on a
+        // sub-agent, and the App restarts on every deploy: with no session to
+        // lose, a call after either still works.
+        let auth = apps_auth_for(&["user:ada@example.com=operator:*"]);
+        let base = routes_for(Some(auth), &["--apps-proxy"]).await;
+        assert_mcp_without_sessions(
+            &base,
+            proxied("ada@example.com"),
+            "factory.example.databricksapps.com",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn token_mode_serves_mcp_without_sessions() {
+        // The laptop factory's agents hold `--mcp-token`s: a restarted server
+        // takes them back from its command line, and has no session to lose
+        // (#389).
+        let base = routes_for(None, &["--mcp-token", "dev=*"]).await;
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert("authorization", "Bearer dev".parse().unwrap());
+        assert_mcp_without_sessions(&base, headers, "localhost").await;
     }
 
     #[tokio::test]

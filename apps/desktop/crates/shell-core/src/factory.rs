@@ -107,24 +107,39 @@ mod tests {
         assert!(text.contains("Typed work graph on olai-store"), "{text}");
     }
 
+    /// The capabilities the Agent view's connection declares, in `initialize`
+    /// and in every request's `_meta` (`withClientCapabilities`).
+    fn capabilities() -> serde_json::Value {
+        serde_json::json!({ "extensions": {
+            "io.modelcontextprotocol/ui": { "mimeTypes": ["text/html;profile=mcp-app"] }
+        } })
+    }
+
     /// One JSON-RPC message to the in-process `/mcp`, as the Agent view's connection
-    /// sends it: the session's answer (the JSON of the SSE `data:` line), and the
-    /// session id.
+    /// sends it (a request with [`capabilities`] in its `_meta`): the status, the
+    /// session id if the server opened one, and the answer (the JSON of the SSE
+    /// `data:` line).
     async fn mcp(
         proxy: &Proxy,
-        session: Option<&str>,
-        message: serde_json::Value,
+        mut message: serde_json::Value,
     ) -> (u16, Option<String>, Option<serde_json::Value>) {
-        let mut headers = vec![
+        if message.get("id").is_some() && message["method"] != "initialize" {
+            let params = message
+                .as_object_mut()
+                .unwrap()
+                .entry("params")
+                .or_insert_with(|| serde_json::json!({}));
+            params["_meta"] = serde_json::json!({
+                "io.modelcontextprotocol/clientCapabilities": capabilities()
+            });
+        }
+        let headers = vec![
             ("content-type".into(), "application/json".into()),
             (
                 "accept".into(),
                 "application/json, text/event-stream".into(),
             ),
         ];
-        if let Some(id) = session {
-            headers.push(("mcp-session-id".into(), id.into()));
-        }
         let (head, body) = proxy
             .send(ProxyRequest {
                 key: FACTORY.into(),
@@ -163,14 +178,11 @@ mod tests {
         // `initialize`, declaring MCP Apps as the Agent view's connection does.
         let (status, session, init) = mcp(
             &proxy,
-            None,
             serde_json::json!({
                 "jsonrpc": "2.0", "id": 1, "method": "initialize",
                 "params": {
-                    "protocolVersion": "2025-06-18",
-                    "capabilities": { "extensions": {
-                        "io.modelcontextprotocol/ui": { "mimeTypes": ["text/html;profile=mcp-app"] }
-                    } },
+                    "protocolVersion": "2025-11-25",
+                    "capabilities": capabilities(),
                     "clientInfo": { "name": "luminescent-desktop", "version": "0" }
                 }
             }),
@@ -178,10 +190,10 @@ mod tests {
         .await;
         assert_eq!(status, 200, "{init:?}");
         assert_eq!(init.unwrap()["result"]["serverInfo"]["name"], "workgraph");
-        let session = session.expect("a session id");
+        // No session: every request declares MCP Apps on its own.
+        assert_eq!(session, None);
         mcp(
             &proxy,
-            Some(&session),
             serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
         )
         .await;
@@ -189,7 +201,6 @@ mod tests {
         // The app-only tools are there for the desktop's grant.
         let (_, _, tools) = mcp(
             &proxy,
-            Some(&session),
             serde_json::json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
         )
         .await;
@@ -207,7 +218,6 @@ mod tests {
         // The view, and the review of the demo plan.
         let (_, _, view) = mcp(
             &proxy,
-            Some(&session),
             serde_json::json!({
                 "jsonrpc": "2.0", "id": 3, "method": "resources/read",
                 "params": { "uri": "ui://factory/plan" }
@@ -220,7 +230,6 @@ mod tests {
         assert!(contents["text"].as_str().unwrap().contains("<html"));
         let (_, _, review) = mcp(
             &proxy,
-            Some(&session),
             serde_json::json!({
                 "jsonrpc": "2.0", "id": 4, "method": "tools/call",
                 "params": { "name": "open_plan_review", "arguments": {

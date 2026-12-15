@@ -28,6 +28,21 @@ the desktop's side channel with its own. The `Host` allowlist (loopback unless
 `--mcp-allowed-host` adds more) guards against DNS rebinding. The tokens guard
 against callers.
 
+**No MCP sessions.** Every endpoint (`http::router`, `hosted_router`,
+`local_router`) serves rmcp's stateless protocol (`http::config` turns
+`legacy_session_mode` off). Each request stands on its own: its token is its
+auth, and its `_meta` holds its client's capabilities. A 2025-11-25 client's
+`initialize` opens no session, and an `Mcp-Session-Id` it still sends is
+ignored. So a restarted factory-server, or a second one on the same store,
+answers an agent mid-session. With sessions in memory, a restart had left
+every later call failing, because Omnigent's MCP client doesn't open a new
+session on `404 Session not found` (#389). Nothing here needs a session: the
+server never elicits or sends unasked, so `GET` (no stream) and `DELETE` (no
+session) get `405`. A client declares MCP Apps per request
+([below](#mcp-apps-and-the-side-channel)). Configured tokens (`--mcp-token`,
+`FACTORY_MCP_TOKENS`) come back with the process; tokens minted at runtime
+(`Tokens::mint`) live in memory and don't survive a restart.
+
 With the `stdio` feature, `workgraph_mcp::stdio::serve_stdio(server, grant)`
 serves one client on stdin and stdout, with a grant fixed for the process.
 
@@ -316,11 +331,11 @@ napi addon over `workgraph_mcp::http::hosted_router` and a fetch handler
 (`function/index.ts`). Neon evicts an isolate at any time and runs several
 side by side, so nothing lives in one:
 
-- **No MCP sessions.** `http::hosted_config()` turns rmcp's
-  `legacy_session_mode` off: a 2026-07-28 client sends its capabilities in
-  every request's `_meta`, and a 2025-11-25 client's `initialize` opens no
-  session. Such a client's capabilities from `initialize` don't carry over to
-  its next request; declared in that request's own `_meta`
+- **No MCP sessions**, like every endpoint ([Transport](#transport)): a
+  2026-07-28 client sends its capabilities in every request's `_meta`, and a
+  2025-11-25 client's `initialize` opens no session. Such a client's
+  capabilities from `initialize` don't carry over to its next request;
+  declared in that request's own `_meta`
   (`io.modelcontextprotocol/clientCapabilities`), they do. The desktop
   declares MCP Apps that way ([below](#mcp-apps-and-the-side-channel)).
 - **POST only.** `GET`, `DELETE` and the rest get `405` with `Allow: POST`
@@ -590,8 +605,9 @@ channel"](../desktop.md#agent)).
 
 - A tool marked `.app_only()` (`Visibility::App`) is listed, and callable,
   only for a client that declared the MCP Apps extension
-  (`io.modelcontextprotocol/ui`) in its `initialize` or in the request's
-  `_meta`. It carries `_meta.ui.visibility: ["app"]`, so the host keeps it
+  (`io.modelcontextprotocol/ui`) in the request's `_meta` (a 2026-07-28
+  client always does; a 2025-11-25 client's `initialize` lasts for that
+  request only). It carries `_meta.ui.visibility: ["app"]`, so the host keeps it
   from the model. Approval belongs here, so no agent can approve its own plan.
   It also needs an **apps grant** (`Grant::apps`, `--mcp-app-token`): a client
   that declares the extension with an agent's token still sees no app-only
@@ -603,8 +619,8 @@ channel"](../desktop.md#agent)).
   none.
 - The desktop's token can allow everything. Its app-only tools still stay out
   of every agent's listing.
-- Against a stateless server (the hosted function), a 2025-11-25 client's
-  `initialize` declaration is gone by its next request. The desktop's SDK
+- No endpoint keeps a session ([Transport](#transport)), so a 2025-11-25
+  client's `initialize` declaration is gone by its next request. The desktop's SDK
   (`@modelcontextprotocol/client` 2.4) speaks 2025-11-25 at most, so its
   connection also puts the extension in every request's `_meta`
   (`withClientCapabilities` in `apps/desktop/src/integrations/mcp/connection.ts`).
@@ -808,6 +824,10 @@ driven by rmcp's client with bearer tokens. It covers:
 - the plan boundary
 - an extension that shadows a built-in name, or a built-in view's URI
 - a fixed grant over an in-memory pipe (the stdio path)
+- a restart under a connected client: a server in its own runtime, stopped and
+  started again on the same port and store, answers the same 2025-11-25 and
+  2026-07-28 clients' next calls; a control with sessions kept in memory (and
+  re-initialization off, as Omnigent's client has it) fails them
 
 Every result is checked for content other than text.
 
