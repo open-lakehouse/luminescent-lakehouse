@@ -557,6 +557,24 @@ fn lessons(cx: &ExecContext<'_>) -> String {
     out
 }
 
+/// What an implementing session in a worktree of its own (a connected
+/// host's) is told about it, after its prompt: stay on the session's branch.
+/// Omnigent removes the worktree and deletes the branch when the run ends,
+/// but only while the worktree is on that branch, and only that branch
+/// (docs/factory/operating.md, "Worktrees and branches on a connected host").
+pub fn worktree_note(branch: &str, base: &str) -> String {
+    format!(
+        "\n## Workspace\n\nThis session works in a git worktree of its own, on the branch \
+         `{branch}`, cut from `{base}`. Commit on that branch, and push it under the name the PR \
+         should have: `git push -u origin HEAD:<name>`. Don't create, switch or rename local \
+         branches: the worktree and `{branch}` are removed when the run ends, and nothing else \
+         is. Where this prompt or a later message says to check out a PR's branch, stay on \
+         `{branch}` and reset it to that branch's remote instead (`git fetch origin <name>`, \
+         then `git reset --hard FETCH_HEAD` once your work is committed or pushed), and push \
+         with `git push origin HEAD:<name>`.\n"
+    )
+}
+
 fn implement_prompt(cx: &ExecContext<'_>, task: &wg::Task) -> String {
     let mut out = task_prompt(cx, task);
     out += "\n## Delivery\n\n";

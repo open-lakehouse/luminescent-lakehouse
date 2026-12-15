@@ -36,6 +36,12 @@ service SessionsService {
     };
   }
 
+  // Delete the session and its sub-agents' sessions, history included. With
+  // `delete_branch`, the host also removes the session's worktree and its branch.
+  rpc DeleteSession(DeleteSessionRequest) returns (SessionDeleted) {
+    option (google.api.http) = {delete: "/v1/sessions/{session_id}"};
+  }
+
   // Post an event: a user `message`, an `interrupt`, a client tool's `function_call_output`.
   // Not in the server's OpenAPI document (`include_in_schema=False`, routes_events.py).
   rpc PostEvent(PostEventRequest) returns (EventAck) {
@@ -214,6 +220,23 @@ message UpdateSessionRequest {
   map<string, string> labels = 4;
   optional string model_override = 5;
   optional string reasoning_effort = 6;
+}
+
+// `DELETE /v1/sessions/{session_id}`'s query parameters.
+message DeleteSessionRequest {
+  string session_id = 1;
+  // Also remove the session's server-created worktree and delete its branch
+  // (`git worktree remove --force`, `git branch -D`). The host skips both while another
+  // session (an archived one too) works in the directory, and once the worktree is on
+  // another branch or gone. A host that is offline fails the delete with 409, the session
+  // kept.
+  optional bool delete_branch = 2;
+}
+
+// `ConversationDeleted` (schemas.py).
+message SessionDeleted {
+  string id = 1;
+  bool deleted = 2;
 }
 
 message PostEventRequest {

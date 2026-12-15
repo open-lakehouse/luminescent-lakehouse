@@ -18,6 +18,13 @@
 //!
 //! The fake keeps [`SliceKeys`] as the adapter does, and records the slice
 //! key each session call would carry ([`FakeDriver::routed`]).
+//!
+//! A session created on a connected host with a branch gets a worktree on
+//! that branch ([`FakeDriver::worktree`]), which deleting the session with
+//! `delete_branch` removes as Omnigent does: not while another session of
+//! its tree (an archived sub-agent too) is in it, and not once it's on
+//! another branch ([`FakeDriver::switch_branch`]). An offline host refuses
+//! the delete.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -73,6 +80,25 @@ pub enum Call {
     Archive {
         session: String,
     },
+    Delete {
+        session: String,
+        delete_branch: bool,
+    },
+}
+
+/// A session's worktree on its host, and its branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FakeWorktree {
+    pub host: String,
+    /// The branch Omnigent created for the session.
+    pub branch: String,
+    /// The branch the worktree has checked out: the session's, unless its
+    /// agent switched.
+    pub checked_out: String,
+    /// Whether the directory is there.
+    pub present: bool,
+    /// Whether the branch is there.
+    pub branch_present: bool,
 }
 
 /// A session call, with the slice key it carried ([`super::SLICE_KEY_HEADER`]).
@@ -123,6 +149,8 @@ struct State {
     crash_after_create: bool,
     /// Answer every create with this status and message, until cleared.
     refuse_create: Option<(u16, String)>,
+    /// Each session's worktree, by session; kept after the session goes.
+    worktrees: BTreeMap<String, FakeWorktree>,
 }
 
 /// See the [module docs](self).
@@ -602,6 +630,42 @@ impl FakeDriver {
         self.disconnect(id);
         self.with(|s| s.sessions.remove(id));
     }
+
+    /// The worktree Omnigent created for the session, if it made one.
+    pub fn worktree(&self, id: &str) -> Option<FakeWorktree> {
+        self.with(|s| s.worktrees.get(id).cloned())
+    }
+
+    /// The session's agent checks out `branch` in its worktree.
+    pub fn switch_branch(&self, id: &str, branch: &str) {
+        self.with(|s| {
+            s.worktrees
+                .get_mut(id)
+                .expect("no worktree for the session")
+                .checked_out = branch.into();
+        });
+    }
+}
+
+impl State {
+    fn host_online(&self, host: &str) -> bool {
+        self.hosts.iter().any(|h| h.id == host && h.online)
+    }
+
+    /// Remove `id`'s worktree and its branch where Omnigent would: no other
+    /// session of its tree is left, and the worktree is still there, on the
+    /// session's branch. Otherwise nothing.
+    fn remove_worktree(&mut self, id: &str) {
+        let shared = !descendants(&self.sessions, id).is_empty();
+        if let Some(w) = self.worktrees.get_mut(id)
+            && !shared
+            && w.present
+            && w.checked_out == w.branch
+        {
+            w.present = false;
+            w.branch_present = false;
+        }
+    }
 }
 
 impl FakeDriver {
@@ -644,6 +708,18 @@ impl FakeDriver {
                 ..Default::default()
             };
             s.sessions.insert(id.clone(), session);
+            if let (Some(host), Some(branch)) = (request.target.host_id(), &request.branch) {
+                s.worktrees.insert(
+                    id.clone(),
+                    FakeWorktree {
+                        host: host.into(),
+                        branch: branch.clone(),
+                        checked_out: branch.clone(),
+                        present: true,
+                        branch_present: true,
+                    },
+                );
+            }
             s.push_item(&id, FACTORY, true, &request.prompt);
             let snapshot = s.sessions[&id].snapshot.clone();
             s.calls.push(Call::Create {
@@ -872,6 +948,40 @@ impl OmnigentDriver for FakeDriver {
         })
     }
 
+    async fn delete(&self, session: &str, delete_branch: bool) -> Result<()> {
+        self.route("delete", session);
+        let gone = self.with(|s| {
+            s.sessions.get(session).ok_or_else(|| not_found(session))?;
+            s.calls.push(Call::Delete {
+                session: session.into(),
+                delete_branch,
+            });
+            if delete_branch {
+                let offline = s
+                    .worktrees
+                    .get(session)
+                    .is_some_and(|w| w.present && !s.host_online(&w.host));
+                if offline {
+                    return Err(Error::internal(
+                        "omnigent: HTTP 409: the session's host is offline; retry, or delete it \
+                         without delete_branch",
+                    ));
+                }
+                s.remove_worktree(session);
+            }
+            let mut gone = descendants(&s.sessions, session);
+            gone.push(session.into());
+            for id in &gone {
+                s.sessions.remove(id);
+            }
+            Ok(gone)
+        })?;
+        for id in gone {
+            self.disconnect(&id);
+        }
+        Ok(())
+    }
+
     async fn children(&self, session: &str) -> Result<Vec<ChildSession>> {
         self.route("children", session);
         self.with(|s| {
@@ -999,6 +1109,56 @@ mod tests {
             mcp_registry_services: Vec::new(),
             prompt: "do it".into(),
         }
+    }
+
+    #[tokio::test]
+    async fn worktrees_go_where_omnigent_removes_them() {
+        let fake = FakeDriver::new();
+        let branched = |run: &str| SessionRequest {
+            branch: Some(format!("factory/{run}-1")),
+            base_branch: Some("main".into()),
+            ..request(run, 0)
+        };
+        // Archived: both stay.
+        fake.create_or_find(&branched("r1")).await.unwrap();
+        fake.archive("sess-1").await.unwrap();
+        let w = fake.worktree("sess-1").unwrap();
+        assert!(w.present && w.branch_present);
+
+        // A sub-agent's session, archived or not, keeps the worktree.
+        fake.create_or_find(&branched("r2")).await.unwrap();
+        let child = fake.spawn_child("sess-2", "explore");
+        fake.archive(&child).await.unwrap();
+        fake.delete("sess-2", true).await.unwrap();
+        assert!(fake.worktree("sess-2").unwrap().present);
+        assert!(fake.session(&child).is_none(), "the subtree is deleted");
+
+        // Deleted with `delete_branch`, once nothing else is in it: both go.
+        fake.create_or_find(&branched("r3")).await.unwrap();
+        let child = fake.spawn_child("sess-3", "explore");
+        fake.delete(&child, false).await.unwrap();
+        fake.delete("sess-3", true).await.unwrap();
+        let w = fake.worktree("sess-3").unwrap();
+        assert!(!w.present && !w.branch_present);
+        assert!(fake.session("sess-3").is_none());
+
+        // An offline host refuses the delete and keeps the session.
+        fake.create_or_find(&branched("r4")).await.unwrap();
+        fake.host_offline("host-local");
+        assert!(fake.delete("sess-4", true).await.is_err());
+        assert!(fake.session("sess-4").is_some());
+        assert!(fake.worktree("sess-4").unwrap().present);
+        fake.host_online("host-local");
+
+        // A worktree on another branch than the session's is left.
+        fake.create_or_find(&branched("r5")).await.unwrap();
+        fake.switch_branch("sess-5", "my-feature");
+        fake.delete("sess-5", true).await.unwrap();
+        assert!(fake.worktree("sess-5").unwrap().present);
+
+        // No branch, no worktree.
+        fake.create_or_find(&request("r6", 0)).await.unwrap();
+        assert!(fake.worktree("sess-6").is_none());
     }
 
     #[tokio::test]

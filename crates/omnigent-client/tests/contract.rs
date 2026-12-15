@@ -44,6 +44,7 @@ const SCHEMAS: &[(&str, &str)] = &[
     ("SessionListItem", "SessionListItem"),
     ("ConversationItem", "ConversationItem"),
     ("UpdateSessionRequest", "UpdateSessionRequest"),
+    ("SessionDeleted", "ConversationDeleted"),
     ("AgentList", "AgentList"),
     ("Agent", "AgentObject"),
     ("GitOptions", "SessionGitOptions"),
@@ -76,6 +77,7 @@ const UNDOCUMENTED: &[(&str, &str)] = &[
     ),
     ("Host", "GET /v1/hosts answers an untyped dict: hosts.py"),
     ("GetSessionRequest", "query parameters, checked as such"),
+    ("DeleteSessionRequest", "query parameters, checked as such"),
     ("ListSessionsRequest", "query parameters, checked as such"),
     ("ListAgentsRequest", "query parameters, checked as such"),
     ("ListHostsRequest", "no parameters"),
@@ -299,7 +301,7 @@ fn routes_exist_with_their_parameters() {
     let spec = spec();
     let source = source();
     let protos = parse();
-    assert_eq!(protos.rpcs.len(), 11);
+    assert_eq!(protos.rpcs.len(), 12);
     // The routes the server hides from its document (`include_in_schema=False`), from its
     // source.
     let hidden: Vec<(&str, &str)> = source["hidden_routes"]

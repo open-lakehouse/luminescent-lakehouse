@@ -317,6 +317,44 @@ impl IntoFuture for UpdateSessionBuilder {
     }
 }
 
+/// Builder for session
+pub struct DeleteSessionBuilder {
+    client: SessionClient,
+    request: DeleteSessionRequest,
+}
+
+impl DeleteSessionBuilder {
+    /// Create a new builder instance.
+    /// Obtain via the corresponding method on `SessionClient`.
+    pub(crate) fn new(client: SessionClient, session_id: impl Into<String>) -> Self {
+        let request = DeleteSessionRequest {
+            session_id: session_id.into(),
+            ..Default::default()
+        };
+        Self { client, request }
+    }
+
+    /// Also remove the session's server-created worktree and delete its branch
+    /// (`git worktree remove --force`, `git branch -D`). The host skips both while another
+    /// session (an archived one too) works in the directory, and once the worktree is on
+    /// another branch or gone. A host that is offline fails the delete with 409, the session
+    /// kept.
+    pub fn with_delete_branch(mut self, delete_branch: impl Into<Option<bool>>) -> Self {
+        self.request.delete_branch = delete_branch.into();
+        self
+    }
+}
+
+impl IntoFuture for DeleteSessionBuilder {
+    type Output = Result<SessionDeleted>;
+    type IntoFuture = BoxFut<'static, Self::Output>;
+    fn into_future(self) -> Self::IntoFuture {
+        let client = self.client;
+        let request = self.request;
+        Box::pin(async move { client.delete_session(&request).await })
+    }
+}
+
 /// Builder for event
 pub struct PostEventBuilder {
     client: SessionClient,

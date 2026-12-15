@@ -383,6 +383,26 @@ impl OmnigentClient {
             .await
     }
 
+    /// Delete the session with its sub-agents' sessions, history included
+    /// (`DELETE /v1/sessions/{id}`). With `delete_branch`, the host also removes the
+    /// session's server-created worktree and deletes its branch. It skips both while another
+    /// session (an archived one too) works in the directory, and once the worktree is on
+    /// another branch or gone; while the host is offline the server answers 409 and keeps
+    /// the session.
+    pub async fn delete_session(
+        &self,
+        session_id: &str,
+        delete_branch: bool,
+    ) -> Result<api::SessionDeleted> {
+        self.sessions
+            .delete_session(&api::DeleteSessionRequest {
+                session_id: session_id.to_owned(),
+                delete_branch: delete_branch.then_some(true),
+                ..Default::default()
+            })
+            .await
+    }
+
     /// The session's sub-agent sessions, the whole subtree (`descendants=true`), all pages.
     pub async fn child_sessions(&self, session_id: &str) -> Result<Vec<api::ChildSessionSummary>> {
         let mut found = Vec::new();

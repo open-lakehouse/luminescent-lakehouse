@@ -125,6 +125,29 @@ impl SessionClient {
         })?)
     }
 
+    /// Delete the session and its sub-agents' sessions, history included. With
+    /// `delete_branch`, the host also removes the session's worktree and its branch.
+    pub async fn delete_session(&self, request: &DeleteSessionRequest) -> Result<SessionDeleted> {
+        let formatted_path = format!(
+            "v1/sessions/{}",
+            encode_path_value(&request.session_id, false)
+        );
+        let mut url = self.base_url.join(&formatted_path)?;
+        if let Some(ref value) = request.delete_branch {
+            url.query_pairs_mut()
+                .append_pair("delete_branch", &value.to_string());
+        }
+        let response = self.client.delete(url).send().await?;
+        if !response.status().is_success() {
+            return Err(crate::codegen::error::parse_error_response(response).await);
+        }
+        let result = response.bytes().await?;
+        let options = ::buffa::json::JsonParseOptions::new().ignore_unknown_enum_values(true);
+        Ok(::buffa::json::with_json_parse_options(&options, || {
+            serde_json::from_slice(&result)
+        })?)
+    }
+
     /// Post an event: a user `message`, an `interrupt`, a client tool's `function_call_output`.
     /// Not in the server's OpenAPI document (`include_in_schema=False`, routes_events.py).
     pub async fn post_event(&self, request: &PostEventRequest) -> Result<EventAck> {

@@ -526,9 +526,16 @@ pub trait OmnigentDriver: Send + Sync + 'static {
     /// starts a new one. A child runs in its parent's runner, so stopping a
     /// child changes nothing.
     async fn stop(&self, session: &str) -> Result<()>;
-    /// Archive the session. An archived child drops out of
-    /// [`Self::children`].
+    /// Archive the session, keeping its worktree and branch. An archived
+    /// child drops out of [`Self::children`].
     async fn archive(&self, session: &str) -> Result<()>;
+    /// Delete the session, its sub-agents' sessions with it, history and
+    /// all. With `delete_branch`, Omnigent also removes the worktree it
+    /// created for the session and deletes its branch. It skips both while
+    /// another session (an archived one too, such as a sub-agent's) works in
+    /// the directory, and once the worktree is on another branch than the
+    /// session's. An offline host fails the delete and keeps the session.
+    async fn delete(&self, session: &str, delete_branch: bool) -> Result<()>;
     /// The session's unarchived descendants, parents before their children.
     async fn children(&self, session: &str) -> Result<Vec<ChildSession>>;
     async fn resolve_ask(

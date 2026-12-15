@@ -546,6 +546,190 @@ impl ::buffa::Enumeration for StepState {
         ]
     }
 }
+/// What a run's end does with a session (docs/factory/operating.md,
+/// "Sessions while a run waits, and after it ends").
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[repr(i32)]
+pub enum SessionCleanup {
+    /// Its run is live, or ended before cleanups were recorded.
+    SESSION_CLEANUP_UNSPECIFIED = 0i32,
+    /// Its run ended and the cleanup waits: for its host to come back online,
+    /// or to retry a call that failed.
+    SESSION_CLEANUP_PENDING = 1i32,
+    /// Archived. It had no worktree of its own: a managed sandbox's session,
+    /// or one that worked in the repo's checkout.
+    SESSION_CLEANUP_ARCHIVED = 2i32,
+    /// Archived with its worktree and branch kept: the run's PRs aren't all
+    /// merged or closed, or it has none, so the branch may hold work that
+    /// isn't on the remote. Deleted with them once a run of the node
+    /// completes. (Omnigent deletes a branch only with its worktree.)
+    SESSION_CLEANUP_KEPT = 3i32,
+    /// Deleted, with its worktree and branch, and its sub-agents' sessions.
+    SESSION_CLEANUP_DELETED = 4i32,
+}
+impl SessionCleanup {
+    ///Idiomatic alias for [`Self::SESSION_CLEANUP_UNSPECIFIED`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Unspecified: Self = Self::SESSION_CLEANUP_UNSPECIFIED;
+    ///Idiomatic alias for [`Self::SESSION_CLEANUP_PENDING`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Pending: Self = Self::SESSION_CLEANUP_PENDING;
+    ///Idiomatic alias for [`Self::SESSION_CLEANUP_ARCHIVED`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Archived: Self = Self::SESSION_CLEANUP_ARCHIVED;
+    ///Idiomatic alias for [`Self::SESSION_CLEANUP_KEPT`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Kept: Self = Self::SESSION_CLEANUP_KEPT;
+    ///Idiomatic alias for [`Self::SESSION_CLEANUP_DELETED`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Deleted: Self = Self::SESSION_CLEANUP_DELETED;
+}
+impl ::core::default::Default for SessionCleanup {
+    fn default() -> Self {
+        Self::SESSION_CLEANUP_UNSPECIFIED
+    }
+}
+impl ::serde::Serialize for SessionCleanup {
+    fn serialize<S: ::serde::Serializer>(
+        &self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        s.serialize_str(::buffa::Enumeration::proto_name(self))
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for SessionCleanup {
+    fn deserialize<D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        struct _V;
+        impl ::serde::de::Visitor<'_> for _V {
+            type Value = SessionCleanup;
+            fn expecting(
+                &self,
+                f: &mut ::core::fmt::Formatter<'_>,
+            ) -> ::core::fmt::Result {
+                f.write_str(
+                    concat!(
+                        "a string, integer, or null for ", stringify!(SessionCleanup)
+                    ),
+                )
+            }
+            fn visit_str<E: ::serde::de::Error>(
+                self,
+                v: &str,
+            ) -> ::core::result::Result<SessionCleanup, E> {
+                <SessionCleanup as ::buffa::Enumeration>::from_proto_name(v)
+                    .ok_or_else(|| { ::serde::de::Error::unknown_variant(v, &[]) })
+            }
+            fn visit_i64<E: ::serde::de::Error>(
+                self,
+                v: i64,
+            ) -> ::core::result::Result<SessionCleanup, E> {
+                let v32 = i32::try_from(v)
+                    .map_err(|_| {
+                        ::serde::de::Error::custom(
+                            ::buffa::alloc::format!("enum value {v} out of i32 range"),
+                        )
+                    })?;
+                <SessionCleanup as ::buffa::Enumeration>::from_i32(v32)
+                    .ok_or_else(|| {
+                        ::serde::de::Error::custom(
+                            ::buffa::alloc::format!("unknown enum value {v32}"),
+                        )
+                    })
+            }
+            fn visit_u64<E: ::serde::de::Error>(
+                self,
+                v: u64,
+            ) -> ::core::result::Result<SessionCleanup, E> {
+                let v32 = i32::try_from(v)
+                    .map_err(|_| {
+                        ::serde::de::Error::custom(
+                            ::buffa::alloc::format!("enum value {v} out of i32 range"),
+                        )
+                    })?;
+                <SessionCleanup as ::buffa::Enumeration>::from_i32(v32)
+                    .ok_or_else(|| {
+                        ::serde::de::Error::custom(
+                            ::buffa::alloc::format!("unknown enum value {v32}"),
+                        )
+                    })
+            }
+            fn visit_unit<E: ::serde::de::Error>(
+                self,
+            ) -> ::core::result::Result<SessionCleanup, E> {
+                ::core::result::Result::Ok(::core::default::Default::default())
+            }
+        }
+        d.deserialize_any(_V)
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for SessionCleanup {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+impl ::buffa::Enumeration for SessionCleanup {
+    fn from_i32(value: i32) -> ::core::option::Option<Self> {
+        match value {
+            0i32 => ::core::option::Option::Some(Self::SESSION_CLEANUP_UNSPECIFIED),
+            1i32 => ::core::option::Option::Some(Self::SESSION_CLEANUP_PENDING),
+            2i32 => ::core::option::Option::Some(Self::SESSION_CLEANUP_ARCHIVED),
+            3i32 => ::core::option::Option::Some(Self::SESSION_CLEANUP_KEPT),
+            4i32 => ::core::option::Option::Some(Self::SESSION_CLEANUP_DELETED),
+            _ => ::core::option::Option::None,
+        }
+    }
+    fn to_i32(&self) -> i32 {
+        *self as i32
+    }
+    fn proto_name(&self) -> &'static str {
+        match self {
+            Self::SESSION_CLEANUP_UNSPECIFIED => "SESSION_CLEANUP_UNSPECIFIED",
+            Self::SESSION_CLEANUP_PENDING => "SESSION_CLEANUP_PENDING",
+            Self::SESSION_CLEANUP_ARCHIVED => "SESSION_CLEANUP_ARCHIVED",
+            Self::SESSION_CLEANUP_KEPT => "SESSION_CLEANUP_KEPT",
+            Self::SESSION_CLEANUP_DELETED => "SESSION_CLEANUP_DELETED",
+        }
+    }
+    fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
+        match name {
+            "SESSION_CLEANUP_UNSPECIFIED" => {
+                ::core::option::Option::Some(Self::SESSION_CLEANUP_UNSPECIFIED)
+            }
+            "SESSION_CLEANUP_PENDING" => {
+                ::core::option::Option::Some(Self::SESSION_CLEANUP_PENDING)
+            }
+            "SESSION_CLEANUP_ARCHIVED" => {
+                ::core::option::Option::Some(Self::SESSION_CLEANUP_ARCHIVED)
+            }
+            "SESSION_CLEANUP_KEPT" => {
+                ::core::option::Option::Some(Self::SESSION_CLEANUP_KEPT)
+            }
+            "SESSION_CLEANUP_DELETED" => {
+                ::core::option::Option::Some(Self::SESSION_CLEANUP_DELETED)
+            }
+            _ => ::core::option::Option::None,
+        }
+    }
+    fn values() -> &'static [Self] {
+        &[
+            Self::SESSION_CLEANUP_UNSPECIFIED,
+            Self::SESSION_CLEANUP_PENDING,
+            Self::SESSION_CLEANUP_ARCHIVED,
+            Self::SESSION_CLEANUP_KEPT,
+            Self::SESSION_CLEANUP_DELETED,
+        ]
+    }
+}
 /// Where an artifact's facts came from.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[repr(i32)]
@@ -5124,6 +5308,16 @@ pub struct OmnigentSession {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
     )]
     pub last_turn_cancelled: bool,
+    /// What the end of its run did with it, and with its worktree and branch
+    /// on a connected host.
+    ///
+    /// Field 15: `cleanup`
+    #[serde(
+        rename = "cleanup",
+        with = "::buffa::json_helpers::proto_enum",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_default_enum_value"
+    )]
+    pub cleanup: ::buffa::EnumValue<SessionCleanup>,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -5145,6 +5339,7 @@ impl ::core::fmt::Debug for OmnigentSession {
             .field("factory_interrupt_at", &self.factory_interrupt_at)
             .field("items_cursor", &self.items_cursor)
             .field("last_turn_cancelled", &self.last_turn_cancelled)
+            .field("cleanup", &self.cleanup)
             .finish()
     }
 }
@@ -5236,6 +5431,12 @@ impl ::buffa::Message for OmnigentSession {
         }
         if self.last_turn_cancelled {
             size += 1u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+        }
+        {
+            let val = self.cleanup.to_i32();
+            if val != 0 {
+                size += 1u32 + ::buffa::types::int32_encoded_len(val) as u32;
+            }
         }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
@@ -5346,6 +5547,14 @@ impl ::buffa::Message for OmnigentSession {
             ::buffa::encoding::Tag::new(14u32, ::buffa::encoding::WireType::Varint)
                 .encode(buf);
             ::buffa::types::encode_bool(self.last_turn_cancelled, buf);
+        }
+        {
+            let val = self.cleanup.to_i32();
+            if val != 0 {
+                ::buffa::encoding::Tag::new(15u32, ::buffa::encoding::WireType::Varint)
+                    .encode(buf);
+                ::buffa::types::encode_int32(val, buf);
+            }
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -5510,6 +5719,18 @@ impl ::buffa::Message for OmnigentSession {
                 }
                 self.last_turn_cancelled = ::buffa::types::decode_bool(buf)?;
             }
+            15u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 15u32,
+                        expected: 0u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                self.cleanup = ::buffa::EnumValue::from(
+                    ::buffa::types::decode_int32(buf)?,
+                );
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, depth)?);
@@ -5532,6 +5753,7 @@ impl ::buffa::Message for OmnigentSession {
         self.factory_interrupt_at = ::buffa::MessageField::none();
         self.items_cursor.clear();
         self.last_turn_cancelled = false;
+        self.cleanup = ::buffa::EnumValue::from(0);
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -5651,6 +5873,16 @@ pub struct SubSession {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub idle_since: ::buffa::MessageField<::buffa_types::google::protobuf::Timestamp>,
+    /// Deleted before its root was: Omnigent keeps a worktree while any other
+    /// session, an archived one too, works in it.
+    ///
+    /// Field 10: `deleted`
+    #[serde(
+        rename = "deleted",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub deleted: bool,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -5667,6 +5899,7 @@ impl ::core::fmt::Debug for SubSession {
             .field("archived", &self.archived)
             .field("items_cursor", &self.items_cursor)
             .field("idle_since", &self.idle_since)
+            .field("deleted", &self.deleted)
             .finish()
     }
 }
@@ -5733,6 +5966,9 @@ impl ::buffa::Message for SubSession {
             size
                 += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
                     + inner_size;
+        }
+        if self.deleted {
+            size += 1u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
@@ -5810,6 +6046,11 @@ impl ::buffa::Message for SubSession {
                 .encode(buf);
             ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
             self.idle_since.write_to(__cache, buf);
+        }
+        if self.deleted {
+            ::buffa::encoding::Tag::new(10u32, ::buffa::encoding::WireType::Varint)
+                .encode(buf);
+            ::buffa::types::encode_bool(self.deleted, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -5918,6 +6159,16 @@ impl ::buffa::Message for SubSession {
                     depth,
                 )?;
             }
+            10u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 10u32,
+                        expected: 0u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                self.deleted = ::buffa::types::decode_bool(buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, depth)?);
@@ -5935,6 +6186,7 @@ impl ::buffa::Message for SubSession {
         self.archived = false;
         self.items_cursor.clear();
         self.idle_since = ::buffa::MessageField::none();
+        self.deleted = false;
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -27259,6 +27511,11 @@ pub mod __buffa {
             ///
             /// Field 14: `last_turn_cancelled`
             pub last_turn_cancelled: bool,
+            /// What the end of its run did with it, and with its worktree and branch
+            /// on a connected host.
+            ///
+            /// Field 15: `cleanup`
+            pub cleanup: ::buffa::EnumValue<super::super::SessionCleanup>,
             pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
         }
         impl<'a> OmnigentSessionView<'a> {
@@ -27477,6 +27734,18 @@ pub mod __buffa {
                                 &mut cur,
                             )?;
                         }
+                        15u32 => {
+                            if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 15u32,
+                                    expected: 0u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.cleanup = ::buffa::EnumValue::from(
+                                ::buffa::types::decode_int32(&mut cur)?,
+                            );
+                        }
                         9u32 => {
                             if tag.wire_type()
                                 != ::buffa::encoding::WireType::LengthDelimited
@@ -27567,6 +27836,7 @@ pub mod __buffa {
                     },
                     items_cursor: self.items_cursor.to_string(),
                     last_turn_cancelled: self.last_turn_cancelled,
+                    cleanup: self.cleanup,
                     __buffa_unknown_fields: self
                         .__buffa_unknown_fields
                         .to_owned()
@@ -27656,6 +27926,12 @@ pub mod __buffa {
                 }
                 if self.last_turn_cancelled {
                     size += 1u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+                }
+                {
+                    let val = self.cleanup.to_i32();
+                    if val != 0 {
+                        size += 1u32 + ::buffa::types::int32_encoded_len(val) as u32;
+                    }
                 }
                 size += self.__buffa_unknown_fields.encoded_len() as u32;
                 size
@@ -27783,6 +28059,17 @@ pub mod __buffa {
                         .encode(buf);
                     ::buffa::types::encode_bool(self.last_turn_cancelled, buf);
                 }
+                {
+                    let val = self.cleanup.to_i32();
+                    if val != 0 {
+                        ::buffa::encoding::Tag::new(
+                                15u32,
+                                ::buffa::encoding::WireType::Varint,
+                            )
+                            .encode(buf);
+                        ::buffa::types::encode_int32(val, buf);
+                    }
+                }
                 self.__buffa_unknown_fields.write_to(buf);
             }
         }
@@ -27876,6 +28163,11 @@ pub mod __buffa {
                             "lastTurnCancelled",
                             &self.last_turn_cancelled,
                         )?;
+                }
+                if !::buffa::json_helpers::skip_if::is_default_enum_value(
+                    &self.cleanup,
+                ) {
+                    __map.serialize_entry("cleanup", &self.cleanup)?;
                 }
                 __map.end()
             }
@@ -28087,6 +28379,14 @@ pub mod __buffa {
             pub fn last_turn_cancelled(&self) -> bool {
                 self.0.reborrow().last_turn_cancelled
             }
+            /// What the end of its run did with it, and with its worktree and branch
+            /// on a connected host.
+            ///
+            /// Field 15: `cleanup`
+            #[must_use]
+            pub fn cleanup(&self) -> ::buffa::EnumValue<super::super::SessionCleanup> {
+                self.0.reborrow().cleanup
+            }
         }
         impl ::core::convert::From<::buffa::OwnedView<OmnigentSessionView<'static>>>
         for OmnigentSessionOwnedView {
@@ -28156,6 +28456,11 @@ pub mod __buffa {
             pub idle_since: ::buffa::MessageFieldView<
                 ::buffa_types::google::protobuf::__buffa::view::TimestampView<'a>,
             >,
+            /// Deleted before its root was: Omnigent keeps a worktree while any other
+            /// session, an archived one too, works in it.
+            ///
+            /// Field 10: `deleted`
+            pub deleted: bool,
             pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
         }
         impl<'a> SubSessionView<'a> {
@@ -28316,6 +28621,16 @@ pub mod __buffa {
                                 }
                             }
                         }
+                        10u32 => {
+                            if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 10u32,
+                                    expected: 0u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.deleted = ::buffa::types::decode_bool(&mut cur)?;
+                        }
                         _ => {
                             ::buffa::encoding::skip_field_depth(tag, &mut cur, depth)?;
                             let span_len = before_tag.len() - cur.len();
@@ -28368,6 +28683,7 @@ pub mod __buffa {
                         }
                         None => ::buffa::MessageField::none(),
                     },
+                    deleted: self.deleted,
                     __buffa_unknown_fields: self
                         .__buffa_unknown_fields
                         .to_owned()
@@ -28427,6 +28743,9 @@ pub mod __buffa {
                     size
                         += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
                             + inner_size;
+                }
+                if self.deleted {
+                    size += 1u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
                 }
                 size += self.__buffa_unknown_fields.encoded_len() as u32;
                 size
@@ -28512,6 +28831,14 @@ pub mod __buffa {
                     ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
                     self.idle_since.write_to(__cache, buf);
                 }
+                if self.deleted {
+                    ::buffa::encoding::Tag::new(
+                            10u32,
+                            ::buffa::encoding::WireType::Varint,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_bool(self.deleted, buf);
+                }
                 self.__buffa_unknown_fields.write_to(buf);
             }
         }
@@ -28566,6 +28893,9 @@ pub mod __buffa {
                     {
                         __map.serialize_entry("idleSince", __v)?;
                     }
+                }
+                if self.deleted {
+                    __map.serialize_entry("deleted", &self.deleted)?;
                 }
                 __map.end()
             }
@@ -28731,6 +29061,14 @@ pub mod __buffa {
                 ::buffa_types::google::protobuf::__buffa::view::TimestampView<'_>,
             > {
                 &self.0.reborrow().idle_since
+            }
+            /// Deleted before its root was: Omnigent keeps a worktree while any other
+            /// session, an archived one too, works in it.
+            ///
+            /// Field 10: `deleted`
+            #[must_use]
+            pub fn deleted(&self) -> bool {
+                self.0.reborrow().deleted
             }
         }
         impl ::core::convert::From<::buffa::OwnedView<SubSessionView<'static>>>

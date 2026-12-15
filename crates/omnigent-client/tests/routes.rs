@@ -296,6 +296,39 @@ async fn session_lifecycle() {
 }
 
 #[tokio::test]
+async fn delete_session() {
+    let (base, mut seen) = serve(vec![
+        json_answer(json!({"id": "conv_2", "object": "conversation.deleted", "deleted": true})),
+        json_answer(json!({"id": "conv_3", "object": "conversation.deleted", "deleted": true})),
+        (
+            409,
+            "application/json",
+            json!({"error": {"code": "conflict", "message": "runner offline"}}).to_string(),
+        ),
+    ])
+    .await;
+    let client = OmnigentClient::new(reqwest::Client::new(), base);
+
+    let deleted = client.delete_session("conv_2", true).await.unwrap();
+    assert_eq!((deleted.id.as_str(), deleted.deleted), ("conv_2", true));
+    let request = seen.recv().await.unwrap();
+    assert_eq!(
+        (request.method.as_str(), request.target.as_str()),
+        ("DELETE", "/omnigent/v1/sessions/conv_2?delete_branch=true")
+    );
+
+    client.delete_session("conv_3", false).await.unwrap();
+    assert_eq!(
+        seen.recv().await.unwrap().target,
+        "/omnigent/v1/sessions/conv_3",
+        "no query without delete_branch"
+    );
+
+    let offline = client.delete_session("conv_4", true).await.unwrap_err();
+    assert!(offline.to_string().contains("runner offline"), "{offline}");
+}
+
+#[tokio::test]
 async fn grant_session() {
     let (base, mut seen) = serve(vec![json_answer(
         json!({"user_id": "data-eng", "conversation_id": "conv_1", "level": 1}),
