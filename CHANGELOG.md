@@ -12,6 +12,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.12](https://github.com/open-lakehouse/luminescent-lakehouse/compare/v0.0.11...v0.0.12) - 2026-12-15
+
+### Added
+
+- *(factory)* a personal Neon branch for the work graph ([#380](https://github.com/open-lakehouse/luminescent-lakehouse/pull/380))
+
+### Fixed
+
+- *(workgraph-mcp)* serve /mcp without sessions, so a restart is invisible ([#397](https://github.com/open-lakehouse/luminescent-lakehouse/pull/397))
+- *(desktop)* restore the embed when its popped-out window closes ([#377](https://github.com/open-lakehouse/luminescent-lakehouse/pull/377))
+- *(desktop)* place the service embed exactly over its area on macOS ([#376](https://github.com/open-lakehouse/luminescent-lakehouse/pull/376))
+- *(desktop)* allow the gateway's http://<label>.localhost hosts through ATS ([#375](https://github.com/open-lakehouse/luminescent-lakehouse/pull/375))
+
 ## [0.0.11](https://github.com/open-lakehouse/luminescent-lakehouse/compare/v0.0.10...v0.0.11) - 2026-12-07
 
 ### Added

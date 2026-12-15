@@ -10,6 +10,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.6](https://github.com/open-lakehouse/luminescent-lakehouse/compare/factory-v0.0.5...factory-v0.0.6) - 2026-12-15
+
+### Added
+
+- *(factory)* per-environment session env in the registry ([#401](https://github.com/open-lakehouse/luminescent-lakehouse/pull/401))
+
+### Fixed
+
+- *(factory)* reviews get their own worktree, cut from the fetched base ([#400](https://github.com/open-lakehouse/luminescent-lakehouse/pull/400))
+- *(factory)* a run's end removes its worktrees and branches ([#399](https://github.com/open-lakehouse/luminescent-lakehouse/pull/399))
+- *(factory-core)* a fix round waits for the fix ([#396](https://github.com/open-lakehouse/luminescent-lakehouse/pull/396))
+- *(factory)* one inbox item per ask, closed when its tool call ends ([#393](https://github.com/open-lakehouse/luminescent-lakehouse/pull/393))
+- *(factory)* a host going offline waits instead of pausing the run ([#392](https://github.com/open-lakehouse/luminescent-lakehouse/pull/392))
+
 ## [0.0.5](https://github.com/open-lakehouse/luminescent-lakehouse/compare/factory-v0.0.4...factory-v0.0.5) - 2026-12-06
 
 ### Added
