@@ -217,6 +217,15 @@ built.
   interpret them. Conventions: `toolchain:<lang>`, `net:<network>`,
   `repo:<owner/name>` for access to a codebase only some places have, and a
   bare name for a tool (`gh-stack`, `gpu`).
+- `env` sets environment variables for the sessions that run there, and a
+  profile's `env` wins over it name by name (#382). One `CARGO_TARGET_DIR`
+  for a host's worktrees, say, so a fresh worktree doesn't build its
+  workspace from scratch. The names are POSIX ones, never `OMNIGENT_*`, and
+  the values are plain, since the registry is served read-only; a secret
+  goes through an egress route. The session's spec records what it got
+  (`ResolvedSessionSpec.env`). Omnigent's create has no env field yet
+  (#398). Until it does, factory-server refuses a registry that sets one,
+  rather than start sessions without it.
 
 **Requirements** come from three places, and a session needs all of them:
 

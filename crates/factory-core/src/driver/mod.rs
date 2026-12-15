@@ -258,6 +258,11 @@ pub struct SessionRequest {
     /// The server's MCP registry services the session may call, by id: an
     /// environment's egress routes, so the session holds no credential.
     pub mcp_registry_services: Vec<String>,
+    /// Environment variables for the session (its environment's and
+    /// profile's `env`). Only a driver that
+    /// [`supports_session_env`](OmnigentDriver::supports_session_env) takes
+    /// them.
+    pub env: BTreeMap<String, String>,
     /// The first user message, sent with the create.
     pub prompt: String,
 }
@@ -512,6 +517,12 @@ pub struct Created {
 /// The factory's view of Omnigent.
 #[async_trait]
 pub trait OmnigentDriver: Send + Sync + 'static {
+    /// Whether a session's create carries its [`SessionRequest::env`].
+    /// Omnigent has no field for it yet (#398), so by default it doesn't,
+    /// and a request with env is refused rather than started without it.
+    fn supports_session_env(&self) -> bool {
+        false
+    }
     /// The agent named `name`: the user's own first, then the server's.
     async fn resolve_agent(&self, name: &str) -> Result<AgentRef>;
     async fn hosts(&self) -> Result<Vec<HostInfo>>;

@@ -233,6 +233,22 @@ enum Applied {
     Waiting,
 }
 
+/// Refuse a registry that sets environment variables for sessions when
+/// `driver` can't send them (Omnigent, until #398), at start rather than at
+/// the first session.
+pub fn check_registry(
+    registry: &factory_core::Registry,
+    driver: &dyn OmnigentDriver,
+) -> Result<()> {
+    if registry.sets_env() && !driver.supports_session_env() {
+        return Err(Error::precondition(
+            "the registry sets `env` for sessions, which Omnigent can't take at create yet \
+             (#398): remove it",
+        ));
+    }
+    Ok(())
+}
+
 impl Reconciler {
     pub fn new(
         factory: Arc<Factory>,
@@ -1816,6 +1832,7 @@ impl Reconciler {
             Some(branch) if on_host => prompt + &executor::task::worktree_note(branch, &base),
             _ => prompt,
         };
+        let env_vars = factory_core::registry::session_env(&env, &profile);
         let request = SessionRequest {
             agent_id: agent.id.clone(),
             title: format!("{} · {step_name}", node.spec.title),
@@ -1828,6 +1845,7 @@ impl Reconciler {
             reasoning_effort: (!profile.reasoning_effort.is_empty())
                 .then(|| profile.reasoning_effort.clone()),
             mcp_registry_services: profile.mcp_registry_services.clone(),
+            env: env_vars.clone(),
             prompt,
         };
         let created = self.driver.create_or_find(&request).await?;
@@ -1849,6 +1867,7 @@ impl Reconciler {
             base_branch: base,
             base_ref,
             scratch_branch: scratch,
+            env: env_vars.into_iter().collect(),
             labels: labels.all().into_iter().collect(),
             environment: env.name.clone(),
             placement_source: placement.source,

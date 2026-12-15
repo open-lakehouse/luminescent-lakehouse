@@ -683,6 +683,13 @@ impl OmnigentDriver for OmnigentAdapter {
     }
 
     async fn create_or_find(&self, request: &SessionRequest) -> Result<Created> {
+        // TODO(#398): send it once Omnigent's create takes a session's env.
+        if !request.env.is_empty() {
+            return Err(Error::precondition(
+                "the session sets environment variables, which Omnigent can't take at create \
+                 yet (#398): remove `env` from the registry",
+            ));
+        }
         let found = self
             .client(None)
             .await?
@@ -1143,6 +1150,7 @@ mod tests {
             model: None,
             reasoning_effort: None,
             mcp_registry_services: Vec::new(),
+            env: Default::default(),
             prompt: "go".into(),
         }
     }
@@ -1328,6 +1336,7 @@ mod tests {
             model: None,
             reasoning_effort: None,
             mcp_registry_services: Vec::new(),
+            env: Default::default(),
             prompt: "go".into(),
         }
     }
@@ -1370,6 +1379,20 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn a_session_with_env_is_refused_until_omnigent_takes_it() {
+        let (url, log) = fake_omnigent().await;
+        let adapter = OmnigentAdapter::new(url).with_static_token("tok");
+        assert!(!adapter.supports_session_env());
+        let with_env = SessionRequest {
+            env: [("CARGO_TARGET_DIR".to_owned(), "/w/.target".to_owned())].into(),
+            ..request_on("h1")
+        };
+        let err = adapter.create_or_find(&with_env).await.unwrap_err();
+        assert!(err.to_string().contains("#398"), "{err}");
+        assert!(log.lock().unwrap().is_empty(), "nothing is sent");
     }
 
     #[test]

@@ -807,6 +807,10 @@ fn not_found(id: &str) -> Error {
 
 #[async_trait]
 impl OmnigentDriver for FakeDriver {
+    fn supports_session_env(&self) -> bool {
+        true
+    }
+
     async fn resolve_agent(&self, name: &str) -> Result<AgentRef> {
         Ok(self.with(|s| {
             s.agents.get(name).cloned().unwrap_or_else(|| AgentRef {
@@ -1107,6 +1111,7 @@ mod tests {
             model: None,
             reasoning_effort: None,
             mcp_registry_services: Vec::new(),
+            env: BTreeMap::new(),
             prompt: "do it".into(),
         }
     }

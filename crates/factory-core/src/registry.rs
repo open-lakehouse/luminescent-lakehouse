@@ -8,7 +8,7 @@
 //! chooses where work runs, within what the work requires (see
 //! [`crate::placement`] and docs/factory/execution.md).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use factory_proto::workgraph::v1 as wg;
 use serde::Deserialize;
@@ -89,6 +89,9 @@ struct EnvironmentEntry {
     /// How many runs may work here at once; 0 (the default) for no limit.
     #[serde(default)]
     max_sessions: u32,
+    /// Environment variables for its sessions ([`env`]).
+    #[serde(default)]
+    env: BTreeMap<String, String>,
 }
 
 fn main() -> String {
@@ -115,6 +118,9 @@ struct ProfileEntry {
     /// sessions may call, by id (an environment's egress routes).
     #[serde(default)]
     mcp_registry_services: Vec<String>,
+    /// Environment variables for its sessions, over its environment's.
+    #[serde(default)]
+    env: BTreeMap<String, String>,
 }
 
 /// `{host, workspace_root}` or `{managed: {provider, sandbox_profile}}`.
@@ -207,6 +213,32 @@ fn registry_services(profile: &str, ids: Vec<String>) -> Result<Vec<String>> {
     Ok(out)
 }
 
+/// Check `owner`'s environment variables: a POSIX name (letters, digits and
+/// `_`, not starting with a digit), and none Omnigent keeps for itself
+/// (`OMNIGENT_*`, `RUNNER_SERVER_URL`). The values are plain, since the
+/// registry is served read-only: a secret goes through an egress route.
+fn env(owner: &str, vars: BTreeMap<String, String>) -> Result<HashMap<String, String>> {
+    for name in vars.keys() {
+        let posix = name
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        if !posix {
+            return Err(Error::invalid(format!(
+                "registry: {owner} sets environment variable {name:?}; a name is letters, \
+                 digits and `_`, and doesn't start with a digit"
+            )));
+        }
+        if name.starts_with("OMNIGENT") || name == "RUNNER_SERVER_URL" {
+            return Err(Error::invalid(format!(
+                "registry: {owner} sets {name}, which Omnigent keeps for itself"
+            )));
+        }
+    }
+    Ok(vars.into_iter().collect())
+}
+
 fn placement(p: PlacementEntry) -> wg::Placement {
     let target = match p {
         PlacementEntry::Host(h) => wg::placement::Target::Host(Box::new(wg::HostPlacement {
@@ -282,12 +314,14 @@ impl Registry {
                 &format!("environment {}", e.name),
                 e.capabilities,
             )?;
+            let env = env(&format!("environment {}", e.name), e.env)?;
             environments.push(wg::Environment {
                 name: e.name,
                 placement: placement(e.placement).into(),
                 capabilities,
                 description: e.description,
                 max_sessions: e.max_sessions,
+                env,
                 ..Default::default()
             });
         }
@@ -315,6 +349,7 @@ impl Registry {
             }
             let requires = labels("requires", &format!("profile {name}"), p.requires)?;
             let mcp_registry_services = registry_services(&name, p.mcp_registry_services)?;
+            let env = env(&format!("profile {name}"), p.env)?;
             profiles.push(wg::Profile {
                 name,
                 agent: p.agent,
@@ -325,6 +360,7 @@ impl Registry {
                 requires,
                 description: p.description,
                 mcp_registry_services,
+                env,
                 ..Default::default()
             });
         }
@@ -386,6 +422,23 @@ impl Registry {
     pub fn defaults(&self) -> &Defaults {
         &self.defaults
     }
+
+    /// Whether any environment or profile sets environment variables.
+    pub fn sets_env(&self) -> bool {
+        self.environments.iter().any(|e| !e.env.is_empty())
+            || self.profiles.iter().any(|p| !p.env.is_empty())
+    }
+}
+
+/// The environment variables of a session of `profile` in `environment`:
+/// the environment's, with the profile's over them, by name.
+pub fn session_env(
+    environment: &wg::Environment,
+    profile: &wg::Profile,
+) -> BTreeMap<String, String> {
+    let mut out: BTreeMap<String, String> = environment.env.clone().into_iter().collect();
+    out.extend(profile.env.clone());
+    out
 }
 
 #[cfg(test)]
@@ -453,6 +506,34 @@ profiles:
     }
 
     #[test]
+    fn a_profiles_env_wins_over_its_environments() {
+        let r = Registry::from_yaml(
+            "environments:
+  - name: local
+    placement: { host: local, workspace_root: /w }
+    env: { CARGO_TARGET_DIR: /w/.target, RUST_LOG: info }
+profiles:
+  a: { agent: x, env: { RUST_LOG: debug, _EXTRA: '1' } }
+  b: { agent: x }
+",
+        )
+        .unwrap();
+        assert!(r.sets_env());
+        let local = r.environment("local").unwrap();
+        let got = session_env(local, r.profile("a").unwrap());
+        assert_eq!(
+            got.into_iter().collect::<Vec<_>>(),
+            [
+                ("CARGO_TARGET_DIR".to_owned(), "/w/.target".to_owned()),
+                ("RUST_LOG".into(), "debug".into()),
+                ("_EXTRA".into(), "1".into()),
+            ]
+        );
+        assert_eq!(session_env(local, r.profile("b").unwrap()).len(), 2);
+        assert!(!Registry::from_yaml(EXAMPLE).unwrap().sets_env());
+    }
+
+    #[test]
     fn bad_registries_are_refused() {
         for (yaml, needle) in [
             ("profiles: { a: { agent: '' } }", "names no agent"),
@@ -495,6 +576,18 @@ profiles:
             (
                 "profiles: { a: { agent: x, mcp_registry_services: [a__b] } }",
                 "no `__`",
+            ),
+            (
+                "environments: [ { name: e, placement: { host: h }, env: { 1X: y } } ]",
+                "doesn't start with a digit",
+            ),
+            (
+                "profiles: { a: { agent: x, env: { A-B: y } } }",
+                "letters, digits and `_`",
+            ),
+            (
+                "profiles: { a: { agent: x, env: { OMNIGENT_SERVER: y } } }",
+                "keeps for itself",
             ),
         ] {
             let err = Registry::from_yaml(yaml).unwrap_err().to_string();

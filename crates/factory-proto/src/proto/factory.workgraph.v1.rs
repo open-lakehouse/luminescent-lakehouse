@@ -2256,6 +2256,21 @@ pub struct Environment {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
     )]
     pub max_sessions: u32,
+    /// Environment variables for every session that runs here, such as a
+    /// shared `CARGO_TARGET_DIR`. Plain values the registry is read with, so
+    /// never a secret: an egress route adds those. A profile's `env` wins per
+    /// name. Waits on Omnigent taking a session's env at create (#398).
+    ///
+    /// Field 6: `env`
+    #[serde(
+        rename = "env",
+        skip_serializing_if = "::buffa::__private::HashMap::is_empty",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub env: ::buffa::__private::HashMap<
+        ::buffa::alloc::string::String,
+        ::buffa::alloc::string::String,
+    >,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -2268,6 +2283,7 @@ impl ::core::fmt::Debug for Environment {
             .field("capabilities", &self.capabilities)
             .field("description", &self.description)
             .field("max_sessions", &self.max_sessions)
+            .field("env", &self.env)
             .finish()
     }
 }
@@ -2321,6 +2337,14 @@ impl ::buffa::Message for Environment {
         if self.max_sessions != 0u32 {
             size += 1u32 + ::buffa::types::uint32_encoded_len(self.max_sessions) as u32;
         }
+        #[allow(clippy::for_kv_map)]
+        for (k, v) in &self.env {
+            let entry_size: u32 = 1u32 + ::buffa::types::string_encoded_len(k) as u32
+                + 1u32 + ::buffa::types::string_encoded_len(v) as u32;
+            size
+                += 1u32 + ::buffa::encoding::varint_len(entry_size as u64) as u32
+                    + entry_size;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -2368,6 +2392,28 @@ impl ::buffa::Message for Environment {
             ::buffa::encoding::Tag::new(5u32, ::buffa::encoding::WireType::Varint)
                 .encode(buf);
             ::buffa::types::encode_uint32(self.max_sessions, buf);
+        }
+        for (k, v) in &self.env {
+            let entry_size: u32 = 1u32 + ::buffa::types::string_encoded_len(k) as u32
+                + 1u32 + ::buffa::types::string_encoded_len(v) as u32;
+            ::buffa::encoding::Tag::new(
+                    6u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::encoding::encode_varint(entry_size as u64, buf);
+            ::buffa::encoding::Tag::new(
+                    1u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(k, buf);
+            ::buffa::encoding::Tag::new(
+                    2u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(v, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -2436,6 +2482,69 @@ impl ::buffa::Message for Environment {
                 }
                 self.max_sessions = ::buffa::types::decode_uint32(buf)?;
             }
+            6u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 6u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                let entry_len = ::buffa::encoding::decode_varint(buf)?;
+                let entry_len = usize::try_from(entry_len)
+                    .map_err(|_| ::buffa::DecodeError::MessageTooLarge)?;
+                if buf.remaining() < entry_len {
+                    return ::core::result::Result::Err(
+                        ::buffa::DecodeError::UnexpectedEof,
+                    );
+                }
+                let entry_limit = buf.remaining() - entry_len;
+                let mut key = ::core::default::Default::default();
+                let mut val = ::core::default::Default::default();
+                while buf.remaining() > entry_limit {
+                    let entry_tag = ::buffa::encoding::Tag::decode(buf)?;
+                    match entry_tag.field_number() {
+                        1 => {
+                            if entry_tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: entry_tag.field_number(),
+                                    expected: 2u8,
+                                    actual: entry_tag.wire_type() as u8,
+                                });
+                            }
+                            key = ::buffa::types::decode_string(buf)?;
+                        }
+                        2 => {
+                            if entry_tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: entry_tag.field_number(),
+                                    expected: 2u8,
+                                    actual: entry_tag.wire_type() as u8,
+                                });
+                            }
+                            val = ::buffa::types::decode_string(buf)?;
+                        }
+                        _ => {
+                            ::buffa::encoding::skip_field_depth(entry_tag, buf, depth)?;
+                        }
+                    }
+                }
+                if buf.remaining() != entry_limit {
+                    let remaining = buf.remaining();
+                    if remaining > entry_limit {
+                        buf.advance(remaining - entry_limit);
+                    } else {
+                        return ::core::result::Result::Err(
+                            ::buffa::DecodeError::UnexpectedEof,
+                        );
+                    }
+                }
+                self.env.insert(key, val);
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, depth)?);
@@ -2449,6 +2558,7 @@ impl ::buffa::Message for Environment {
         self.capabilities.clear();
         self.description.clear();
         self.max_sessions = 0u32;
+        self.env.clear();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -3218,6 +3328,19 @@ pub struct Profile {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub mcp_registry_services: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    /// Environment variables for its sessions, over its environment's
+    /// (`Environment.env`), name by name.
+    ///
+    /// Field 10: `env`
+    #[serde(
+        rename = "env",
+        skip_serializing_if = "::buffa::__private::HashMap::is_empty",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub env: ::buffa::__private::HashMap<
+        ::buffa::alloc::string::String,
+        ::buffa::alloc::string::String,
+    >,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -3234,6 +3357,7 @@ impl ::core::fmt::Debug for Profile {
             .field("description", &self.description)
             .field("requires", &self.requires)
             .field("mcp_registry_services", &self.mcp_registry_services)
+            .field("env", &self.env)
             .finish()
     }
 }
@@ -3295,6 +3419,14 @@ impl ::buffa::Message for Profile {
         }
         for v in &self.mcp_registry_services {
             size += 1u32 + ::buffa::types::string_encoded_len(v) as u32;
+        }
+        #[allow(clippy::for_kv_map)]
+        for (k, v) in &self.env {
+            let entry_size: u32 = 1u32 + ::buffa::types::string_encoded_len(k) as u32
+                + 1u32 + ::buffa::types::string_encoded_len(v) as u32;
+            size
+                += 1u32 + ::buffa::encoding::varint_len(entry_size as u64) as u32
+                    + entry_size;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
@@ -3373,6 +3505,28 @@ impl ::buffa::Message for Profile {
         for v in &self.mcp_registry_services {
             ::buffa::encoding::Tag::new(
                     9u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(v, buf);
+        }
+        for (k, v) in &self.env {
+            let entry_size: u32 = 1u32 + ::buffa::types::string_encoded_len(k) as u32
+                + 1u32 + ::buffa::types::string_encoded_len(v) as u32;
+            ::buffa::encoding::Tag::new(
+                    10u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::encoding::encode_varint(entry_size as u64, buf);
+            ::buffa::encoding::Tag::new(
+                    1u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(k, buf);
+            ::buffa::encoding::Tag::new(
+                    2u32,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )
                 .encode(buf);
@@ -3481,6 +3635,69 @@ impl ::buffa::Message for Profile {
                 }
                 self.mcp_registry_services.push(::buffa::types::decode_string(buf)?);
             }
+            10u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 10u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                let entry_len = ::buffa::encoding::decode_varint(buf)?;
+                let entry_len = usize::try_from(entry_len)
+                    .map_err(|_| ::buffa::DecodeError::MessageTooLarge)?;
+                if buf.remaining() < entry_len {
+                    return ::core::result::Result::Err(
+                        ::buffa::DecodeError::UnexpectedEof,
+                    );
+                }
+                let entry_limit = buf.remaining() - entry_len;
+                let mut key = ::core::default::Default::default();
+                let mut val = ::core::default::Default::default();
+                while buf.remaining() > entry_limit {
+                    let entry_tag = ::buffa::encoding::Tag::decode(buf)?;
+                    match entry_tag.field_number() {
+                        1 => {
+                            if entry_tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: entry_tag.field_number(),
+                                    expected: 2u8,
+                                    actual: entry_tag.wire_type() as u8,
+                                });
+                            }
+                            key = ::buffa::types::decode_string(buf)?;
+                        }
+                        2 => {
+                            if entry_tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: entry_tag.field_number(),
+                                    expected: 2u8,
+                                    actual: entry_tag.wire_type() as u8,
+                                });
+                            }
+                            val = ::buffa::types::decode_string(buf)?;
+                        }
+                        _ => {
+                            ::buffa::encoding::skip_field_depth(entry_tag, buf, depth)?;
+                        }
+                    }
+                }
+                if buf.remaining() != entry_limit {
+                    let remaining = buf.remaining();
+                    if remaining > entry_limit {
+                        buf.advance(remaining - entry_limit);
+                    } else {
+                        return ::core::result::Result::Err(
+                            ::buffa::DecodeError::UnexpectedEof,
+                        );
+                    }
+                }
+                self.env.insert(key, val);
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, depth)?);
@@ -3498,6 +3715,7 @@ impl ::buffa::Message for Profile {
         self.description.clear();
         self.requires.clear();
         self.mcp_registry_services.clear();
+        self.env.clear();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -4549,6 +4767,19 @@ pub struct ResolvedSessionSpec {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
     )]
     pub scratch_branch: bool,
+    /// The environment variables it was created with: its environment's
+    /// `env`, with its profile's over them.
+    ///
+    /// Field 23: `env`
+    #[serde(
+        rename = "env",
+        skip_serializing_if = "::buffa::__private::HashMap::is_empty",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub env: ::buffa::__private::HashMap<
+        ::buffa::alloc::string::String,
+        ::buffa::alloc::string::String,
+    >,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -4578,6 +4809,7 @@ impl ::core::fmt::Debug for ResolvedSessionSpec {
             .field("mcp_registry_services", &self.mcp_registry_services)
             .field("base_ref", &self.base_ref)
             .field("scratch_branch", &self.scratch_branch)
+            .field("env", &self.env)
             .finish()
     }
 }
@@ -4693,6 +4925,14 @@ impl ::buffa::Message for ResolvedSessionSpec {
         }
         if self.scratch_branch {
             size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+        }
+        #[allow(clippy::for_kv_map)]
+        for (k, v) in &self.env {
+            let entry_size: u32 = 1u32 + ::buffa::types::string_encoded_len(k) as u32
+                + 1u32 + ::buffa::types::string_encoded_len(v) as u32;
+            size
+                += 2u32 + ::buffa::encoding::varint_len(entry_size as u64) as u32
+                    + entry_size;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
@@ -4890,6 +5130,28 @@ impl ::buffa::Message for ResolvedSessionSpec {
             ::buffa::encoding::Tag::new(22u32, ::buffa::encoding::WireType::Varint)
                 .encode(buf);
             ::buffa::types::encode_bool(self.scratch_branch, buf);
+        }
+        for (k, v) in &self.env {
+            let entry_size: u32 = 1u32 + ::buffa::types::string_encoded_len(k) as u32
+                + 1u32 + ::buffa::types::string_encoded_len(v) as u32;
+            ::buffa::encoding::Tag::new(
+                    23u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::encoding::encode_varint(entry_size as u64, buf);
+            ::buffa::encoding::Tag::new(
+                    1u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(k, buf);
+            ::buffa::encoding::Tag::new(
+                    2u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(v, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -5179,6 +5441,69 @@ impl ::buffa::Message for ResolvedSessionSpec {
                 }
                 self.scratch_branch = ::buffa::types::decode_bool(buf)?;
             }
+            23u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 23u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                let entry_len = ::buffa::encoding::decode_varint(buf)?;
+                let entry_len = usize::try_from(entry_len)
+                    .map_err(|_| ::buffa::DecodeError::MessageTooLarge)?;
+                if buf.remaining() < entry_len {
+                    return ::core::result::Result::Err(
+                        ::buffa::DecodeError::UnexpectedEof,
+                    );
+                }
+                let entry_limit = buf.remaining() - entry_len;
+                let mut key = ::core::default::Default::default();
+                let mut val = ::core::default::Default::default();
+                while buf.remaining() > entry_limit {
+                    let entry_tag = ::buffa::encoding::Tag::decode(buf)?;
+                    match entry_tag.field_number() {
+                        1 => {
+                            if entry_tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: entry_tag.field_number(),
+                                    expected: 2u8,
+                                    actual: entry_tag.wire_type() as u8,
+                                });
+                            }
+                            key = ::buffa::types::decode_string(buf)?;
+                        }
+                        2 => {
+                            if entry_tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: entry_tag.field_number(),
+                                    expected: 2u8,
+                                    actual: entry_tag.wire_type() as u8,
+                                });
+                            }
+                            val = ::buffa::types::decode_string(buf)?;
+                        }
+                        _ => {
+                            ::buffa::encoding::skip_field_depth(entry_tag, buf, depth)?;
+                        }
+                    }
+                }
+                if buf.remaining() != entry_limit {
+                    let remaining = buf.remaining();
+                    if remaining > entry_limit {
+                        buf.advance(remaining - entry_limit);
+                    } else {
+                        return ::core::result::Result::Err(
+                            ::buffa::DecodeError::UnexpectedEof,
+                        );
+                    }
+                }
+                self.env.insert(key, val);
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, depth)?);
@@ -5209,6 +5534,7 @@ impl ::buffa::Message for ResolvedSessionSpec {
         self.mcp_registry_services.clear();
         self.base_ref.clear();
         self.scratch_branch = false;
+        self.env.clear();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -22804,6 +23130,13 @@ pub mod __buffa {
             ///
             /// Field 5: `max_sessions`
             pub max_sessions: u32,
+            /// Environment variables for every session that runs here, such as a
+            /// shared `CARGO_TARGET_DIR`. Plain values the registry is read with, so
+            /// never a secret: an egress route adds those. A profile's `env` wins per
+            /// name. Waits on Omnigent taking a session's env at create (#398).
+            ///
+            /// Field 6: `env` (map)
+            pub env: ::buffa::MapView<'a, &'a str, &'a str>,
             pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
         }
         impl<'a> EnvironmentView<'a> {
@@ -22917,6 +23250,60 @@ pub mod __buffa {
                             view.capabilities
                                 .push(::buffa::types::borrow_str(&mut cur)?);
                         }
+                        6u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 6u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            let entry_bytes = ::buffa::types::borrow_bytes(&mut cur)?;
+                            let mut entry_cur: &'a [u8] = entry_bytes;
+                            let mut key = "";
+                            let mut val = "";
+                            while !entry_cur.is_empty() {
+                                let entry_tag = ::buffa::encoding::Tag::decode(
+                                    &mut entry_cur,
+                                )?;
+                                match entry_tag.field_number() {
+                                    1 => {
+                                        if entry_tag.wire_type()
+                                            != ::buffa::encoding::WireType::LengthDelimited
+                                        {
+                                            return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                                field_number: entry_tag.field_number(),
+                                                expected: 2u8,
+                                                actual: entry_tag.wire_type() as u8,
+                                            });
+                                        }
+                                        key = ::buffa::types::borrow_str(&mut entry_cur)?;
+                                    }
+                                    2 => {
+                                        if entry_tag.wire_type()
+                                            != ::buffa::encoding::WireType::LengthDelimited
+                                        {
+                                            return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                                field_number: entry_tag.field_number(),
+                                                expected: 2u8,
+                                                actual: entry_tag.wire_type() as u8,
+                                            });
+                                        }
+                                        val = ::buffa::types::borrow_str(&mut entry_cur)?;
+                                    }
+                                    _ => {
+                                        ::buffa::encoding::skip_field_depth(
+                                            entry_tag,
+                                            &mut entry_cur,
+                                            depth,
+                                        )?;
+                                    }
+                                }
+                            }
+                            view.env.push(key, val);
+                        }
                         _ => {
                             ::buffa::encoding::skip_field_depth(tag, &mut cur, depth)?;
                             let span_len = before_tag.len() - cur.len();
@@ -22969,6 +23356,11 @@ pub mod __buffa {
                         .collect(),
                     description: self.description.to_string(),
                     max_sessions: self.max_sessions,
+                    env: self
+                        .env
+                        .iter()
+                        .map(|(k, v)| (k.to_string(), v.to_string()))
+                        .collect(),
                     __buffa_unknown_fields: self
                         .__buffa_unknown_fields
                         .to_owned()
@@ -23009,6 +23401,15 @@ pub mod __buffa {
                         += 1u32
                             + ::buffa::types::uint32_encoded_len(self.max_sessions)
                                 as u32;
+                }
+                #[allow(clippy::for_kv_map)]
+                for (k, v) in &self.env {
+                    let entry_size: u32 = 1u32
+                        + ::buffa::types::string_encoded_len(k) as u32 + 1u32
+                        + ::buffa::types::string_encoded_len(v) as u32;
+                    size
+                        += 1u32 + ::buffa::encoding::varint_len(entry_size as u64) as u32
+                            + entry_size;
                 }
                 size += self.__buffa_unknown_fields.encoded_len() as u32;
                 size
@@ -23062,6 +23463,29 @@ pub mod __buffa {
                         .encode(buf);
                     ::buffa::types::encode_uint32(self.max_sessions, buf);
                 }
+                for (k, v) in &self.env {
+                    let entry_size: u32 = 1u32
+                        + ::buffa::types::string_encoded_len(k) as u32 + 1u32
+                        + ::buffa::types::string_encoded_len(v) as u32;
+                    ::buffa::encoding::Tag::new(
+                            6u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::encoding::encode_varint(entry_size as u64, buf);
+                    ::buffa::encoding::Tag::new(
+                            1u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(k, buf);
+                    ::buffa::encoding::Tag::new(
+                            2u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(v, buf);
+                }
                 self.__buffa_unknown_fields.write_to(buf);
             }
         }
@@ -23109,6 +23533,26 @@ pub mod __buffa {
                         }
                     }
                     __map.serialize_entry("maxSessions", &_W(self.max_sessions))?;
+                }
+                if !self.env.is_empty() {
+                    struct _WM<'__a, '__x>(
+                        &'__x ::buffa::MapView<'__x, &'__a str, &'__a str>,
+                    );
+                    impl<'__a> ::serde::Serialize for _WM<'__a, '_> {
+                        fn serialize<__S: ::serde::Serializer>(
+                            &self,
+                            __s: __S,
+                        ) -> ::core::result::Result<__S::Ok, __S::Error> {
+                            use ::serde::ser::SerializeMap as _;
+                            let mut __m = __s
+                                .serialize_map(::core::option::Option::Some(self.0.len()))?;
+                            for (k, v) in self.0.iter_unique() {
+                                __m.serialize_entry(k, v)?;
+                            }
+                            __m.end()
+                        }
+                    }
+                    __map.serialize_entry("env", &_WM(&self.env))?;
                 }
                 __map.end()
             }
@@ -23244,6 +23688,16 @@ pub mod __buffa {
             #[must_use]
             pub fn max_sessions(&self) -> u32 {
                 self.0.reborrow().max_sessions
+            }
+            /// Environment variables for every session that runs here, such as a
+            /// shared `CARGO_TARGET_DIR`. Plain values the registry is read with, so
+            /// never a secret: an egress route adds those. A profile's `env` wins per
+            /// name. Waits on Omnigent taking a session's env at create (#398).
+            ///
+            /// Field 6: `env` (map)
+            #[must_use]
+            pub fn env(&self) -> &::buffa::MapView<'_, &'_ str, &'_ str> {
+                &self.0.reborrow().env
             }
         }
         impl ::core::convert::From<::buffa::OwnedView<EnvironmentView<'static>>>
@@ -24356,6 +24810,11 @@ pub mod __buffa {
             ///
             /// Field 9: `mcp_registry_services`
             pub mcp_registry_services: ::buffa::RepeatedView<'a, &'a str>,
+            /// Environment variables for its sessions, over its environment's
+            /// (`Environment.env`), name by name.
+            ///
+            /// Field 10: `env` (map)
+            pub env: ::buffa::MapView<'a, &'a str, &'a str>,
             pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
         }
         impl<'a> ProfileView<'a> {
@@ -24507,6 +24966,60 @@ pub mod __buffa {
                             view.mcp_registry_services
                                 .push(::buffa::types::borrow_str(&mut cur)?);
                         }
+                        10u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 10u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            let entry_bytes = ::buffa::types::borrow_bytes(&mut cur)?;
+                            let mut entry_cur: &'a [u8] = entry_bytes;
+                            let mut key = "";
+                            let mut val = "";
+                            while !entry_cur.is_empty() {
+                                let entry_tag = ::buffa::encoding::Tag::decode(
+                                    &mut entry_cur,
+                                )?;
+                                match entry_tag.field_number() {
+                                    1 => {
+                                        if entry_tag.wire_type()
+                                            != ::buffa::encoding::WireType::LengthDelimited
+                                        {
+                                            return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                                field_number: entry_tag.field_number(),
+                                                expected: 2u8,
+                                                actual: entry_tag.wire_type() as u8,
+                                            });
+                                        }
+                                        key = ::buffa::types::borrow_str(&mut entry_cur)?;
+                                    }
+                                    2 => {
+                                        if entry_tag.wire_type()
+                                            != ::buffa::encoding::WireType::LengthDelimited
+                                        {
+                                            return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                                field_number: entry_tag.field_number(),
+                                                expected: 2u8,
+                                                actual: entry_tag.wire_type() as u8,
+                                            });
+                                        }
+                                        val = ::buffa::types::borrow_str(&mut entry_cur)?;
+                                    }
+                                    _ => {
+                                        ::buffa::encoding::skip_field_depth(
+                                            entry_tag,
+                                            &mut entry_cur,
+                                            depth,
+                                        )?;
+                                    }
+                                }
+                            }
+                            view.env.push(key, val);
+                        }
                         _ => {
                             ::buffa::encoding::skip_field_depth(tag, &mut cur, depth)?;
                             let span_len = before_tag.len() - cur.len();
@@ -24555,6 +25068,11 @@ pub mod __buffa {
                         .mcp_registry_services
                         .iter()
                         .map(|s| s.to_string())
+                        .collect(),
+                    env: self
+                        .env
+                        .iter()
+                        .map(|(k, v)| (k.to_string(), v.to_string()))
                         .collect(),
                     __buffa_unknown_fields: self
                         .__buffa_unknown_fields
@@ -24610,6 +25128,15 @@ pub mod __buffa {
                 }
                 for v in &self.mcp_registry_services {
                     size += 1u32 + ::buffa::types::string_encoded_len(v) as u32;
+                }
+                #[allow(clippy::for_kv_map)]
+                for (k, v) in &self.env {
+                    let entry_size: u32 = 1u32
+                        + ::buffa::types::string_encoded_len(k) as u32 + 1u32
+                        + ::buffa::types::string_encoded_len(v) as u32;
+                    size
+                        += 1u32 + ::buffa::encoding::varint_len(entry_size as u64) as u32
+                            + entry_size;
                 }
                 size += self.__buffa_unknown_fields.encoded_len() as u32;
                 size
@@ -24694,6 +25221,29 @@ pub mod __buffa {
                         .encode(buf);
                     ::buffa::types::encode_string(v, buf);
                 }
+                for (k, v) in &self.env {
+                    let entry_size: u32 = 1u32
+                        + ::buffa::types::string_encoded_len(k) as u32 + 1u32
+                        + ::buffa::types::string_encoded_len(v) as u32;
+                    ::buffa::encoding::Tag::new(
+                            10u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::encoding::encode_varint(entry_size as u64, buf);
+                    ::buffa::encoding::Tag::new(
+                            1u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(k, buf);
+                    ::buffa::encoding::Tag::new(
+                            2u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(v, buf);
+                }
                 self.__buffa_unknown_fields.write_to(buf);
             }
         }
@@ -24745,6 +25295,26 @@ pub mod __buffa {
                             "mcpRegistryServices",
                             &*self.mcp_registry_services,
                         )?;
+                }
+                if !self.env.is_empty() {
+                    struct _WM<'__a, '__x>(
+                        &'__x ::buffa::MapView<'__x, &'__a str, &'__a str>,
+                    );
+                    impl<'__a> ::serde::Serialize for _WM<'__a, '_> {
+                        fn serialize<__S: ::serde::Serializer>(
+                            &self,
+                            __s: __S,
+                        ) -> ::core::result::Result<__S::Ok, __S::Error> {
+                            use ::serde::ser::SerializeMap as _;
+                            let mut __m = __s
+                                .serialize_map(::core::option::Option::Some(self.0.len()))?;
+                            for (k, v) in self.0.iter_unique() {
+                                __m.serialize_entry(k, v)?;
+                            }
+                            __m.end()
+                        }
+                    }
+                    __map.serialize_entry("env", &_WM(&self.env))?;
                 }
                 __map.end()
             }
@@ -24907,6 +25477,14 @@ pub mod __buffa {
             #[must_use]
             pub fn mcp_registry_services(&self) -> &::buffa::RepeatedView<'_, &'_ str> {
                 &self.0.reborrow().mcp_registry_services
+            }
+            /// Environment variables for its sessions, over its environment's
+            /// (`Environment.env`), name by name.
+            ///
+            /// Field 10: `env` (map)
+            #[must_use]
+            pub fn env(&self) -> &::buffa::MapView<'_, &'_ str, &'_ str> {
+                &self.0.reborrow().env
             }
         }
         impl ::core::convert::From<::buffa::OwnedView<ProfileView<'static>>>
@@ -26469,6 +27047,11 @@ pub mod __buffa {
             ///
             /// Field 22: `scratch_branch`
             pub scratch_branch: bool,
+            /// The environment variables it was created with: its environment's
+            /// `env`, with its profile's over them.
+            ///
+            /// Field 23: `env` (map)
+            pub env: ::buffa::MapView<'a, &'a str, &'a str>,
             pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
         }
         impl<'a> ResolvedSessionSpecView<'a> {
@@ -26818,6 +27401,60 @@ pub mod __buffa {
                             }
                             view.labels.push(key, val);
                         }
+                        23u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 23u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            let entry_bytes = ::buffa::types::borrow_bytes(&mut cur)?;
+                            let mut entry_cur: &'a [u8] = entry_bytes;
+                            let mut key = "";
+                            let mut val = "";
+                            while !entry_cur.is_empty() {
+                                let entry_tag = ::buffa::encoding::Tag::decode(
+                                    &mut entry_cur,
+                                )?;
+                                match entry_tag.field_number() {
+                                    1 => {
+                                        if entry_tag.wire_type()
+                                            != ::buffa::encoding::WireType::LengthDelimited
+                                        {
+                                            return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                                field_number: entry_tag.field_number(),
+                                                expected: 2u8,
+                                                actual: entry_tag.wire_type() as u8,
+                                            });
+                                        }
+                                        key = ::buffa::types::borrow_str(&mut entry_cur)?;
+                                    }
+                                    2 => {
+                                        if entry_tag.wire_type()
+                                            != ::buffa::encoding::WireType::LengthDelimited
+                                        {
+                                            return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                                field_number: entry_tag.field_number(),
+                                                expected: 2u8,
+                                                actual: entry_tag.wire_type() as u8,
+                                            });
+                                        }
+                                        val = ::buffa::types::borrow_str(&mut entry_cur)?;
+                                    }
+                                    _ => {
+                                        ::buffa::encoding::skip_field_depth(
+                                            entry_tag,
+                                            &mut entry_cur,
+                                            depth,
+                                        )?;
+                                    }
+                                }
+                            }
+                            view.env.push(key, val);
+                        }
                         _ => {
                             ::buffa::encoding::skip_field_depth(tag, &mut cur, depth)?;
                             let span_len = before_tag.len() - cur.len();
@@ -26884,6 +27521,11 @@ pub mod __buffa {
                         .collect(),
                     base_ref: self.base_ref.to_string(),
                     scratch_branch: self.scratch_branch,
+                    env: self
+                        .env
+                        .iter()
+                        .map(|(k, v)| (k.to_string(), v.to_string()))
+                        .collect(),
                     __buffa_unknown_fields: self
                         .__buffa_unknown_fields
                         .to_owned()
@@ -27017,6 +27659,15 @@ pub mod __buffa {
                 }
                 if self.scratch_branch {
                     size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+                }
+                #[allow(clippy::for_kv_map)]
+                for (k, v) in &self.env {
+                    let entry_size: u32 = 1u32
+                        + ::buffa::types::string_encoded_len(k) as u32 + 1u32
+                        + ::buffa::types::string_encoded_len(v) as u32;
+                    size
+                        += 2u32 + ::buffa::encoding::varint_len(entry_size as u64) as u32
+                            + entry_size;
                 }
                 size += self.__buffa_unknown_fields.encoded_len() as u32;
                 size
@@ -27223,6 +27874,29 @@ pub mod __buffa {
                         .encode(buf);
                     ::buffa::types::encode_bool(self.scratch_branch, buf);
                 }
+                for (k, v) in &self.env {
+                    let entry_size: u32 = 1u32
+                        + ::buffa::types::string_encoded_len(k) as u32 + 1u32
+                        + ::buffa::types::string_encoded_len(v) as u32;
+                    ::buffa::encoding::Tag::new(
+                            23u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::encoding::encode_varint(entry_size as u64, buf);
+                    ::buffa::encoding::Tag::new(
+                            1u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(k, buf);
+                    ::buffa::encoding::Tag::new(
+                            2u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(v, buf);
+                }
                 self.__buffa_unknown_fields.write_to(buf);
             }
         }
@@ -27332,6 +28006,26 @@ pub mod __buffa {
                 }
                 if self.scratch_branch {
                     __map.serialize_entry("scratchBranch", &self.scratch_branch)?;
+                }
+                if !self.env.is_empty() {
+                    struct _WM<'__a, '__x>(
+                        &'__x ::buffa::MapView<'__x, &'__a str, &'__a str>,
+                    );
+                    impl<'__a> ::serde::Serialize for _WM<'__a, '_> {
+                        fn serialize<__S: ::serde::Serializer>(
+                            &self,
+                            __s: __S,
+                        ) -> ::core::result::Result<__S::Ok, __S::Error> {
+                            use ::serde::ser::SerializeMap as _;
+                            let mut __m = __s
+                                .serialize_map(::core::option::Option::Some(self.0.len()))?;
+                            for (k, v) in self.0.iter_unique() {
+                                __m.serialize_entry(k, v)?;
+                            }
+                            __m.end()
+                        }
+                    }
+                    __map.serialize_entry("env", &_WM(&self.env))?;
                 }
                 __map.end()
             }
@@ -27568,6 +28262,14 @@ pub mod __buffa {
             #[must_use]
             pub fn scratch_branch(&self) -> bool {
                 self.0.reborrow().scratch_branch
+            }
+            /// The environment variables it was created with: its environment's
+            /// `env`, with its profile's over them.
+            ///
+            /// Field 23: `env` (map)
+            #[must_use]
+            pub fn env(&self) -> &::buffa::MapView<'_, &'_ str, &'_ str> {
+                &self.0.reborrow().env
             }
         }
         impl ::core::convert::From<::buffa::OwnedView<ResolvedSessionSpecView<'static>>>
