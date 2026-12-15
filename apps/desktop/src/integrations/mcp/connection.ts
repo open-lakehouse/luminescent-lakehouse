@@ -9,8 +9,9 @@
 // sends only the path, so the URL's origin is a placeholder. It declares the MCP
 // Apps extension, so the server lists its app-only tools to this connection (and
 // never to the agent's): in `initialize`, and again in every request's `_meta`
-// (`withClientCapabilities`), since a stateless server (the hosted `workgraph`
-// function) keeps nothing from `initialize` for a 2025-11-25 client like this SDK.
+// (`withClientCapabilities`), since workgraph's MCP servers (factory-server's
+// `/mcp`, the hosted `workgraph` function, the in-process factory) keep no
+// sessions, so nothing from `initialize` lasts for a 2025-11-25 client like this SDK.
 //
 // Only types are imported statically: the SDK and ext-apps load on the first
 // connect, so importing this module costs the shell nothing.

@@ -178,10 +178,9 @@ FACTORY_GIT_CREDENTIAL_REFRESH=1 \
   `--authz` (`FACTORY_AUTHZ`) is `log` by default, which records what it
   would refuse, or `enforce`. A service account never holds `approve`
   ([workgraph-mcp.md](../../docs/factory/workgraph-mcp.md#principals-from-configuration)).
-  `/mcp` keeps no sessions in this mode (rmcp's stateless protocol): an
-  agent's session would otherwise be lost on every App restart and after
-  five idle minutes, and Omnigent's MCP client doesn't open a new one on
-  `404 Session not found`. Outside Apps mode, sessions never time out.
+  `/mcp` keeps no MCP sessions, in this mode or any other
+  ([workgraph-mcp.md](../../docs/factory/workgraph-mcp.md#transport)), so an
+  App restart is invisible to the agents.
   Development tokens are refused in this mode, and the API allows no other
   origin: a browser carries the App's session, so the control room is served
   from the App (`--static`). Outside Apps mode nothing reads the forwarded
