@@ -1705,8 +1705,31 @@ impl Reconciler {
                 .filter(|b| !b.is_empty())
                 .unwrap_or_else(|| "main".into())
         };
-        let branch = (role_name == role::EXECUTOR && !task.repo.is_empty())
-            .then(|| format!("factory/{}-{}", short(&run.r#ref), run.attempt));
+        // A review's worktree, at the PR's head: the last open one's of the
+        // task's repo with a known head (a stack's top).
+        let reviewed = (role_name == role::REVIEWER)
+            .then(|| {
+                executor::pull_requests(run)
+                    .into_iter()
+                    .filter(|p| p.state != "merged" && p.state != "closed")
+                    .filter(|p| p.repo.is_empty() || p.repo == task.repo)
+                    .rfind(|p| !p.head_sha.is_empty())
+                    .cloned()
+            })
+            .flatten();
+        let branch = if task.repo.is_empty() {
+            None
+        } else if role_name == role::EXECUTOR {
+            Some(format!("factory/{}-{}", short(&run.r#ref), run.attempt))
+        } else if role_name == role::REVIEWER {
+            Some(format!(
+                "factory/review-{}-{}-{index}",
+                short(&run.r#ref),
+                run.attempt
+            ))
+        } else {
+            None
+        };
         let (target, host_type, host_id, provider, sandbox_profile, workspace) =
             match env.placement.as_option().and_then(|p| p.target.as_ref()) {
                 Some(wg::placement::Target::Host(h)) => {
@@ -1768,12 +1791,29 @@ impl Reconciler {
             step: index,
             revision: run.revision.clone(),
         };
-        // A worktree of its own on a connected host: say how to keep it on
-        // its branch, which its run's end deletes with it.
-        let prompt = match (&target, &branch) {
-            (Target::Host { .. }, Some(branch)) => {
-                prompt + &executor::task::worktree_note(branch, &base)
+        // A worktree of its own on a connected host, cut from a commit the
+        // host fetches if it lacks it (the base branch's head now, or the
+        // reviewed PR's), and a note on keeping it on its branch, which its
+        // run's end deletes with it. A managed sandbox's workspace is a clone
+        // at the base branch, with no branch of the factory's.
+        let on_host = matches!(target, Target::Host { .. });
+        let branch = branch.filter(|_| on_host || role_name == role::EXECUTOR);
+        let scratch = on_host && branch.is_some() && role_name == role::REVIEWER;
+        let base_ref = match (&branch, &reviewed) {
+            (None, _) => String::new(),
+            _ if !on_host => base.clone(),
+            (Some(_), Some(pr)) if scratch => commit_ref(&pr.head_sha),
+            (Some(_), _) => self.fresh_base(&task.repo, &base).await,
+        };
+        let prompt = match &branch {
+            Some(branch) if scratch => {
+                let at = match &reviewed {
+                    Some(pr) => format!("the head of {} (`{}`)", pr.url, pr.head_sha),
+                    None => format!("the head of `{base}`, not the PR's"),
+                };
+                prompt + &executor::task::review_worktree_note(branch, &at)
             }
+            Some(branch) if on_host => prompt + &executor::task::worktree_note(branch, &base),
             _ => prompt,
         };
         let request = SessionRequest {
@@ -1782,7 +1822,7 @@ impl Reconciler {
             labels: labels.clone(),
             target,
             branch: branch.clone(),
-            base_branch: branch.as_ref().map(|_| base.clone()),
+            base_branch: branch.as_ref().map(|_| base_ref.clone()),
             harness: (!profile.harness.is_empty()).then(|| profile.harness.clone()),
             model: (!profile.model.is_empty()).then(|| profile.model.clone()),
             reasoning_effort: (!profile.reasoning_effort.is_empty())
@@ -1807,6 +1847,8 @@ impl Reconciler {
             workspace,
             branch: branch.unwrap_or_default(),
             base_branch: base,
+            base_ref,
+            scratch_branch: scratch,
             labels: labels.all().into_iter().collect(),
             environment: env.name.clone(),
             placement_source: placement.source,
@@ -2109,6 +2151,22 @@ impl Reconciler {
                 false
             }
         }
+    }
+
+    /// What a connected host's new worktree for `repo` is cut from: the
+    /// head of `branch` on the code host now, as a commit Omnigent fetches
+    /// when the host lacks it ([`commit_ref`]). Without a code host, or when
+    /// it can't say, `origin/<branch>`, which Omnigent fetches only when the
+    /// host has none, so it may be stale (#398).
+    async fn fresh_base(&self, repo: &str, branch: &str) -> String {
+        if let Some(host) = &self.code_host {
+            match host.branch_head(repo, branch).await {
+                Ok(Some(sha)) => return commit_ref(&sha),
+                Ok(None) => tracing::warn!(repo, branch, "the code host has no such branch"),
+                Err(e) => tracing::warn!(repo, branch, "reading the branch's head: {e}"),
+            }
+        }
+        format!("origin/{branch}")
     }
 
     /// Re-read `s`'s children into its payload. False if they can't be
@@ -2978,14 +3036,15 @@ enum Cleanup {
 /// How `s` is cleaned up: a session in a worktree of its own (a connected
 /// host's, for a branch) is deleted with it once `settled` (every PR the run
 /// had is merged or closed, or a run of the node completed), and kept until
-/// then. Anything else is archived.
+/// then; a review's, on a scratch branch, is deleted anyway. Anything else
+/// is archived.
 fn cleanup_for(s: &wg::OmnigentSession, settled: bool) -> Cleanup {
     let Some(spec) = s.spec.as_option() else {
         return Cleanup::Archive;
     };
     if spec.host_type == "managed" || spec.host_id.is_empty() || spec.branch.is_empty() {
         Cleanup::Archive
-    } else if settled {
+    } else if settled || spec.scratch_branch {
         Cleanup::Delete
     } else {
         Cleanup::Keep
@@ -3092,6 +3151,14 @@ fn changed(a: &wg::Run, b: &wg::Run) -> bool {
 }
 
 /// The last eight characters of a ref, for branch names.
+/// `sha` as a base Omnigent fetches when the host lacks it: a bare full SHA
+/// passes `git rev-parse --verify` without the object, so Omnigent wouldn't
+/// fetch and the worktree add would fail; `<sha>^{commit}` resolves only
+/// once the commit is there.
+fn commit_ref(sha: &str) -> String {
+    format!("{sha}^{{commit}}")
+}
+
 fn short(r: &str) -> &str {
     let r = r.rsplit(':').next().unwrap_or(r);
     &r[r.len().saturating_sub(8)..]

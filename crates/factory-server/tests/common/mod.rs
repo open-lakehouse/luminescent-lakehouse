@@ -74,6 +74,24 @@ impl World {
         )
     }
 
+    /// A reconciler with no code host (`--github off`): no PR heads, no
+    /// branch heads.
+    pub fn reconciler_without_code_host(&self, holder: &str) -> Reconciler {
+        let clock = self.clock.clone();
+        Reconciler::new(
+            self.factory.clone(),
+            self.driver.clone(),
+            None,
+            Config {
+                holder: holder.into(),
+                clock: Arc::new(move || -> DateTime<Utc> {
+                    Utc.timestamp_opt(clock.load(Ordering::SeqCst), 0).unwrap()
+                }),
+                ..Default::default()
+            },
+        )
+    }
+
     pub fn at(&self, seconds: i64) {
         self.clock.store(seconds, Ordering::SeqCst);
     }

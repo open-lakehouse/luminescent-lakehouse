@@ -373,6 +373,12 @@ const QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) {
   }
 }";
 
+const BRANCH_QUERY: &str = "query($owner: String!, $name: String!, $branch: String!) {
+  repository(owner: $owner, name: $name) {
+    ref(qualifiedName: $branch) { target { oid } }
+  }
+}";
+
 /// GitHub's PRs.
 pub struct GitHub {
     http: reqwest::Client,
@@ -421,22 +427,45 @@ impl GitHub {
         &self,
         owner: &str,
         name: &str,
-        number: i64,
+        query: &str,
+        vars: &Value,
         fresh: bool,
     ) -> Result<(reqwest::StatusCode, Value)> {
-        let vars = json!({ "owner": owner, "name": name, "number": number });
         let response = self
             .http
             .post(&self.api)
             .bearer_auth(self.token(owner, name, fresh).await?)
             .header(reqwest::header::USER_AGENT, "factory-core")
-            .json(&json!({ "query": QUERY, "variables": vars }))
+            .json(&json!({ "query": query, "variables": vars }))
             .send()
             .await
             .map_err(|e| Error::internal(format!("github: {e}")))?;
         let status = response.status();
         let body = response.json::<Value>().await.unwrap_or(Value::Null);
         Ok((status, body))
+    }
+
+    /// `query` on `owner/name`'s token, once more with a fresh token after a
+    /// 401 from one that can be renewed. Returns the body's `data`.
+    async fn data(&self, owner: &str, name: &str, query: &str, vars: Value) -> Result<Value> {
+        let (mut code, mut body) = self.query(owner, name, query, &vars, false).await?;
+        if code == reqwest::StatusCode::UNAUTHORIZED
+            && matches!(self.auth, GitHubAuth::GhCli { .. } | GitHubAuth::App(_))
+        {
+            (code, body) = self.query(owner, name, query, &vars, true).await?;
+        }
+        if !code.is_success() {
+            return Err(Error::internal(format!(
+                "github: {code}: {}",
+                s(&body, "message")
+            )));
+        }
+        if let Some(errors) = body.get("errors").and_then(Value::as_array)
+            && let Some(first) = errors.first()
+        {
+            return Err(Error::internal(format!("github: {}", s(first, "message"))));
+        }
+        Ok(body.get("data").cloned().unwrap_or(Value::Null))
     }
 }
 
@@ -504,25 +533,10 @@ impl CodeHost for GitHub {
     async fn pull_request(&self, url: &str) -> Result<PrStatus> {
         let (owner, name, number) = parse_url(url, &self.web_host)
             .ok_or_else(|| Error::invalid(format!("{url} isn't a GitHub PR URL")))?;
-        let (mut code, mut body) = self.query(&owner, &name, number, false).await?;
-        if code == reqwest::StatusCode::UNAUTHORIZED
-            && matches!(self.auth, GitHubAuth::GhCli { .. } | GitHubAuth::App(_))
-        {
-            (code, body) = self.query(&owner, &name, number, true).await?;
-        }
-        if !code.is_success() {
-            return Err(Error::internal(format!(
-                "github: {code}: {}",
-                s(&body, "message")
-            )));
-        }
-        if let Some(errors) = body.get("errors").and_then(Value::as_array)
-            && let Some(first) = errors.first()
-        {
-            return Err(Error::internal(format!("github: {}", s(first, "message"))));
-        }
-        let pr = body
-            .pointer("/data/repository/pullRequest")
+        let vars = json!({ "owner": owner, "name": name, "number": number });
+        let data = self.data(&owner, &name, QUERY, vars).await?;
+        let pr = data
+            .pointer("/repository/pullRequest")
             .filter(|v| !v.is_null())
             .ok_or_else(|| Error::NotFound(format!("pull request {url}")))?;
         let mut out = status(pr);
@@ -530,6 +544,19 @@ impl CodeHost for GitHub {
             out.url = url.into();
         }
         Ok(out)
+    }
+
+    async fn branch_head(&self, repo: &str, branch: &str) -> Result<Option<String>> {
+        let (owner, name) = repo
+            .split_once('/')
+            .ok_or_else(|| Error::invalid(format!("{repo} isn't owner/name")))?;
+        let vars =
+            json!({ "owner": owner, "name": name, "branch": format!("refs/heads/{branch}") });
+        let data = self.data(owner, name, BRANCH_QUERY, vars).await?;
+        Ok(data
+            .pointer("/repository/ref/target/oid")
+            .and_then(Value::as_str)
+            .map(str::to_owned))
     }
 }
 
@@ -629,11 +656,16 @@ mod tests {
                         .and_then(|v| v.to_str().ok())
                         .unwrap_or_default()
                         .to_owned();
-                    assert_eq!(body["variables"]["number"], 7);
                     if refuse_first && n == 0 {
                         return (StatusCode::UNAUTHORIZED, Json(json!({"message": "Bad credentials"})));
                     }
                     assert_eq!(auth, "Bearer t0k");
+                    if let Some(branch) = body["variables"]["branch"].as_str() {
+                        let target = (branch == "refs/heads/main").then(|| json!({"oid": "abc123"}));
+                        let r#ref = target.map(|t| json!({"target": t}));
+                        return (StatusCode::OK, Json(json!({"data": {"repository": {"ref": r#ref}}})));
+                    }
+                    assert_eq!(body["variables"]["number"], 7);
                     (
                         StatusCode::OK,
                         Json(json!({"data": {"repository": {"pullRequest": {
@@ -664,6 +696,18 @@ mod tests {
             ("passing", "approved")
         );
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn reads_a_branch_head() {
+        let (api, _) = serve(false).await;
+        let gh = GitHub::new(GitHubAuth::Token("t0k".into())).with_api(api, "github.example");
+        assert_eq!(
+            gh.branch_head("o/r", "main").await.unwrap().as_deref(),
+            Some("abc123")
+        );
+        assert_eq!(gh.branch_head("o/r", "gone").await.unwrap(), None);
+        assert!(gh.branch_head("no-slash", "main").await.is_err());
     }
 
     #[tokio::test]

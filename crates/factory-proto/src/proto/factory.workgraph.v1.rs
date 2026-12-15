@@ -4525,6 +4525,30 @@ pub struct ResolvedSessionSpec {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub mcp_registry_services: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    /// On a connected host, what the worktree's branch was cut from: the
+    /// remote head of `base_branch` (or of the reviewed PR) as a commit,
+    /// `<sha>^{commit}`, which the host has to fetch if it lacks it, or
+    /// `origin/<branch>` without a code host to ask.
+    ///
+    /// Field 21: `base_ref`
+    #[serde(
+        rename = "baseRef",
+        alias = "base_ref",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub base_ref: ::buffa::alloc::string::String,
+    /// The branch holds no work of its own: a review's, at the PR's head. Its
+    /// run's end deletes it whatever the PRs' state.
+    ///
+    /// Field 22: `scratch_branch`
+    #[serde(
+        rename = "scratchBranch",
+        alias = "scratch_branch",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub scratch_branch: bool,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -4552,6 +4576,8 @@ impl ::core::fmt::Debug for ResolvedSessionSpec {
             .field("environment", &self.environment)
             .field("placement_source", &self.placement_source)
             .field("mcp_registry_services", &self.mcp_registry_services)
+            .field("base_ref", &self.base_ref)
+            .field("scratch_branch", &self.scratch_branch)
             .finish()
     }
 }
@@ -4661,6 +4687,12 @@ impl ::buffa::Message for ResolvedSessionSpec {
         }
         for v in &self.mcp_registry_services {
             size += 2u32 + ::buffa::types::string_encoded_len(v) as u32;
+        }
+        if !self.base_ref.is_empty() {
+            size += 2u32 + ::buffa::types::string_encoded_len(&self.base_ref) as u32;
+        }
+        if self.scratch_branch {
+            size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
@@ -4845,6 +4877,19 @@ impl ::buffa::Message for ResolvedSessionSpec {
                 )
                 .encode(buf);
             ::buffa::types::encode_string(v, buf);
+        }
+        if !self.base_ref.is_empty() {
+            ::buffa::encoding::Tag::new(
+                    21u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(&self.base_ref, buf);
+        }
+        if self.scratch_branch {
+            ::buffa::encoding::Tag::new(22u32, ::buffa::encoding::WireType::Varint)
+                .encode(buf);
+            ::buffa::types::encode_bool(self.scratch_branch, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -5114,6 +5159,26 @@ impl ::buffa::Message for ResolvedSessionSpec {
                 }
                 self.mcp_registry_services.push(::buffa::types::decode_string(buf)?);
             }
+            21u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 21u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::types::merge_string(&mut self.base_ref, buf)?;
+            }
+            22u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 22u32,
+                        expected: 0u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                self.scratch_branch = ::buffa::types::decode_bool(buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, depth)?);
@@ -5142,6 +5207,8 @@ impl ::buffa::Message for ResolvedSessionSpec {
         self.environment.clear();
         self.placement_source = ::buffa::EnumValue::from(0);
         self.mcp_registry_services.clear();
+        self.base_ref.clear();
+        self.scratch_branch = false;
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -26390,6 +26457,18 @@ pub mod __buffa {
             ///
             /// Field 20: `mcp_registry_services`
             pub mcp_registry_services: ::buffa::RepeatedView<'a, &'a str>,
+            /// On a connected host, what the worktree's branch was cut from: the
+            /// remote head of `base_branch` (or of the reviewed PR) as a commit,
+            /// `<sha>^{commit}`, which the host has to fetch if it lacks it, or
+            /// `origin/<branch>` without a code host to ask.
+            ///
+            /// Field 21: `base_ref`
+            pub base_ref: &'a str,
+            /// The branch holds no work of its own: a review's, at the PR's head. Its
+            /// run's end deletes it whatever the PRs' state.
+            ///
+            /// Field 22: `scratch_branch`
+            pub scratch_branch: bool,
             pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
         }
         impl<'a> ResolvedSessionSpecView<'a> {
@@ -26650,6 +26729,28 @@ pub mod __buffa {
                                 ::buffa::types::decode_int32(&mut cur)?,
                             );
                         }
+                        21u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 21u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.base_ref = ::buffa::types::borrow_str(&mut cur)?;
+                        }
+                        22u32 => {
+                            if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 22u32,
+                                    expected: 0u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.scratch_branch = ::buffa::types::decode_bool(&mut cur)?;
+                        }
                         20u32 => {
                             if tag.wire_type()
                                 != ::buffa::encoding::WireType::LengthDelimited
@@ -26781,6 +26882,8 @@ pub mod __buffa {
                         .iter()
                         .map(|s| s.to_string())
                         .collect(),
+                    base_ref: self.base_ref.to_string(),
+                    scratch_branch: self.scratch_branch,
                     __buffa_unknown_fields: self
                         .__buffa_unknown_fields
                         .to_owned()
@@ -26906,6 +27009,14 @@ pub mod __buffa {
                 }
                 for v in &self.mcp_registry_services {
                     size += 2u32 + ::buffa::types::string_encoded_len(v) as u32;
+                }
+                if !self.base_ref.is_empty() {
+                    size
+                        += 2u32
+                            + ::buffa::types::string_encoded_len(&self.base_ref) as u32;
+                }
+                if self.scratch_branch {
+                    size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
                 }
                 size += self.__buffa_unknown_fields.encoded_len() as u32;
                 size
@@ -27096,6 +27207,22 @@ pub mod __buffa {
                         .encode(buf);
                     ::buffa::types::encode_string(v, buf);
                 }
+                if !self.base_ref.is_empty() {
+                    ::buffa::encoding::Tag::new(
+                            21u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(&self.base_ref, buf);
+                }
+                if self.scratch_branch {
+                    ::buffa::encoding::Tag::new(
+                            22u32,
+                            ::buffa::encoding::WireType::Varint,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_bool(self.scratch_branch, buf);
+                }
                 self.__buffa_unknown_fields.write_to(buf);
             }
         }
@@ -27199,6 +27326,12 @@ pub mod __buffa {
                             "mcpRegistryServices",
                             &*self.mcp_registry_services,
                         )?;
+                }
+                if !::buffa::json_helpers::skip_if::is_empty_str(self.base_ref) {
+                    __map.serialize_entry("baseRef", self.base_ref)?;
+                }
+                if self.scratch_branch {
+                    __map.serialize_entry("scratchBranch", &self.scratch_branch)?;
                 }
                 __map.end()
             }
@@ -27417,6 +27550,24 @@ pub mod __buffa {
             #[must_use]
             pub fn mcp_registry_services(&self) -> &::buffa::RepeatedView<'_, &'_ str> {
                 &self.0.reborrow().mcp_registry_services
+            }
+            /// On a connected host, what the worktree's branch was cut from: the
+            /// remote head of `base_branch` (or of the reviewed PR) as a commit,
+            /// `<sha>^{commit}`, which the host has to fetch if it lacks it, or
+            /// `origin/<branch>` without a code host to ask.
+            ///
+            /// Field 21: `base_ref`
+            #[must_use]
+            pub fn base_ref(&self) -> &'_ str {
+                self.0.reborrow().base_ref
+            }
+            /// The branch holds no work of its own: a review's, at the PR's head. Its
+            /// run's end deletes it whatever the PRs' state.
+            ///
+            /// Field 22: `scratch_branch`
+            #[must_use]
+            pub fn scratch_branch(&self) -> bool {
+                self.0.reborrow().scratch_branch
             }
         }
         impl ::core::convert::From<::buffa::OwnedView<ResolvedSessionSpecView<'static>>>

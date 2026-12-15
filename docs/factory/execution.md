@@ -504,8 +504,8 @@ same ones (`factory_core::executor::report`).
 
 | Stage | Step | Leaves when |
 |---|---|---|
-| `implementing` | a session on `profile`, a new worktree branch from `base_branch` | the session and its sub-agents are idle, and it has at least one PR |
-| `in_review` | a session on `review_profile`, given the PRs | it posts a verdict |
+| `implementing` | a session on `profile`, a new worktree branch from `base_branch`'s remote head | the session and its sub-agents are idle, and it has at least one PR |
+| `in_review` | a session on `review_profile`, given the PRs, in a worktree at the PR's head | it posts a verdict |
 | `fixing` | a message into the implementing session with the findings, up to K rounds | the change moves (a PR's head commit, or `report_change` reports again) once the session's turn has ended, then back to `in_review` |
 | `awaiting_merge` | a wait on the PRs | every PR is merged: the node is `done` |
 | `merged` | none: the run is completed | |
@@ -555,12 +555,19 @@ same ones (`factory_core::executor::report`).
   saw: it goes to review once they move, and stalls like a fix round
   otherwise.
 - Review escalation after K rounds is an attention item, not a failure.
-- On a connected host, the implementing session works in a worktree of its
-  own, and its prompt ends with a note to stay on that worktree's branch and
-  push it under the PR's name (`git push -u origin HEAD:<name>`). The run's end
-  deletes the session with the worktree and branch once every PR is merged or
-  closed, and keeps them until then
-  ([operating.md](operating.md#worktrees-and-branches-on-a-connected-host)).
+- On a connected host, every session of a task works in a worktree of its
+  own, and the repo's checkout stays on its default branch. The implementer's
+  branch is cut from the base branch's head as the code host has it now, sent
+  as `<sha>^{commit}` so the host fetches it, and its prompt ends with a note
+  to stay on that branch and push it under the PR's name (`git push -u origin
+  HEAD:<name>`). A review's worktree is at the head of the PR it reviews
+  (the last open one with a known head, a stack's top), on a scratch
+  `factory/review-<run>-<attempt>-<step>` branch, and its prompt says to reset
+  that branch to look at another head rather than `gh pr checkout`. Without a
+  known head, the worktree is at the base branch's, and the prompt says so.
+  The run's end deletes a review's session with its worktree and branch, and
+  the implementer's once every PR is merged or closed, keeping them until
+  then ([operating.md](operating.md#worktrees-and-branches-on-a-connected-host)).
 - For a PR group, the run waits until every member is merged. For a gh stack
   (an extension's task hook), the lower layers merge first, as `gh stack`
   does.

@@ -195,7 +195,7 @@ Archiving keeps both. So a run's end treats each session by where it worked
 | The session | Its run's end |
 |---|---|
 | on a managed sandbox, or with no branch (it worked in the repo's checkout) | archives it and its sub-agents (`ARCHIVED`) |
-| in its own worktree, every PR of the run merged or closed | deletes its sub-agents, then it with its worktree and branch (`DELETED`) |
+| in its own worktree, every PR of the run merged or closed, or a review's on its scratch branch | deletes its sub-agents, then it with its worktree and branch (`DELETED`) |
 | in its own worktree, a PR still open, or no PR | archives it and keeps the worktree and branch (`KEPT`): the branch may hold commits that aren't on the remote |
 | `KEPT`, once a run of the same node completes | deletes it as above: every PR the node had is merged by then, a failed attempt's carried ones too |
 

@@ -305,6 +305,16 @@ environments:
   the driver sends the session's branch only to a connected host, and on a
   managed sandbox, cloned at the base branch, the agent creates its branch
   itself. The run still records the branch it would have had.
+- **Worktrees on a connected host** (#387, #383). Every session there with a
+  repo works in a worktree of its own, so nothing changes the repo's checkout.
+  An implementer's branch is cut from the base branch's head as GitHub has it
+  now. The factory sends that commit as `<sha>^{commit}`, so the host
+  fetches it when it lacks it (`ResolvedSessionSpec.base_ref`). Without a
+  code host it sends `origin/<base>`, which Omnigent fetches only when the
+  host has none. A review's worktree is at the reviewed PR's head, on a
+  scratch `factory/review-…` branch, since Omnigent has no detached
+  worktree. Omnigent's side of it is #398. The run's end removes them
+  ([operating.md](operating.md#worktrees-and-branches-on-a-connected-host)).
 - **Setup cost.** Measured ([Setup](#setup)): setup is about 20 s, a cold
   build of one crate's tests about 3 minutes, paid by every session. Whether
   that's enough for pools depends on how often the factory builds a whole
