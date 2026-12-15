@@ -229,6 +229,14 @@ message ResolvedSessionSpec {
   PlacementSource placement_source = 19;
   // The profile's `mcp_registry_services`, as the session was created with.
   repeated string mcp_registry_services = 20;
+  // On a connected host, what the worktree's branch was cut from: the
+  // remote head of `base_branch` (or of the reviewed PR) as a commit,
+  // `<sha>^{commit}`, which the host has to fetch if it lacks it, or
+  // `origin/<branch>` without a code host to ask.
+  string base_ref = 21;
+  // The branch holds no work of its own: a review's, at the PR's head. Its
+  // run's end deletes it whatever the PRs' state.
+  bool scratch_branch = 22;
 }
 
 // A step that ran on an Omnigent session.

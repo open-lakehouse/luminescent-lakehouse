@@ -83,6 +83,8 @@ async fn a_task_runs_to_a_merged_pr() {
     let t = add_task(f, &root, "Build it", REPO).await;
     execute(f, &root).await;
     let r = w.reconciler("r1");
+    // `main`'s head on GitHub, which the host may not have fetched yet.
+    w.host.set_branch(REPO, "main", "abc123");
 
     r.pass().await.unwrap();
     let run = run_of(f, &root, &t).await;
@@ -103,7 +105,11 @@ async fn a_task_runs_to_a_merged_pr() {
         }
     );
     assert!(req.branch.as_deref().unwrap().starts_with("factory/"));
-    assert_eq!(req.base_branch.as_deref(), Some("main"));
+    assert_eq!(
+        req.base_branch.as_deref(),
+        Some("abc123^{commit}"),
+        "cut from main's head now, fetched if the host lacks it"
+    );
     assert!(req.prompt.contains("Build it") && req.prompt.contains("`feat(x): y`"));
     // Its worktree's branch is the one its run's end deletes: it stays on it.
     let branch = req.branch.as_deref().unwrap();
@@ -121,6 +127,11 @@ async fn a_task_runs_to_a_merged_pr() {
         (spec.environment.as_str(), spec.profile.as_str()),
         ("local", "executor")
     );
+    assert_eq!(
+        (spec.base_branch.as_str(), spec.base_ref.as_str()),
+        ("main", "abc123^{commit}")
+    );
+    assert!(!spec.scratch_branch);
 
     // Running: nothing changes.
     w.driver.turn("sess-1");
@@ -142,7 +153,25 @@ async fn a_task_runs_to_a_merged_pr() {
     assert_eq!(run.cost_usd, 1.5);
     let review = &w.driver.created()[1];
     assert_eq!(review.agent_id, "ag_factory-reviewer");
-    assert!(review.prompt.contains(pr) && review.branch.is_none());
+    assert!(review.prompt.contains(pr));
+    // Its own worktree, on a scratch branch: Omnigent reported no head, so
+    // it's cut from `main`'s, and the reviewer fetches the PR's.
+    let branch = review.branch.as_deref().unwrap();
+    assert!(branch.starts_with("factory/review-"), "{branch}");
+    assert_eq!(review.base_branch.as_deref(), Some("abc123^{commit}"));
+    assert!(
+        review.prompt.contains("the head of `main`, not the PR's")
+            && review.prompt.contains("don't run `gh pr checkout`"),
+        "{}",
+        review.prompt
+    );
+    assert!(
+        session_of(&run_of(f, &root, &t).await, 1)
+            .spec
+            .into_option()
+            .unwrap()
+            .scratch_branch
+    );
 
     verdict(f, &t, &run.r#ref, 1, true).await;
     r.pass().await.unwrap();
@@ -1801,4 +1830,72 @@ async fn a_run_waiting_for_a_place_reads_as_queued() {
     let (gb, b) = graph_with_task(f, "Second").await;
     r.pass().await.unwrap();
     assert_eq!(holds(f, &gb, &b).await, vec!["Queued/WaitingForPlace"]);
+}
+
+/// A review on a connected host gets a worktree of its own at the head of
+/// the PR it reviews (the last open one with a known head: a stack's top),
+/// on a scratch branch, so the repo's checkout stays on its default branch
+/// (#387).
+#[tokio::test]
+async fn a_review_works_in_a_worktree_at_the_prs_head() {
+    let w = World::new().await;
+    let f = &w.factory;
+    let root = plan(f).await;
+    let t = add_task(f, &root, "Build it", REPO).await;
+    execute(f, &root).await;
+    let r = w.reconciler("r1");
+    r.pass().await.unwrap();
+    let (lower, upper) = (
+        "https://github.com/open-lakehouse/luminescent-lakehouse/pull/7",
+        "https://github.com/open-lakehouse/luminescent-lakehouse/pull/8",
+    );
+    for (url, head, sha) in [(lower, "feat/a", "aaa111"), (upper, "feat/b", "bbb222")] {
+        w.host.update(url, |p| {
+            p.head = head.into();
+            p.head_sha = sha.into();
+        });
+    }
+    w.driver.turn("sess-1");
+    w.driver.open_pr("sess-1", lower);
+    w.driver.open_pr("sess-1", upper);
+    r.pass().await.unwrap();
+    w.driver.idle("sess-1");
+    r.pass().await.unwrap();
+    r.pass().await.unwrap();
+
+    let review = w.driver.created().pop().unwrap();
+    assert_eq!(review.agent_id, "ag_factory-reviewer");
+    assert!(
+        review
+            .branch
+            .as_deref()
+            .is_some_and(|b| b.starts_with("factory/review-")),
+        "{review:?}"
+    );
+    assert_eq!(review.base_branch.as_deref(), Some("bbb222^{commit}"));
+    assert!(
+        review
+            .prompt
+            .contains(&format!("at the head of {upper} (`bbb222`)")),
+        "{}",
+        review.prompt
+    );
+    let run = run_of(f, &root, &t).await;
+    let spec = session_of(&run, 1).spec.into_option().unwrap();
+    assert!(spec.scratch_branch);
+    assert_eq!(spec.base_ref, "bbb222^{commit}");
+}
+
+/// Without a code host, a worktree is cut from `origin/<base>`: Omnigent
+/// fetches it only when the host has none (#398).
+#[tokio::test]
+async fn without_a_code_host_a_worktree_is_cut_from_the_remote_branch() {
+    let w = World::new().await;
+    let f = &w.factory;
+    let root = plan(f).await;
+    add_task(f, &root, "Build it", REPO).await;
+    execute(f, &root).await;
+    w.reconciler_without_code_host("r1").pass().await.unwrap();
+    let req = &w.driver.created()[0];
+    assert_eq!(req.base_branch.as_deref(), Some("origin/main"));
 }

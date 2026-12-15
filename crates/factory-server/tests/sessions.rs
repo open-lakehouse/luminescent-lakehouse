@@ -89,9 +89,9 @@ async fn sub_agents_are_recorded_as_the_session_is_followed() {
 
 /// The reviewer is stopped at its verdict and the implementer when the run
 /// awaits its merge; the merge completes the run, which ends every session,
-/// each step's sub-agents before the step's own. The implementer's, in its
-/// worktree, is deleted with the worktree and branch; the reviewer's, in the
-/// checkout, is archived.
+/// each step's sub-agents before the step's own. Each works in a worktree
+/// of its own, deleted with the session and its branch: the implementer's
+/// once its PR merged, the reviewer's scratch one in any case.
 #[tokio::test]
 async fn sessions_stop_when_nothing_waits_and_are_archived_when_the_run_ends() {
     let w = World::new().await;
@@ -135,23 +135,23 @@ async fn sessions_stop_when_nothing_waits_and_are_archived_when_the_run_ends() {
         [
             format!("delete {explore}"),
             "delete sess-1 with its branch".into(),
-            format!("archive {checker}"),
-            "archive sess-2".into(),
+            format!("delete {checker}"),
+            "delete sess-2 with its branch".into(),
         ]
     );
     let (implement, review) = (session_of(&run, 0), session_of(&run, 1));
     assert!(implement.archived && review.archived);
-    assert!(implement.children[0].deleted && review.children[0].archived);
-    assert_eq!(
-        implement.cleanup.as_known(),
-        Some(wg::SessionCleanup::SESSION_CLEANUP_DELETED)
-    );
-    assert_eq!(
-        review.cleanup.as_known(),
-        Some(wg::SessionCleanup::SESSION_CLEANUP_ARCHIVED)
-    );
-    let worktree = w.driver.worktree("sess-1").unwrap();
-    assert!(!worktree.present && !worktree.branch_present);
+    assert!(implement.children[0].deleted && review.children[0].deleted);
+    for s in [&implement, &review] {
+        assert_eq!(
+            s.cleanup.as_known(),
+            Some(wg::SessionCleanup::SESSION_CLEANUP_DELETED)
+        );
+    }
+    for id in ["sess-1", "sess-2"] {
+        let worktree = w.driver.worktree(id).unwrap();
+        assert!(!worktree.present && !worktree.branch_present, "{id}");
+    }
     // A gone child stays recorded.
     assert_eq!(implement.children.len(), 1);
     r.pass().await.unwrap();
@@ -673,7 +673,8 @@ async fn cleanup_waits_for_an_offline_host() {
 }
 
 /// A managed sandbox's session has no worktree on a host: its run's end
-/// archives it, merged or not, and its prompt says nothing about one.
+/// archives it, merged or not, and its prompt says nothing about one. (The
+/// reviewer's `decide` places it on the host.)
 #[tokio::test]
 async fn a_managed_sessions_run_end_archives_it() {
     let yaml = EXAMPLE.replace("  environment: local\n", "  environment: sandbox\n");
@@ -698,7 +699,8 @@ async fn a_managed_sessions_run_end_archives_it() {
         run.state.as_known(),
         Some(wg::RunState::RUN_STATE_COMPLETED)
     );
-    assert!(!lifecycle(&w).iter().any(|c| c.starts_with("delete")));
+    assert!(!lifecycle(&w).iter().any(|c| c.starts_with("delete sess-1")));
+    assert!(lifecycle(&w).contains(&"archive sess-1".to_owned()));
     assert_eq!(
         session_of(&run, 0).cleanup.as_known(),
         Some(wg::SessionCleanup::SESSION_CLEANUP_ARCHIVED)

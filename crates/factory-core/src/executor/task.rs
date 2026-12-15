@@ -575,6 +575,22 @@ pub fn worktree_note(branch: &str, base: &str) -> String {
     )
 }
 
+/// What a review session in a worktree of its own (a connected host's) is
+/// told about it, after its prompt: where the worktree is (`at`: the head of
+/// a PR, or what else it was cut from), and to look at other heads by
+/// resetting its scratch branch rather than switching, so the repository's
+/// checkout and every other branch stay as they are.
+pub fn review_worktree_note(branch: &str, at: &str) -> String {
+    format!(
+        "\n## Workspace\n\nThis session works in a git worktree of its own, at {at}, on the \
+         branch `{branch}`, which exists only for this review and is deleted when the run ends. \
+         Review there, and leave the repository's checkout alone. Don't create or switch \
+         branches, and don't run `gh pr checkout`: to look at a PR's head, fetch it and reset \
+         this branch to it (`git fetch origin pull/<number>/head`, then \
+         `git reset --hard FETCH_HEAD`).\n"
+    )
+}
+
 fn implement_prompt(cx: &ExecContext<'_>, task: &wg::Task) -> String {
     let mut out = task_prompt(cx, task);
     out += "\n## Delivery\n\n";

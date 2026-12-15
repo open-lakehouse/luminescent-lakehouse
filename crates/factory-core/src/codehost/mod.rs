@@ -1,7 +1,8 @@
 //! The code host: where PRs live. The reconciler polls it for the PRs of a
 //! live run (state, draft, review decision, checks, merged), and
 //! [`crate::artifact::merge_prs`] folds what it says into the run. There are
-//! no webhooks yet, so polling is the whole interface.
+//! no webhooks yet, so polling is the whole interface. It also reads a
+//! branch's head, which a new worktree on a connected host is cut from.
 //!
 //! [`github::GitHub`] (feature `github`) is the GitHub adapter;
 //! [`FakeCodeHost`] (feature `testing`) is for tests.
@@ -44,6 +45,9 @@ pub trait CodeHost: Send + Sync + 'static {
     /// Whether `url` is a PR on this host.
     fn handles(&self, url: &str) -> bool;
     async fn pull_request(&self, url: &str) -> Result<PrStatus>;
+    /// The head commit of `branch` in `repo` (`owner/name`), as the host has
+    /// it now; `None` when it has no such branch.
+    async fn branch_head(&self, repo: &str, branch: &str) -> Result<Option<String>>;
 }
 
 /// A code host in memory, for tests: PRs are what the test sets.
@@ -52,6 +56,8 @@ pub trait CodeHost: Send + Sync + 'static {
 pub struct FakeCodeHost {
     prs: std::sync::Mutex<std::collections::BTreeMap<String, PrStatus>>,
     polls: std::sync::atomic::AtomicUsize,
+    /// Branch heads, by (`owner/name`, branch).
+    branches: std::sync::Mutex<std::collections::BTreeMap<(String, String), String>>,
 }
 
 #[cfg(any(test, feature = "testing"))]
@@ -84,6 +90,14 @@ impl FakeCodeHost {
         self.update(url, |p| p.state = "merged".into());
     }
 
+    /// Set the head of `branch` in `repo` (`owner/name`).
+    pub fn set_branch(&self, repo: &str, branch: &str, sha: &str) {
+        self.branches
+            .lock()
+            .expect("fake code host lock")
+            .insert((repo.into(), branch.into()), sha.into());
+    }
+
     /// How many times a PR was read.
     pub fn polls(&self) -> usize {
         self.polls.load(std::sync::atomic::Ordering::SeqCst)
@@ -105,5 +119,14 @@ impl CodeHost for FakeCodeHost {
             .get(url)
             .cloned()
             .ok_or_else(|| crate::Error::NotFound(format!("pull request {url}")))
+    }
+
+    async fn branch_head(&self, repo: &str, branch: &str) -> Result<Option<String>> {
+        Ok(self
+            .branches
+            .lock()
+            .expect("fake code host lock")
+            .get(&(repo.to_owned(), branch.to_owned()))
+            .cloned())
     }
 }
