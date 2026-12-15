@@ -555,6 +555,12 @@ same ones (`factory_core::executor::report`).
   saw: it goes to review once they move, and stalls like a fix round
   otherwise.
 - Review escalation after K rounds is an attention item, not a failure.
+- On a connected host, the implementing session works in a worktree of its
+  own, and its prompt ends with a note to stay on that worktree's branch and
+  push it under the PR's name (`git push -u origin HEAD:<name>`). The run's end
+  deletes the session with the worktree and branch once every PR is merged or
+  closed, and keeps them until then
+  ([operating.md](operating.md#worktrees-and-branches-on-a-connected-host)).
 - For a PR group, the run waits until every member is merged. For a gh stack
   (an extension's task hook), the lower layers merge first, as `gh stack`
   does.

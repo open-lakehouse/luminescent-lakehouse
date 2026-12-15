@@ -13,7 +13,7 @@ use common::*;
 
 const PR: &str = "https://github.com/open-lakehouse/luminescent-lakehouse/pull/7";
 
-/// The driver's stops, archives and interrupts, in order.
+/// The driver's stops, archives, deletes and interrupts, in order.
 fn lifecycle(w: &World) -> Vec<String> {
     w.driver
         .calls()
@@ -21,6 +21,14 @@ fn lifecycle(w: &World) -> Vec<String> {
         .filter_map(|c| match c {
             Call::Stop { session } => Some(format!("stop {session}")),
             Call::Archive { session } => Some(format!("archive {session}")),
+            Call::Delete {
+                session,
+                delete_branch,
+            } => Some(if delete_branch {
+                format!("delete {session} with its branch")
+            } else {
+                format!("delete {session}")
+            }),
             Call::Interrupt { session } => Some(format!("interrupt {session}")),
             Call::Create { session, .. } => Some(format!("create {session}")),
             _ => None,
@@ -80,8 +88,10 @@ async fn sub_agents_are_recorded_as_the_session_is_followed() {
 }
 
 /// The reviewer is stopped at its verdict and the implementer when the run
-/// awaits its merge; the merge completes the run, which archives every
-/// session, each step's sub-agents before the step's own.
+/// awaits its merge; the merge completes the run, which ends every session,
+/// each step's sub-agents before the step's own. The implementer's, in its
+/// worktree, is deleted with the worktree and branch; the reviewer's, in the
+/// checkout, is archived.
 #[tokio::test]
 async fn sessions_stop_when_nothing_waits_and_are_archived_when_the_run_ends() {
     let w = World::new().await;
@@ -123,19 +133,29 @@ async fn sessions_stop_when_nothing_waits_and_are_archived_when_the_run_ends() {
     assert_eq!(
         lifecycle(&w)[4..],
         [
-            format!("archive {explore}"),
-            "archive sess-1".into(),
+            format!("delete {explore}"),
+            "delete sess-1 with its branch".into(),
             format!("archive {checker}"),
             "archive sess-2".into(),
         ]
     );
     let (implement, review) = (session_of(&run, 0), session_of(&run, 1));
     assert!(implement.archived && review.archived);
-    assert!(implement.children[0].archived && review.children[0].archived);
-    // An archived child left the list, and stays recorded.
+    assert!(implement.children[0].deleted && review.children[0].archived);
+    assert_eq!(
+        implement.cleanup.as_known(),
+        Some(wg::SessionCleanup::SESSION_CLEANUP_DELETED)
+    );
+    assert_eq!(
+        review.cleanup.as_known(),
+        Some(wg::SessionCleanup::SESSION_CLEANUP_ARCHIVED)
+    );
+    let worktree = w.driver.worktree("sess-1").unwrap();
+    assert!(!worktree.present && !worktree.branch_present);
+    // A gone child stays recorded.
     assert_eq!(implement.children.len(), 1);
     r.pass().await.unwrap();
-    assert_eq!(lifecycle(&w).len(), 8, "archived once");
+    assert_eq!(lifecycle(&w).len(), 8, "cleaned up once");
 }
 
 /// Changes requested: the reviewer is stopped, and the fix round's message
@@ -511,4 +531,176 @@ async fn the_sweep_archives_and_is_idempotent() {
     );
     again.pass().await.unwrap();
     assert_eq!(lifecycle(&w).len(), 3);
+}
+
+/// A canceled run with an open PR keeps its implementer's worktree and
+/// branch: the branch may hold commits the PR doesn't have yet.
+#[tokio::test]
+async fn a_canceled_run_with_an_open_pr_keeps_its_branch() {
+    let w = World::new().await;
+    let f = &w.factory;
+    let (root, t, r) = started(&w).await;
+    w.driver.open_pr("sess-1", PR);
+    r.pass().await.unwrap();
+    let mut run = run_of(f, &root, &t).await;
+    run.state = wg::RunState::RUN_STATE_CANCELED.into();
+    f.put_run(&run, &who()).await.unwrap();
+    r.pass().await.unwrap();
+    assert_eq!(
+        lifecycle(&w)[1..],
+        ["interrupt sess-1".to_owned(), "archive sess-1".into()]
+    );
+    let s = session_of(&run_of(f, &root, &t).await, 0);
+    assert_eq!(
+        s.cleanup.as_known(),
+        Some(wg::SessionCleanup::SESSION_CLEANUP_KEPT)
+    );
+    let worktree = w.driver.worktree("sess-1").unwrap();
+    assert!(worktree.present && worktree.branch_present);
+    r.pass().await.unwrap();
+    assert_eq!(
+        lifecycle(&w).len(),
+        3,
+        "nothing more while the node isn't done"
+    );
+}
+
+/// A retried attempt's worktree and branch are kept, and go once a later
+/// attempt of the node merges: its PRs are merged then.
+#[tokio::test]
+async fn a_kept_branch_goes_once_the_node_completes() {
+    let w = World::new().await;
+    let f = &w.factory;
+    let (root, t, r) = started(&w).await;
+    // Idle without a PR: the attempt stalls and is retried.
+    w.driver.idle("sess-1");
+    r.pass().await.unwrap();
+    r.pass().await.unwrap();
+    let first = f
+        .runs(&root)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|x| x.attempt == 1)
+        .unwrap();
+    assert_eq!(
+        session_of(&first, 0).cleanup.as_known(),
+        Some(wg::SessionCleanup::SESSION_CLEANUP_KEPT)
+    );
+    assert!(w.driver.worktree("sess-1").unwrap().present);
+
+    // The second attempt (sess-2) opens its PR, passes review, and merges.
+    w.driver.turn("sess-2");
+    w.driver.open_pr("sess-2", PR);
+    w.driver.idle("sess-2");
+    r.pass().await.unwrap();
+    let run = run_of(f, &root, &t).await;
+    assert_eq!(run.attempt, 2);
+    verdict(f, &t, &run.r#ref, 1, true).await;
+    r.pass().await.unwrap();
+    w.host.merge(PR);
+    r.pass().await.unwrap();
+    assert_eq!(
+        run_of(f, &root, &t).await.state.as_known(),
+        Some(wg::RunState::RUN_STATE_COMPLETED)
+    );
+    assert!(!w.driver.worktree("sess-2").unwrap().present);
+    // The next pass deletes the first attempt's too.
+    r.pass().await.unwrap();
+    let first = f.run(&root, &first.r#ref).await.unwrap();
+    assert_eq!(
+        session_of(&first, 0).cleanup.as_known(),
+        Some(wg::SessionCleanup::SESSION_CLEANUP_DELETED)
+    );
+    let worktree = w.driver.worktree("sess-1").unwrap();
+    assert!(!worktree.present && !worktree.branch_present);
+    let deletes = lifecycle(&w)
+        .into_iter()
+        .filter(|c| c.starts_with("delete"))
+        .count();
+    r.pass().await.unwrap();
+    assert_eq!(
+        lifecycle(&w)
+            .into_iter()
+            .filter(|c| c.starts_with("delete"))
+            .count(),
+        deletes,
+        "deleted once"
+    );
+}
+
+/// A session whose host is offline when its run ends waits for the host:
+/// Omnigent can't remove a worktree on a host it can't reach.
+#[tokio::test]
+async fn cleanup_waits_for_an_offline_host() {
+    let w = World::new().await;
+    let f = &w.factory;
+    let (root, t, r) = started(&w).await;
+    to_review(&w, &r).await;
+    let run = run_of(f, &root, &t).await;
+    verdict(f, &t, &run.r#ref, 1, true).await;
+    r.pass().await.unwrap();
+    w.driver.host_offline("host-local");
+    w.host.merge(PR);
+    r.pass().await.unwrap();
+    let run = run_of(f, &root, &t).await;
+    assert_eq!(
+        run.state.as_known(),
+        Some(wg::RunState::RUN_STATE_COMPLETED)
+    );
+    assert_eq!(
+        session_of(&run, 0).cleanup.as_known(),
+        Some(wg::SessionCleanup::SESSION_CLEANUP_PENDING)
+    );
+    assert!(w.driver.worktree("sess-1").unwrap().present);
+    assert!(
+        !lifecycle(&w).iter().any(|c| c.starts_with("delete")),
+        "{:?}",
+        lifecycle(&w)
+    );
+
+    // A restarted reconciler finds the pending cleanup in the record.
+    w.driver.host_online("host-local");
+    let r2 = w.reconciler("r2");
+    r2.pass().await.unwrap();
+    let run = run_of(f, &root, &t).await;
+    assert_eq!(
+        session_of(&run, 0).cleanup.as_known(),
+        Some(wg::SessionCleanup::SESSION_CLEANUP_DELETED)
+    );
+    let worktree = w.driver.worktree("sess-1").unwrap();
+    assert!(!worktree.present && !worktree.branch_present);
+}
+
+/// A managed sandbox's session has no worktree on a host: its run's end
+/// archives it, merged or not, and its prompt says nothing about one.
+#[tokio::test]
+async fn a_managed_sessions_run_end_archives_it() {
+    let yaml = EXAMPLE.replace("  environment: local\n", "  environment: sandbox\n");
+    assert_ne!(yaml, EXAMPLE);
+    let w = World::with_registry(&yaml).await;
+    let f = &w.factory;
+    let (root, t, r) = started(&w).await;
+    let req = &w.driver.created()[0];
+    assert!(matches!(
+        req.target,
+        factory_core::driver::Target::Managed { .. }
+    ));
+    assert!(!req.prompt.contains("## Workspace"), "{}", req.prompt);
+    to_review(&w, &r).await;
+    let run = run_of(f, &root, &t).await;
+    verdict(f, &t, &run.r#ref, 1, true).await;
+    r.pass().await.unwrap();
+    w.host.merge(PR);
+    r.pass().await.unwrap();
+    let run = run_of(f, &root, &t).await;
+    assert_eq!(
+        run.state.as_known(),
+        Some(wg::RunState::RUN_STATE_COMPLETED)
+    );
+    assert!(!lifecycle(&w).iter().any(|c| c.starts_with("delete")));
+    assert_eq!(
+        session_of(&run, 0).cleanup.as_known(),
+        Some(wg::SessionCleanup::SESSION_CLEANUP_ARCHIVED)
+    );
 }

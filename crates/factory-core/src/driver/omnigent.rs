@@ -776,6 +776,14 @@ impl OmnigentDriver for OmnigentAdapter {
             .map(drop)
     }
 
+    async fn delete(&self, session: &str, delete_branch: bool) -> Result<()> {
+        self.on_session(session, |c| async move {
+            c.delete_session(session, delete_branch).await
+        })
+        .await
+        .map(drop)
+    }
+
     async fn children(&self, session: &str) -> Result<Vec<ChildSession>> {
         let found = self
             .on_session(session, |c| async move { c.child_sessions(session).await })

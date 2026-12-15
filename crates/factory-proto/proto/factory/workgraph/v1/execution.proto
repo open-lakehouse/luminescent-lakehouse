@@ -260,6 +260,29 @@ message OmnigentSession {
   // Whether its last turn was cancelled (an interrupt, a declined ask),
   // which leaves its runner without tools until it's stopped.
   bool last_turn_cancelled = 14;
+  // What the end of its run did with it, and with its worktree and branch
+  // on a connected host.
+  SessionCleanup cleanup = 15;
+}
+
+// What a run's end does with a session (docs/factory/operating.md,
+// "Sessions while a run waits, and after it ends").
+enum SessionCleanup {
+  // Its run is live, or ended before cleanups were recorded.
+  SESSION_CLEANUP_UNSPECIFIED = 0;
+  // Its run ended and the cleanup waits: for its host to come back online,
+  // or to retry a call that failed.
+  SESSION_CLEANUP_PENDING = 1;
+  // Archived. It had no worktree of its own: a managed sandbox's session,
+  // or one that worked in the repo's checkout.
+  SESSION_CLEANUP_ARCHIVED = 2;
+  // Archived with its worktree and branch kept: the run's PRs aren't all
+  // merged or closed, or it has none, so the branch may hold work that
+  // isn't on the remote. Deleted with them once a run of the node
+  // completes. (Omnigent deletes a branch only with its worktree.)
+  SESSION_CLEANUP_KEPT = 3;
+  // Deleted, with its worktree and branch, and its sub-agents' sessions.
+  SESSION_CLEANUP_DELETED = 4;
 }
 
 // A sub-agent's session under a step's session.
@@ -281,6 +304,9 @@ message SubSession {
   // When it was first seen idle after it was last busy: a fix round's idle
   // rule counts from the last of the session tree to go quiet.
   google.protobuf.Timestamp idle_since = 9;
+  // Deleted before its root was: Omnigent keeps a worktree while any other
+  // session, an archived one too, works in it.
+  bool deleted = 10;
 }
 
 // A step waiting on a gate node or on the run's PRs.

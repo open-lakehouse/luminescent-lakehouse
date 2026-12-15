@@ -333,7 +333,14 @@ impl Reconciler {
             .as_ref()
             .map(Execution::choice)
             .unwrap_or_default();
-        for run in self.factory.runs(root).await? {
+        let runs = self.factory.runs(root).await?;
+        // A node with a completed run: its earlier attempts' kept branches go.
+        let completed: HashSet<String> = runs
+            .iter()
+            .filter(|r| r.state.as_known() == Some(wg::RunState::RUN_STATE_COMPLETED))
+            .map(|r| r.node.clone())
+            .collect();
+        for run in runs {
             if runs::is_live(&run) {
                 if let Err(e) = self.drive(root, run.clone(), &choice, pass).await {
                     tracing::warn!(root, run = %run.r#ref, "driving: {e}");
@@ -345,14 +352,16 @@ impl Reconciler {
                 && has_active(&run)
             {
                 self.interrupt_canceled(root, run).await?;
-            } else if self
-                .cleanup
-                .lock()
-                .await
-                .contains(&(root.to_owned(), run.r#ref.clone()))
+            } else if cleanup_due(&run, completed.contains(&run.node))
+                || self
+                    .cleanup
+                    .lock()
+                    .await
+                    .contains(&(root.to_owned(), run.r#ref.clone()))
             {
                 let mut run = run;
-                if self.end_sessions(root, &mut run).await {
+                let node_done = completed.contains(&run.node);
+                if self.end_sessions(root, &mut run, node_done).await {
                     self.factory.put_run(&run, &self.who).await?;
                 }
             }
@@ -667,7 +676,8 @@ impl Reconciler {
             .map(|s| s.cost_usd)
             .sum();
         if runs::is_live(&before) && !runs::is_live(&run) {
-            self.end_sessions(root, &mut run).await;
+            let completed = run.state.as_known() == Some(wg::RunState::RUN_STATE_COMPLETED);
+            self.end_sessions(root, &mut run, completed).await;
         }
         if changed(&before, &run) {
             // What an API call wrote since the lease (a cancel, a retry)
@@ -1758,6 +1768,14 @@ impl Reconciler {
             step: index,
             revision: run.revision.clone(),
         };
+        // A worktree of its own on a connected host: say how to keep it on
+        // its branch, which its run's end deletes with it.
+        let prompt = match (&target, &branch) {
+            (Target::Host { .. }, Some(branch)) => {
+                prompt + &executor::task::worktree_note(branch, &base)
+            }
+            _ => prompt,
+        };
         let request = SessionRequest {
             agent_id: agent.id.clone(),
             title: format!("{} · {step_name}", node.spec.title),
@@ -1882,7 +1900,7 @@ impl Reconciler {
     async fn interrupt_canceled(&self, root: &str, mut run: wg::Run) -> Result<()> {
         self.interrupt_active(&mut run).await;
         runs::finish(&mut run, wg::RunState::RUN_STATE_CANCELED, "");
-        self.end_sessions(root, &mut run).await;
+        self.end_sessions(root, &mut run, false).await;
         self.factory.put_run(&run, &self.who).await
     }
 
@@ -1916,7 +1934,7 @@ impl Reconciler {
         let reason = std::mem::take(&mut run.retry_requested);
         self.interrupt_active(&mut run).await;
         runs::finish(&mut run, wg::RunState::RUN_STATE_FAILED, &reason);
-        self.end_sessions(root, &mut run).await;
+        self.end_sessions(root, &mut run, false).await;
         run.updated_at = Timestamp::now().into();
         self.factory.put_run(&run, &self.who).await?;
         runs::queue_run(
@@ -1933,27 +1951,85 @@ impl Reconciler {
         Ok(())
     }
 
-    /// The run has ended: archive its sessions, each step's sub-agents
-    /// (recorded first, since an archived child leaves the list) before the
-    /// step's own. Updates the payloads; the caller records the run.
-    /// Returns whether anything changed. What fails is tried again next
-    /// pass.
-    async fn end_sessions(&self, root: &str, run: &mut wg::Run) -> bool {
+    /// The run has ended: clean up its sessions ([`cleanup_for`]), each
+    /// step's sub-agents (recorded first, since an archived child leaves the
+    /// list) before the step's own. `node_done` says a run of its node has
+    /// completed, so every PR it had is merged. Updates the payloads; the
+    /// caller records the run. Returns whether anything changed. What can't
+    /// be done yet (an offline host, a failed call) is marked pending and
+    /// tried again on a later pass.
+    async fn end_sessions(&self, root: &str, run: &mut wg::Run, node_done: bool) -> bool {
         let mut changed = false;
         let mut done = true;
         if let Err(e) = self.dismiss_asks(root, run).await {
             tracing::warn!(run = %run.r#ref, "dismissing its asks: {e}");
             done = false;
         }
+        let settled = prs_settled(run);
+        let mut online: Option<HashSet<String>> = None;
         for step in &mut run.steps {
             let Some(mut s) = executor::session_of(step) else {
                 continue;
             };
-            if s.archived || s.session_id.is_empty() {
+            if s.session_id.is_empty() {
+                continue;
+            }
+            let how = cleanup_for(&s, settled || node_done);
+            let finished = match s.cleanup.as_known() {
+                Some(wg::SessionCleanup::SESSION_CLEANUP_DELETED) => true,
+                Some(wg::SessionCleanup::SESSION_CLEANUP_KEPT) => how != Cleanup::Delete,
+                Some(wg::SessionCleanup::SESSION_CLEANUP_ARCHIVED) => true,
+                // From before cleanups were recorded: archived is done.
+                Some(wg::SessionCleanup::SESSION_CLEANUP_UNSPECIFIED) | None => s.archived,
+                Some(wg::SessionCleanup::SESSION_CLEANUP_PENDING) => false,
+            };
+            if finished {
                 continue;
             }
             let before = s.clone();
-            done &= self.archive_session(&mut s).await;
+            let cleaned = match how {
+                Cleanup::Archive => self
+                    .archive_session(&mut s)
+                    .await
+                    .then_some(wg::SessionCleanup::SESSION_CLEANUP_ARCHIVED),
+                Cleanup::Keep => self
+                    .archive_session(&mut s)
+                    .await
+                    .then_some(wg::SessionCleanup::SESSION_CLEANUP_KEPT),
+                Cleanup::Delete => {
+                    if online.is_none() {
+                        online = match self.driver.hosts().await {
+                            Ok(hosts) => Some(
+                                hosts
+                                    .into_iter()
+                                    .filter(|h| h.online)
+                                    .map(|h| h.id)
+                                    .collect(),
+                            ),
+                            Err(e) => {
+                                tracing::warn!("listing hosts: {e}");
+                                Some(HashSet::new())
+                            }
+                        };
+                    }
+                    let host = s.spec.as_option().map(|x| x.host_id.as_str()).unwrap_or("");
+                    if online.as_ref().is_some_and(|o| o.contains(host)) {
+                        self.delete_session(&mut s)
+                            .await
+                            .then_some(wg::SessionCleanup::SESSION_CLEANUP_DELETED)
+                    } else {
+                        tracing::info!(session = %s.session_id, host, "cleanup waits for the host to come back online");
+                        None
+                    }
+                }
+            };
+            match cleaned {
+                Some(state) => s.cleanup = state.into(),
+                None => {
+                    s.cleanup = wg::SessionCleanup::SESSION_CLEANUP_PENDING.into();
+                    done = false;
+                }
+            }
             if s != before {
                 step.payload = payload::pack(&s).into();
                 changed = true;
@@ -1992,6 +2068,47 @@ impl Reconciler {
             }
         }
         done
+    }
+
+    /// Delete `s` with its worktree and branch. Its children go first,
+    /// deepest first: Omnigent keeps a worktree any other session works in,
+    /// an archived one too, and a child works in its root's. Returns whether
+    /// `s` is gone.
+    async fn delete_session(&self, s: &mut wg::OmnigentSession) -> bool {
+        if !self.refresh_children(s).await {
+            return false;
+        }
+        let children: Vec<String> = s
+            .children
+            .iter()
+            .rev()
+            .filter(|c| !c.deleted)
+            .map(|c| c.session_id.clone())
+            .collect();
+        for id in children {
+            match self.driver.delete(&id, false).await {
+                Ok(()) | Err(Error::NotFound(_)) => {
+                    if let Some(c) = s.children.iter_mut().find(|c| c.session_id == id) {
+                        c.deleted = true;
+                        c.archived = true;
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(session = %id, "deleting a sub-agent's session: {e}");
+                    return false;
+                }
+            }
+        }
+        match self.driver.delete(&s.session_id, true).await {
+            Ok(()) | Err(Error::NotFound(_)) => {
+                s.archived = true;
+                true
+            }
+            Err(e) => {
+                tracing::warn!(session = %s.session_id, "deleting the session with its worktree and branch: {e}");
+                false
+            }
+        }
     }
 
     /// Re-read `s`'s children into its payload. False if they can't be
@@ -2846,6 +2963,63 @@ fn has_active(run: &wg::Run) -> bool {
 
 /// The session's unarchived children, deepest first, then the session
 /// itself: (id, status), in the order they're archived.
+/// What a run's end does with one of its sessions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cleanup {
+    /// Archive it: it has no worktree of its own.
+    Archive,
+    /// Archive it and keep its worktree and branch, which may hold work
+    /// that isn't on the remote.
+    Keep,
+    /// Delete it with its worktree and branch.
+    Delete,
+}
+
+/// How `s` is cleaned up: a session in a worktree of its own (a connected
+/// host's, for a branch) is deleted with it once `settled` (every PR the run
+/// had is merged or closed, or a run of the node completed), and kept until
+/// then. Anything else is archived.
+fn cleanup_for(s: &wg::OmnigentSession, settled: bool) -> Cleanup {
+    let Some(spec) = s.spec.as_option() else {
+        return Cleanup::Archive;
+    };
+    if spec.host_type == "managed" || spec.host_id.is_empty() || spec.branch.is_empty() {
+        Cleanup::Archive
+    } else if settled {
+        Cleanup::Delete
+    } else {
+        Cleanup::Keep
+    }
+}
+
+/// Whether the run had PRs and every one is merged or closed: its branches'
+/// commits are on the remote, in the PRs.
+fn prs_settled(run: &wg::Run) -> bool {
+    let mut prs = run.artifacts.iter().filter_map(|a| match &a.artifact {
+        Some(wg::artifact::Artifact::PullRequest(p)) => Some(p),
+        _ => None,
+    });
+    let mut any = false;
+    let all = prs.all(|p| {
+        any = true;
+        p.state == "merged" || p.state == "closed"
+    });
+    any && all
+}
+
+/// Whether an ended run's sessions still need cleaning up: one is pending,
+/// or kept while `node_done` says a run of its node has completed.
+fn cleanup_due(run: &wg::Run, node_done: bool) -> bool {
+    run.steps
+        .iter()
+        .filter_map(executor::session_of)
+        .any(|s| match s.cleanup.as_known() {
+            Some(wg::SessionCleanup::SESSION_CLEANUP_PENDING) => true,
+            Some(wg::SessionCleanup::SESSION_CLEANUP_KEPT) => node_done,
+            _ => false,
+        })
+}
+
 fn unarchived(s: &wg::OmnigentSession) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = s
         .children

@@ -105,6 +105,17 @@ async fn a_task_runs_to_a_merged_pr() {
     assert!(req.branch.as_deref().unwrap().starts_with("factory/"));
     assert_eq!(req.base_branch.as_deref(), Some("main"));
     assert!(req.prompt.contains("Build it") && req.prompt.contains("`feat(x): y`"));
+    // Its worktree's branch is the one its run's end deletes: it stays on it.
+    let branch = req.branch.as_deref().unwrap();
+    assert!(
+        req.prompt.contains("## Workspace")
+            && req
+                .prompt
+                .contains(&format!("on the branch `{branch}`, cut from `main`"))
+            && req.prompt.contains("git push -u origin HEAD:<name>"),
+        "{}",
+        req.prompt
+    );
     let spec = session_of(&run, 0).spec.into_option().unwrap();
     assert_eq!(
         (spec.environment.as_str(), spec.profile.as_str()),

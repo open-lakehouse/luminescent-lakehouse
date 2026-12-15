@@ -152,16 +152,17 @@ Two more rules close the loops the first task left open:
 
 A run's sessions and sandboxes outlive its steps unless the factory ends them.
 The rule: **a session gives up its sandbox when nothing waits on it, and is
-archived when its run ends.**
+archived when its run ends. A session in a worktree of its own is deleted with
+the worktree and its branch once that can't lose work.**
 
 | When | The factory |
 |---|---|
 | a reviewer posts its verdict | stops the reviewer's session (its sub-agents run in its runner, so they stop with it) |
 | the run reaches `awaiting_merge`, and gives its place back | stops the implementing session |
 | a fix round or retry messages a stopped session | nothing more: the message relaunches it on a new sandbox |
-| the run is completed, failed or canceled | interrupts whatever still runs, then archives every step's session and every descendant |
-| `RetryRun` on a live run | the reconciler interrupts and archives the old attempt's sessions, then queues the next attempt. While a sub-agent of the run is busy (a fix in flight), the retry waits for it, for at most `RETRY_DRAIN_GRACE` (10 minutes) from the request (`Run.retry_requested_at`). A busy step session alone doesn't hold it. The next attempt starts with the failed one's open PRs. |
-| the server starts | archives the unarchived sessions of runs that aren't live (an idempotent sweep that cleans up after a crash) |
+| the run is completed, failed or canceled | interrupts whatever still runs, then ends every step's session and every descendant, as [below](#worktrees-and-branches-on-a-connected-host) |
+| `RetryRun` on a live run | the reconciler interrupts and ends the old attempt's sessions (archived, worktrees and branches kept), then queues the next attempt. While a sub-agent of the run is busy (a fix in flight), the retry waits for it, for at most `RETRY_DRAIN_GRACE` (10 minutes) from the request (`Run.retry_requested_at`). A busy step session alone doesn't hold it. The next attempt starts with the failed one's open PRs. |
+| the server starts | with `--session-sweep archive`, archives the unarchived sessions of runs that aren't live (an idempotent sweep that cleans up after a crash). It never deletes a worktree or branch. |
 
 Stopping rather than archiving keeps the session's transcript and its place in
 Omnigent's UI, and its PRs stay linked. `stop_session` ends the runner but
@@ -176,10 +177,39 @@ Each step's session payload gains:
 
 - `children`: id, sub-agent name, status, UI link, stopped and archived, refreshed
   whenever the session is followed;
-- `stopped` and `archived` for the session itself;
+- `stopped` and `archived` for the session itself, and `cleanup`, what its
+  run's end did with it (a child's `deleted`);
 - `factory_interrupt_at`, when the factory last interrupted it.
 
 The run view lists the children under their parent.
+
+### Worktrees and branches on a connected host
+
+On a connected host, a session with a branch works in a worktree Omnigent
+cut for it (`<root>/<repo>-worktrees/<branch>`). Omnigent removes one only
+when the session is deleted with `delete_branch` (`git worktree remove
+--force`, then `git branch -D`), and the delete takes the transcript with it.
+Archiving keeps both. So a run's end treats each session by where it worked
+(`OmnigentSession.cleanup`):
+
+| The session | Its run's end |
+|---|---|
+| on a managed sandbox, or with no branch (it worked in the repo's checkout) | archives it and its sub-agents (`ARCHIVED`) |
+| in its own worktree, every PR of the run merged or closed | deletes its sub-agents, then it with its worktree and branch (`DELETED`) |
+| in its own worktree, a PR still open, or no PR | archives it and keeps the worktree and branch (`KEPT`): the branch may hold commits that aren't on the remote |
+| `KEPT`, once a run of the same node completes | deletes it as above: every PR the node had is merged by then, a failed attempt's carried ones too |
+
+- The sub-agents go first because Omnigent keeps a worktree that any other
+  session works in, an archived one too, and a sub-agent works in its root's.
+- Only the session's own branch is deleted. The implementing prompt says to
+  commit on it and push it under any name (`git push -u origin HEAD:<name>`),
+  without creating or switching branches: Omnigent also keeps a worktree
+  that's on another branch than the session's.
+- A host that's offline can't remove anything, so the cleanup waits for it
+  (`PENDING`), as one whose call failed does. Each pass retries the ended runs
+  with a pending session, after a restart too.
+- Runs that ended before cleanups were recorded keep their sessions as they
+  were.
 
 ## Waiting on the inbox
 
@@ -341,12 +371,12 @@ nothing (#266). Now:
 | `Run` | `offline` (`HostOutage`), while a session's runner is gone and the run waits for it; `pause` (`PauseInfo`); `retry_requested`, the reason `RetryRun` gave for a live run, until the reconciler has ended it and queued the next; `inbox` (`InboxWait`), the open asks and proposals it waits on; `last_error` (`DriveError`), the error driving it keeps failing with |
 | `Condition` types | `Queued`, `Starting`, `WaitingOnInbox`, `HostOffline`; `Running` only once the run works |
 | `AttentionKind` | `INTERVENTION`, with `PauseInfo` as its detail |
-| `OmnigentSession` | `children` (`SubSession`), `stopped`, `archived`, `factory_interrupt_at`; `items_cursor` (on `SubSession` too: how far the history has been read for a person stepping in, so a restart or a resume doesn't read it again) and `last_turn_cancelled` |
+| `OmnigentSession` | `children` (`SubSession`), `stopped`, `archived`, `cleanup` (`SessionCleanup`; a child's `deleted`), `factory_interrupt_at`; `items_cursor` (on `SubSession` too: how far the history has been read for a person stepping in, so a restart or a resume doesn't read it again) and `last_turn_cancelled` |
 | `proposal` detail | `ProposalDetail{text, draft: TaskDraft, added, outcome}` |
 | amendment `approval` detail | `AmendmentDetail{revision, reasons, outcome}`; `outcome` says why accepting couldn't approve |
 | annotations | `ProposalOutcome{attention, accepted, added, comment}` |
 | `factory.v1` | `PauseRun(run, reason)`, `ResumeRun(run)` |
-| `OmnigentDriver` | `AskResolved` events (answered or withdrawn); `resolve_ask` sends content, `stop`, `archive`, `children`, and the human-authored items since a cursor; a snapshot's `host_id` and `host_online` |
+| `OmnigentDriver` | `AskResolved` events (answered or withdrawn); `resolve_ask` sends content, `stop`, `archive`, `delete` (with `delete_branch`), `children`, and the human-authored items since a cursor; a snapshot's `host_id` and `host_online` |
 | workgraph-mcp | `propose` takes `task` |
 
 New enum values are appended, so older readers keep unknown values.
