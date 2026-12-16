@@ -257,15 +257,64 @@ FACTORY_GIT_CREDENTIAL_REFRESH=1 \
   The directory is created when it's missing. Both flags can be on, and then
   both sinks get the same token, for the same `--git-credential-owner`. The
   file isn't removed when the server stops: the token in it works until it
-  expires (an hour at most), and the next start writes a new one. The host
-  reads it with a git credential helper and `GH_TOKEN`:
+  expires (an hour at most), and the next start writes a new one.
+
+  The host reads it through a git and `gh` config of its own, never the
+  operator's, because an Omnigent session doesn't see what the shell that ran
+  `omni host` set up:
+
+  - **An agent's CLI gets only an allowlist of the host's environment.**
+    Omnigent filters it, denying by default. `HOME`, `PATH` and
+    `GH_CONFIG_DIR` pass, and so does `SSH_AUTH_SOCK`, the operator's
+    ssh-agent. `GIT_CONFIG_GLOBAL` and the other `GIT_*` names pass only
+    when the host lists them in `OMNIGENT_RUNNER_ENV_PASSTHROUGH`. Without
+    that, a session's git falls back to the operator's `~/.gitconfig` and
+    its keychain helper, and pushes as them.
+  - **A session's shell starts from the operator's login shell** (a
+    snapshot of `~/.zshrc`), not from `omni host`'s shell. A `gh()` function
+    or a `GH_TOKEN` exported there is gone, and the rc file's `PATH` (say
+    `/opt/homebrew/bin`) comes before any wrapper directory. So `gh` takes
+    the token from its own `hosts.yml`, in a `GH_CONFIG_DIR`.
+  - **`git config --global` would change the operator's own config**, which
+    all their terminals use. The host gets a global config of its own
+    instead.
 
   ```sh
-  FILE=~/.local/state/factory/github-token
-  git config --global credential.https://github.com.helper \
+  FILE=~/.local/state/factory/github-token   # --git-credential-file
+  HOST=~/.local/state/factory/host           # the host's git and gh config
+  BOT='<app-slug>[bot]'                      # the App's bot login
+  mkdir -p "$HOST/gh" && chmod 700 "$HOST" "$HOST/gh"
+
+  # git: credential helpers from this file only (the empty one resets them)
+  git config --file "$HOST/gitconfig" credential.https://github.com.helper ""
+  git config --file "$HOST/gitconfig" --add credential.https://github.com.helper \
     "!f() { test \"\$1\" = get && printf 'username=x-access-token\npassword=%s\n' \"\$(cat $FILE)\"; }; f"
-  gh() { GH_TOKEN="$(cat "$FILE")" command gh "$@"; }
+  git config --file "$HOST/gitconfig" url.https://github.com/.insteadOf git@github.com:
+
+  # gh: its hosts.yml holds the token. Write it again after each renewal
+  # (FILE changes ten minutes before the token expires), e.g. from a loop
+  # that compares the two files' mtimes.
+  (umask 077; printf 'github.com:\n    users:\n        %s:\n            oauth_token: %s\n    git_protocol: https\n    oauth_token: %s\n    user: %s\n' \
+    "$BOT" "$(cat "$FILE")" "$(cat "$FILE")" "$BOT" > "$HOST/gh/hosts.yml")
+
+  env -u SSH_AUTH_SOCK -u GH_TOKEN -u GITHUB_TOKEN \
+    GIT_CONFIG_GLOBAL="$HOST/gitconfig" GIT_CONFIG_NOSYSTEM=1 GH_CONFIG_DIR="$HOST/gh" \
+    OMNIGENT_RUNNER_ENV_PASSTHROUGH=GIT_CONFIG_GLOBAL,GIT_CONFIG_NOSYSTEM \
+    omni host …
   ```
+
+  In a session, `git credential fill` then gives the App's token, and
+  `gh auth status` shows the bot. The App's token can't read `GET /user`
+  (`gh api user` is a 403), so `hosts.yml` names the user itself. The
+  session still runs as the operator, so this makes the App's token the
+  path an agent takes by default. It isn't a boundary
+  ([hosts.md](../../docs/factory/hosts.md#the-factorys-github-credential)).
+  lakehouse-data's `omnigent/factory/scripts/local_host.sh` is a complete
+  host:
+  - the renewal loop;
+  - the bot's commit identity;
+  - an ssh that refuses;
+  - `factory-push` on `PATH`.
 
   It's a file and not a loopback endpoint on this server because `gh` takes
   a token from `GH_TOKEN` (or its `hosts.yml`) either way, so an endpoint
