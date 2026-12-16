@@ -969,6 +969,9 @@ const probeChecks: [string, () => Promise<unknown>][] = [
     async () => {
       if (!window.__LL_SMOKE_UIS__) return "skipped (LUMINESCENT_SMOKE_UIS unset)";
       if (!(await commands.serviceEmbedsSupported())) return "skipped (no embeds on this platform)";
+      // macOS 15 doesn't resolve `<label>.localhost`, so no service UI loads there (#404).
+      if (!(await commands.hostLabelsResolve()))
+        return "skipped (this machine doesn't resolve <label>.localhost: #404)";
       const [instance, module] = SMOKE_PROBE;
       const area = document.createElement("div");
       area.dataset.testid = "smoke-probe-area";

@@ -171,6 +171,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             instances::windowed_uis,
             instances::open_service_window,
             instances::service_embeds_supported,
+            instances::host_labels_resolve,
             instances::embed_service_ui,
             instances::service_embed,
             instances::service_window,

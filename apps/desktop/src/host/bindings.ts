@@ -214,6 +214,13 @@ export const commands = {
 	 */
 	serviceEmbedsSupported: () => __TAURI_INVOKE<boolean>("service_embeds_supported"),
 	/**
+	 *  Whether this machine resolves a `<host label>.localhost` name to the loopback
+	 *  address, which every service UI's URL needs. macOS 26 does; macOS 15 doesn't, so
+	 *  there the UIs can't load, in an embed or a window (#404). The smoke run skips its
+	 *  probe embed where it doesn't. Off the main thread: it's a name lookup.
+	 */
+	hostLabelsResolve: () => __TAURI_INVOKE<boolean>("host_labels_resolve"),
+	/**
 	 *  Show one service UI of the instance inside the main window, over `bounds` (the
 	 *  tab's area), or hide it (`None`: the tab closed, or an overlay covers it). The
 	 *  embed is a child webview of the main window: like the UI's own window, a

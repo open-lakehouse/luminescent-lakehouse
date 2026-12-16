@@ -526,7 +526,9 @@ MLflow), which the host embeds (`smoke_embed_probe`, the same code path as
 (`service_embed`'s `loaded`) and its script run (it asks smoke-echo's
 `/probe-seen`), so a blank embed fails. A release bundle without its App
 Transport Security exception (below) fails it. The macOS CI job runs it on the
-bundle it builds.
+bundle it builds. Where `<label>.localhost` doesn't resolve (macOS 15, so
+GitHub's `macos-15` runner) it reports skipped instead: the page can't load
+there at all (#404).
 
 `LUMINESCENT_SMOKE_DOCKER=1 just desktop-smoke` also runs `local/dev` on Docker
 through its tab's header, in two launches of the app on one throwaway state:
@@ -714,7 +716,9 @@ window of its own:
 `http://local-dev-r1.localhost:9080/mlflow/` (the label is trestle's
 `<workspace>-<env>-r<revision>`). Cookies ignore ports, so the label is what
 keeps two instances' sessions apart. Envoy's shared listener routes on the path
-for any host, and `*.localhost` resolves to the loopback address. On macOS, App
+for any host, and `*.localhost` resolves to the loopback address: on Linux and
+macOS 26, but not macOS 15, where the name doesn't resolve and the UIs stay blank
+(#404; `host_labels_resolve` tells). On macOS, App
 Transport Security lets plain http reach `localhost` but not `<label>.localhost`
 (a qualified name; `NSAllowsLocalNetworking` doesn't cover it either), so the
 bundle's `src-tauri/Info.plist` (merged by Tauri) excepts `localhost` and its
