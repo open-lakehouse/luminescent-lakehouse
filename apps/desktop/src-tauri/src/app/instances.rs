@@ -425,6 +425,30 @@ pub fn service_embeds_supported() -> bool {
 
 const EMBEDS_SUPPORTED: bool = !cfg!(target_os = "linux");
 
+/// The host name [`host_labels_resolve`] looks up: a `<host label>.localhost` like the
+/// service UIs' (`http://<host label>.localhost:<gateway port>/`), of no instance.
+const LABEL_CHECK_HOST: &str = "luminescent-label-check.localhost";
+
+/// Whether this machine resolves a `<host label>.localhost` name to the loopback
+/// address, which every service UI's URL needs. macOS 26 does; macOS 15 doesn't, so
+/// there the UIs can't load, in an embed or a window (#404). The smoke run skips its
+/// probe embed where it doesn't. Off the main thread: it's a name lookup.
+#[tauri::command]
+#[specta::specta]
+pub async fn host_labels_resolve() -> bool {
+    tauri::async_runtime::spawn_blocking(|| resolves_to_loopback(LABEL_CHECK_HOST))
+        .await
+        .unwrap_or(false)
+}
+
+/// Whether `host` resolves, to a loopback address among others.
+fn resolves_to_loopback(host: &str) -> bool {
+    use std::net::ToSocketAddrs;
+    (host, 0)
+        .to_socket_addrs()
+        .is_ok_and(|mut addrs| addrs.any(|a| a.ip().is_loopback()))
+}
+
 /// Show one service UI of the instance inside the main window, over `bounds` (the
 /// tab's area), or hide it (`None`: the tab closed, or an overlay covers it). The
 /// embed is a child webview of the main window: like the UI's own window, a
@@ -950,6 +974,13 @@ pub async fn stopped(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn localhost_resolves_to_loopback() {
+        assert!(resolves_to_loopback("localhost"));
+        assert!(resolves_to_loopback("127.0.0.1"));
+        assert!(!resolves_to_loopback("luminescent-label-check.invalid"));
+    }
 
     fn bounds(x: i32, y: i32, width: u32, height: u32) -> EmbedBounds {
         EmbedBounds {
