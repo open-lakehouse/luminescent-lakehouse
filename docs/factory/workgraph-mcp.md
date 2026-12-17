@@ -76,7 +76,7 @@ A token maps to a `Grant`:
 | `actor` | Who writes are attributed to (`Provenance.actor`) |
 | `role` | A label for provenance and logs. The server never branches on it |
 | `root` | The plan the session works on. Tools default to it, and refuse to read or write another plan |
-| `run` | The session's run: recorded as `Provenance.run_ref` on every write, and `report_change`'s target |
+| `run` | The session's run: recorded as `Provenance.run_ref` on every write, and the run that `report_change` and `propose` act for. A session bound to a run can't name another |
 | `node` | The item the session works on, for the amendment-scope check (below) |
 | `policy` | The tools it may use (below) |
 | `apps` | The right to MCP Apps: app-only tools and `ui://` views ([below](#mcp-apps-and-the-side-channel)). Only an MCP Apps host acting for a person gets it, never an agent |
@@ -438,8 +438,8 @@ the reads and the plan's writes put markdown in their text
 | `update_item` | | `ref`, `title?`, `body?`, `payload?`, `labels?`, `etag?` | `UpdateNode`: reads the item and changes only the fields given. A `payload` replaces the payload whole (its `@type` filled in from the item's kind, which can't change), and `labels` the labels. With `etag` (`metadata.etag`, from `item_read`), a stale read is refused. Returns the updated item as `item_read` does |
 | `add_edge` | | `kind`, `from`, `to` | `AddEdge` |
 | `annotate` | | `node`, `kind`, `payload?` | `Annotate`, with `kind` `Learning`, `ReconcileNote`, `DecisionOutcome`, `ReviewVerdict` (a reviewer's verdict, which `task.v1` waits on), or a type URL |
-| `propose` | | `node`, `summary`, `changes?`, `draft?` | Raises a `proposal` attention item on the item, its detail a `ProposalDetail` (the text, and the `draft`: `{title, repo?, body?, base_branch?}`), and returns `status: "proposed"`. Proposing changes nothing in the plan. Accepting a proposal with a draft adds the task, under the item's parent and after the item ([operating.md](operating.md#accepted-proposals)) |
-| `report_change` | | `run?`, `group?`, `prs[]`, `releases[]?` | `ReportArtifact`: the PRs as one group in landing order (`position` 1..n, `of` n, named `group` or after the run), merged by URL with what's already on the run. A session bound to a run reports only for that run |
+| `propose` | | `node`, `summary`, `run?`, `changes?`, `draft?` | Raises a `proposal` attention item on the item, for `run` (by default the session's; it records the run's latest step, and the run must be in the item's plan), its detail a `ProposalDetail` (the text, and the `draft`: `{title, repo?, body?, base_branch?}`), and returns `status: "proposed"`. Proposing changes nothing in the plan. Accepting a proposal with a draft adds the task, under the item's parent and after the item ([operating.md](operating.md#accepted-proposals)) |
+| `report_change` | | `run?`, `group?`, `prs[]`, `releases[]?` | `ReportArtifact`: the PRs as one group in landing order (`position` 1..n, `of` n, named `group` or after the run), merged by URL with what's already on the run, without replacing what the reconciler records meanwhile. A session bound to a run reports only for that run |
 | `list_repos` | yes | | The registry's repositories |
 | `list_profiles` | yes | | The registry's session profiles |
 | `submit` | | `root?`, `note?` | `SubmitPlan`: hands the plan in at its current revision, returning it with `status: "awaiting_approval"` and its approval item. The note goes on the plan as a `ReconcileNote`. An executing plan has nothing to submit: its changes are amendments |

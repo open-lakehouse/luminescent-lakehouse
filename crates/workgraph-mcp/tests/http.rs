@@ -802,6 +802,83 @@ async fn report_change_records_a_pr_group_in_order() {
     assert_eq!(stored.artifacts.len(), before + 5);
 }
 
+/// A proposal names the run proposing it (#414), so the run waits on the
+/// decision: the run given, or the grant's. A role token's session (no run
+/// in its grant) names it; a run-bound session can't name another; the run
+/// must be in the node's plan; and a plan-level proposal has none.
+#[tokio::test]
+async fn a_proposal_names_its_run() {
+    let served = serve().await;
+    let run = &served.run;
+    let last_step = run.steps.last().map_or(0, |s| s.index);
+
+    // A role token's session, as the local factory's: it names its run.
+    let role = Grant::new("factory-executor", ToolPolicy::all()).root(served.root.clone());
+    let client = connect(&served, &served.tokens.mint(role), false).await;
+    let named = call(
+        &client,
+        "propose",
+        json!({ "node": run.node, "run": run.r#ref, "summary": "Push it as is?" }),
+    )
+    .await;
+    let raised = raised_by(&served, &named).await;
+    assert_eq!(
+        (raised.run.as_str(), raised.step),
+        (run.r#ref.as_str(), last_step)
+    );
+    // Without one: a plan-level proposal, which holds no run.
+    let plan_level = call(
+        &client,
+        "propose",
+        json!({ "node": served.root, "summary": "Add a docs task." }),
+    )
+    .await;
+    assert_eq!(raised_by(&served, &plan_level).await.run, "");
+    // A run of another plan isn't this node's.
+    let other_root = factory_core::demo::seed(&served.factory).await.unwrap();
+    let other = served.factory.runs(&other_root).await.unwrap().remove(0);
+    let err = call_err(
+        &client,
+        "propose",
+        json!({ "node": run.node, "run": other.r#ref, "summary": "x" }),
+    )
+    .await;
+    assert!(err.contains("isn't in the plan"), "{err}");
+
+    // A run-bound session: its grant's run, and no other.
+    let bound = Grant::new("factory-executor", ToolPolicy::all())
+        .root(served.root.clone())
+        .run(run.r#ref.clone());
+    let client = connect(&served, &served.tokens.mint(bound), false).await;
+    let own = call(
+        &client,
+        "propose",
+        json!({ "node": run.node, "summary": "Split it." }),
+    )
+    .await;
+    assert_eq!(raised_by(&served, &own).await.run, run.r#ref);
+    let err = call_err(
+        &client,
+        "propose",
+        json!({ "node": run.node, "run": other.r#ref, "summary": "x" }),
+    )
+    .await;
+    assert!(err.contains("its own run"), "{err}");
+}
+
+/// The attention item a `propose` call raised.
+async fn raised_by(served: &Served, proposed: &Value) -> wg::Attention {
+    let item = proposed["attention"].as_str().unwrap();
+    served
+        .factory
+        .attention(Some(&served.root), true)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|a| a.r#ref == item)
+        .unwrap()
+}
+
 /// update_item merges what it's given onto the item's spec, and returns the
 /// item as item_read does.
 #[tokio::test]
@@ -1899,11 +1976,24 @@ impl Process {
             .unwrap();
         let (bound, listening) = tokio::sync::oneshot::channel();
         runtime.spawn(async move {
-            let socket = tokio::net::TcpSocket::new_v4().unwrap();
-            // The old process's port, while its connections linger in TIME_WAIT.
-            socket.set_reuseaddr(true).unwrap();
-            socket.bind(addr).unwrap();
-            let listener = socket.listen(64).unwrap();
+            // The old process's port. Its connections linger in TIME_WAIT
+            // (`SO_REUSEADDR`), and its listener closes only once its
+            // runtime has shut down in the background: until then, try again.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let listener = loop {
+                let socket = tokio::net::TcpSocket::new_v4().unwrap();
+                socket.set_reuseaddr(true).unwrap();
+                match socket.bind(addr).and_then(|()| socket.listen(64)) {
+                    Ok(listener) => break listener,
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::AddrInUse
+                            && std::time::Instant::now() < deadline =>
+                    {
+                        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                    }
+                    Err(e) => panic!("binding {addr}: {e}"),
+                }
+            };
             bound.send(listener.local_addr().unwrap()).unwrap();
             axum::serve(listener, router).await
         });
