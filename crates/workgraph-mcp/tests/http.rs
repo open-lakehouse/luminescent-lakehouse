@@ -1976,11 +1976,24 @@ impl Process {
             .unwrap();
         let (bound, listening) = tokio::sync::oneshot::channel();
         runtime.spawn(async move {
-            let socket = tokio::net::TcpSocket::new_v4().unwrap();
-            // The old process's port, while its connections linger in TIME_WAIT.
-            socket.set_reuseaddr(true).unwrap();
-            socket.bind(addr).unwrap();
-            let listener = socket.listen(64).unwrap();
+            // The old process's port. Its connections linger in TIME_WAIT
+            // (`SO_REUSEADDR`), and its listener closes only once its
+            // runtime has shut down in the background: until then, try again.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let listener = loop {
+                let socket = tokio::net::TcpSocket::new_v4().unwrap();
+                socket.set_reuseaddr(true).unwrap();
+                match socket.bind(addr).and_then(|()| socket.listen(64)) {
+                    Ok(listener) => break listener,
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::AddrInUse
+                            && std::time::Instant::now() < deadline =>
+                    {
+                        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                    }
+                    Err(e) => panic!("binding {addr}: {e}"),
+                }
+            };
             bound.send(listener.local_addr().unwrap()).unwrap();
             axum::serve(listener, router).await
         });
