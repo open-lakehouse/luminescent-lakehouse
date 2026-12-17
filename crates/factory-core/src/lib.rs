@@ -54,6 +54,8 @@ pub mod placement;
 pub mod proposal;
 pub mod registry;
 pub mod repo;
+#[cfg(feature = "postgres")]
+pub mod resilient;
 pub mod schema;
 pub mod token;
 pub mod tool;

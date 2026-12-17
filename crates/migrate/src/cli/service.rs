@@ -131,11 +131,23 @@ async fn workgraph() -> anyhow::Result<()> {
 
 /// factory-server's Postgres store, at `FACTORY_DB` in the server's forms (a
 /// `postgres://` URL, or `postgres` for the PG* variables), or `DATABASE_URL`.
+/// It waits `FACTORY_DB_MIGRATE_TIMEOUT` seconds (factory-server's
+/// `--db-migrate-timeout`; 120 by default) for the connection.
 async fn factory() -> anyhow::Result<()> {
     let db = std::env::var("FACTORY_DB")
         .ok()
         .filter(|d| !d.is_empty())
         .or_else(|| std::env::var("DATABASE_URL").ok())
         .context("set FACTORY_DB (a postgres:// URL, or `postgres` for the PG* variables)")?;
-    crate::migrate_factory(&db).await
+    let mut config = factory_core::pg::PoolConfig::default();
+    if let Some(secs) = std::env::var("FACTORY_DB_MIGRATE_TIMEOUT")
+        .ok()
+        .filter(|s| !s.is_empty())
+    {
+        let secs: u64 = secs
+            .parse()
+            .with_context(|| format!("FACTORY_DB_MIGRATE_TIMEOUT is seconds, not {secs:?}"))?;
+        config.migrate_acquire_timeout = std::time::Duration::from_secs(secs.max(1));
+    }
+    crate::migrate_factory_with(&db, &config).await
 }

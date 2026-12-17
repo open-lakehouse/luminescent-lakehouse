@@ -129,6 +129,39 @@ SQLite and memory stores only show this server's writes.
 [execution.md](../../docs/factory/execution.md#watching-across-processes)
 covers the design.
 
+### Flaky networks
+
+Some network paths to the database (a NAT, a VPN, a laptop's Wi-Fi) drop
+idle TCP connections without telling either end. A Neon compute can also be
+suspended when the server first connects. These settings bound how long a
+Postgres store waits for either:
+
+| Flag | Variable | Default | What it bounds |
+|---|---|---|---|
+| `--db-acquire-timeout` | `FACTORY_DB_ACQUIRE_TIMEOUT` | 10 s | Getting a connection from the pool, opening one included. |
+| `--db-idle-timeout` | `FACTORY_DB_IDLE_TIMEOUT` | 60 s | How long a connection may sit idle before the pool closes it. |
+| `--db-call-timeout` | `FACTORY_DB_CALL_TIMEOUT` | 30 s | One store call. |
+| `--db-migrate-timeout` | `FACTORY_DB_MIGRATE_TIMEOUT` | 120 s | `--migrate`'s connection, and the pool opened right after it, while a compute starts. `luminescent-migrate factory` reads the variable too. |
+
+The connections don't use TCP keepalive: sqlx doesn't set it on its sockets,
+and through Neon's proxy, Postgres's `tcp_keepalives_*` settings only cover
+the proxy's connection to the compute. So the server notices a dropped
+connection the next time it uses it:
+
+- The idle timeout closes connections before the path's idle cutoff. Keep it
+  below that cutoff; most NATs allow a few minutes.
+- The pool pings a connection before handing it out, and replaces one that
+  doesn't answer.
+- A store call that fails on its connection (a reset, a broken pipe, a pool
+  timeout, or the call timeout) is retried once, on another connection. The
+  request or reconciler pass fails only if the retry fails too.
+
+Retrying a write is safe. An update carries the version it read, so one that
+committed but whose reply was lost comes back as a conflict, and a run's
+write rebases on it. A create carries its name and id, so a second one comes
+back as `already exists`. In a transaction, only its start is retried; a
+transaction that runs past the call timeout is rolled back.
+
 ## Running as a Databricks App
 
 The server runs as a Databricks App against hosted Omnigent, with its store

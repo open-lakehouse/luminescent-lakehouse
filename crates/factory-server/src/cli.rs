@@ -18,7 +18,9 @@ use std::time::Duration;
 use factory_core::codehost::github::GitHubApp;
 use factory_core::databricks::{self, DatabricksOAuth};
 use factory_core::feed::{self, ListenConfig};
-use factory_core::pg::{self, Credentials, LakebaseCredentials, PgSource, StaticCredentials};
+use factory_core::pg::{
+    self, Credentials, LakebaseCredentials, PgSource, PoolConfig, StaticCredentials,
+};
 use factory_core::token::TokenSource;
 
 use crate::git_credential::{DatabricksGitCredential, GitCredentialRefresher, TokenFile};
@@ -77,6 +79,24 @@ pub struct Args {
         default_value_t = DbCredentials::Static
     )]
     db_credentials: DbCredentials,
+    /// Seconds a Postgres store waits for a connection from its pool,
+    /// opening one included.
+    #[arg(long, env = "FACTORY_DB_ACQUIRE_TIMEOUT", default_value_t = 10)]
+    db_acquire_timeout: u64,
+    /// Seconds a Postgres connection may sit idle before the pool closes it:
+    /// keep it under the idle cutoff of the network path to the database (a
+    /// NAT or a VPN that drops idle TCP), since sqlx can't send keepalives.
+    #[arg(long, env = "FACTORY_DB_IDLE_TIMEOUT", default_value_t = 60)]
+    db_idle_timeout: u64,
+    /// Seconds one Postgres store call may take before it fails. A call that
+    /// failed on its connection (a reset, a broken pipe, this timeout) is
+    /// retried once, on another.
+    #[arg(long, env = "FACTORY_DB_CALL_TIMEOUT", default_value_t = 30)]
+    db_call_timeout: u64,
+    /// Seconds --migrate (and the pool opened right after it) waits for a
+    /// connection: long enough for a suspended compute to start.
+    #[arg(long, env = "FACTORY_DB_MIGRATE_TIMEOUT", default_value_t = 120)]
+    db_migrate_timeout: u64,
     /// How watchers (WatchGraph, the reconciler) see writes other processes
     /// make to a Postgres store: `notify` (LISTEN on --watch-db), `poll`
     /// (read the change feed every --watch-interval, through --db), or `off`
@@ -469,13 +489,34 @@ pub fn routes(
 /// The store `db` names (`--db`'s forms), on `schema`. A Postgres store is
 /// migrated first with `migrate`, over its own connection, into `db_schema`
 /// when there is one (`--db-schema`), and its schema checked before it's
-/// used; `credentials` supply its password.
+/// used; `credentials` supply its password. With [`PoolConfig`]'s default
+/// timeouts: see [`open_backend_with`].
 pub async fn open_backend(
     db: &str,
     migrate: bool,
     db_schema: Option<&str>,
     schema: &Schema,
     credentials: &dyn Credentials,
+) -> Result<Arc<dyn Backend>, Box<dyn std::error::Error>> {
+    open_backend_with(
+        db,
+        migrate,
+        db_schema,
+        schema,
+        credentials,
+        &PoolConfig::default(),
+    )
+    .await
+}
+
+/// [`open_backend`], with a Postgres store's timeouts from `pool`.
+pub async fn open_backend_with(
+    db: &str,
+    migrate: bool,
+    db_schema: Option<&str>,
+    schema: &Schema,
+    credentials: &dyn Credentials,
+    pool: &PoolConfig,
 ) -> Result<Arc<dyn Backend>, Box<dyn std::error::Error>> {
     if db_schema.is_some() && PgSource::parse(db).is_none() {
         return Err(format!("--db-schema needs a Postgres --db, not {}", describe_db(db)).into());
@@ -496,13 +537,27 @@ pub async fn open_backend(
         )
         .into());
     };
-    if migrate {
-        pg::migrate(&source, credentials, db_schema).await?;
+    let config = if migrate {
+        pg::migrate(&source, credentials, db_schema, pool).await?;
         tracing::info!(db = %source.redacted(), schema = db_schema, "migrations applied");
-    }
-    let pool = pg::connect(&source, credentials).await?;
+        pool.for_migration()
+    } else {
+        *pool
+    };
+    let call_timeout = config.call_timeout;
+    let pool = pg::connect(&source, credentials, &config).await?;
     olai::postgres_check(&pool).await?;
-    Ok(Arc::new(olai::postgres(pool, schema)))
+    Ok(Arc::new(olai::postgres_with(pool, schema, call_timeout)))
+}
+
+/// A Postgres store's timeouts, from the `--db-*-timeout` flags.
+fn pool_config(args: &Args) -> PoolConfig {
+    PoolConfig {
+        acquire_timeout: Duration::from_secs(args.db_acquire_timeout.max(1)),
+        idle_timeout: Duration::from_secs(args.db_idle_timeout.max(1)),
+        call_timeout: Duration::from_secs(args.db_call_timeout.max(1)),
+        migrate_acquire_timeout: Duration::from_secs(args.db_migrate_timeout.max(1)),
+    }
 }
 
 /// `db` for logs and errors: a Postgres URL without its password.
@@ -539,12 +594,13 @@ pub async fn run(
 
     let schema = builder.schema()?;
     let credentials = credentials(args.db_credentials, &args.db)?;
-    let backend = open_backend(
+    let backend = open_backend_with(
         &args.db,
         args.migrate,
         args.db_schema.as_deref(),
         &schema,
         credentials.as_ref(),
+        &pool_config(&args),
     )
     .await?;
     let registry = match &args.registry {

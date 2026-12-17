@@ -766,16 +766,32 @@ pub async fn sqlite(
     Ok(OlaiBackend::new(store, schema))
 }
 
-/// An olai-store backend on Postgres, over `pool`, with a change feed
-/// ([`OlaiBackend::with_change_feed`]). Never migrates: apply
-/// [`postgres_migrator`] once, as a deploy step, and check it at startup
-/// with [`postgres_check`].
+/// The Postgres store under [`postgres`]'s backend: olai-store's, bounded
+/// and retried by [`Resilient`](crate::resilient::Resilient).
 #[cfg(feature = "postgres")]
-pub fn postgres(
+pub type PgBackend = OlaiBackend<crate::resilient::Resilient<olai_store::PgStore<FactoryLabel>>>;
+
+/// An olai-store backend on Postgres, over `pool`, with a change feed
+/// ([`OlaiBackend::with_change_feed`]), each store call bounded by
+/// [`PoolConfig::call_timeout`](crate::pg::PoolConfig::call_timeout)'s
+/// default and retried once on a connection error
+/// ([`Resilient`](crate::resilient::Resilient)); [`postgres_with`] takes
+/// the timeout. Never migrates: apply [`postgres_migrator`] once, as a
+/// deploy step, and check it at startup with [`postgres_check`].
+#[cfg(feature = "postgres")]
+pub fn postgres(pool: sqlx::PgPool, schema: &Schema) -> PgBackend {
+    postgres_with(pool, schema, crate::pg::PoolConfig::default().call_timeout)
+}
+
+/// [`postgres`], with each store call bounded by `call_timeout`.
+#[cfg(feature = "postgres")]
+pub fn postgres_with(
     pool: sqlx::PgPool,
     schema: &Schema,
-) -> OlaiBackend<olai_store::PgStore<FactoryLabel>> {
-    OlaiBackend::new(olai_store::PgStore::connect(pool), schema).with_change_feed()
+    call_timeout: std::time::Duration,
+) -> PgBackend {
+    let store = crate::resilient::Resilient::new(olai_store::PgStore::connect(pool), call_timeout);
+    OlaiBackend::new(store, schema).with_change_feed()
 }
 
 /// The factory's own Postgres migrations, numbered above olai-store's (which
