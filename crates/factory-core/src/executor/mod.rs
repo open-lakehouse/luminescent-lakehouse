@@ -353,8 +353,9 @@ pub fn stall(run: &wg::Run, max_attempts: u32, reason: impl Into<String>) -> Vec
 }
 
 /// Whether an inbox item is one a run's session waits on: an ask, or a
-/// proposal. A proposal names its run (from the proposing session's grant)
-/// but not its step, so it holds every session of the run.
+/// proposal. A proposal names its run (the `run` that `propose` is given,
+/// or the proposing session's grant's), and it holds every session of the
+/// run, whatever step it records.
 pub fn waits_on(item: &wg::Attention) -> bool {
     matches!(
         item.kind.as_known(),

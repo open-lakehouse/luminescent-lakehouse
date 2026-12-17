@@ -612,8 +612,9 @@ fn implement_prompt(cx: &ExecContext<'_>, task: &wg::Task) -> String {
     );
     out += &format!(
         "\nThis task is node {} in plan {}: read it with `item_read`, and \
-         `annotate` it or `propose` there.\n",
-        cx.node.r#ref, cx.graph.root
+         `annotate` it or `propose` there. Give `propose` run {}, so this \
+         session waits on the decision instead of reading as idle.\n",
+        cx.node.r#ref, cx.graph.root, cx.run.r#ref
     );
     out += &continuing(cx);
     out

@@ -221,10 +221,13 @@ new session that had to ask again, and drop the answer when it came (#279).
 So a session waits on the inbox, and doesn't stall as idle (without a PR, or
 without a verdict), while:
 
-- its run has an open `ask` or `proposal`. A proposal names its run (the
-  proposing session's grant) but not its step, so it holds every session of
-  the run, on whichever node it was raised. A sub-agent's proposal counts
-  when its grant carries the run.
+- its run has an open `ask` or `proposal`. A proposal names its run: the
+  `run` that `propose` is given (the implement prompt names it), or the
+  proposing session's grant's. A role token's grant carries no run, as the
+  local factory's tokens don't, so without the argument a proposal held
+  nothing (#414). It also records the run's latest step. It holds every
+  session of the run, on whichever node it was raised. A proposal that names
+  no run (a planner's on the plan) holds none.
 - or one was resolved, and the session hasn't gone idle again since. A
   resolution that starts no turn (accepting without a comment) leaves the
   session idle as before, so the idle clock restarts at the resolution:

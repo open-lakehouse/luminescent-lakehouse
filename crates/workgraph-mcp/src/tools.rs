@@ -242,10 +242,12 @@ fn graph() -> Vec<ToolSpec> {
              shows under `attention` in `item_read`. Proposing changes nothing in the plan. \
              With a `draft`, accepting adds that task (as the person may have edited it) under \
              `node`'s parent, after `node`, and it runs once the plan's amendment rules let it; \
-             without one, accepting adds nothing.",
+             without one, accepting adds nothing. A run's session names its `run`: its session \
+             then waits on the decision instead of reading as idle.",
             object(
                 json!({
                     "node": { "type": "string", "description": "The item the change concerns." },
+                    "run": { "type": "string", "description": "The run proposing it, when a run's session does. Defaults to this session's run." },
                     "summary": { "type": "string", "description": "What to change and why (Markdown)." },
                     "changes": { "description": "The change itself, structured, if it helps (items to add, fields to edit)." },
                     "draft": {
@@ -791,6 +793,21 @@ impl Builtin {
         let root = call.factory.root_of(node).await?;
         Self::root(&call, Some(&root))?;
         let summary = str_arg(args, "summary")?;
+        // The run it holds while it's open: the caller's, named or from its
+        // grant. A plan-level proposal (a planner's, a person's) has none.
+        let (run, step) = match Self::own_run(&call, opt_str(args, "run"))? {
+            Some(run_ref) => {
+                let (run_root, run) = call.factory.find_run(run_ref).await?;
+                if run_root != root {
+                    return Err(Error::invalid(format!(
+                        "run {run_ref} isn't in the plan {node} belongs to"
+                    )));
+                }
+                let step = run.steps.last().map_or(0, |s| s.index);
+                (run.r#ref, step)
+            }
+            None => (String::new(), 0),
+        };
         let revision = call.factory.graph(&root).await?.revision;
         let mut text = summary.to_owned();
         if let Some(changes) = args.get("changes").filter(|c| !c.is_null()) {
@@ -821,7 +838,8 @@ impl Builtin {
                 wg::Attention {
                     kind: wg::AttentionKind::ATTENTION_KIND_PROPOSAL.into(),
                     node: node.into(),
-                    run: call.caller.run.clone().unwrap_or_default(),
+                    run,
+                    step,
                     summary: summary.lines().next().unwrap_or(summary).into(),
                     detail: payload::pack(&wg::ProposalDetail {
                         text,
@@ -848,17 +866,22 @@ impl Builtin {
         )))
     }
 
+    /// The run a call is for: `named`, or the caller's grant's. A session
+    /// bound to a run speaks for that one only.
+    fn own_run<'a>(call: &'a ToolCall<'_>, named: Option<&'a str>) -> Result<Option<&'a str>> {
+        match (named, call.caller.run.as_deref()) {
+            (Some(r), Some(own)) if r != own => Err(Error::precondition(format!(
+                "this session speaks for its own run ({own}), not {r}"
+            ))),
+            (Some(r), _) | (None, Some(r)) => Ok(Some(r)),
+            (None, None) => Ok(None),
+        }
+    }
+
     async fn report_change(call: ToolCall<'_>) -> Result<ToolOutput> {
         let args = &call.arguments;
-        let run = match (opt_str(args, "run"), call.caller.run.as_deref()) {
-            (Some(r), Some(own)) if r != own => {
-                return Err(Error::precondition(format!(
-                    "this session reports for its own run ({own}), not {r}"
-                )));
-            }
-            (Some(r), _) | (None, Some(r)) => r,
-            (None, None) => return Err(Error::invalid("`run` is required")),
-        };
+        let run = Self::own_run(&call, opt_str(args, "run"))?
+            .ok_or_else(|| Error::invalid("`run` is required"))?;
         let (root, _) = call.factory.find_run(run).await?;
         Self::root(&call, Some(&root))?;
         let mut prs: Vec<wg::PullRequest> = Vec::new();

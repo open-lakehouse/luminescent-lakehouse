@@ -1979,3 +1979,97 @@ async fn a_report_during_a_drive_survives_on_sqlite() {
     ))
     .await;
 }
+
+/// workgraph-mcp's `propose`, called by a role token's session (no run in
+/// its grant, as the local factory's), naming its run as its prompt says.
+#[cfg(feature = "mcp")]
+async fn propose_for(f: &Arc<Factory>, root: &str, args: serde_json::Value) -> String {
+    use factory_core::tool::{Caller, Client, ToolCall};
+    let server = workgraph_mcp::WorkgraphMcp::new(f.clone()).unwrap();
+    let tool = server
+        .tools()
+        .iter()
+        .find(|t| t.name == "propose")
+        .expect("propose");
+    let caller = Caller {
+        actor: "factory-executor".into(),
+        root: Some(root.into()),
+        ..Default::default()
+    };
+    let output = tool
+        .handler
+        .call(ToolCall {
+            factory: f,
+            caller: &caller,
+            client: &Client::default(),
+            arguments: args,
+        })
+        .await
+        .unwrap();
+    assert!(!output.is_error, "{}", output.text);
+    output.structured.unwrap()["attention"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+/// #414: an implementer that proposes and goes idle waits on the decision.
+/// The run isn't failed as "idle without a PR" while its proposal is open,
+/// nor for `PR_SYNC_GRACE` after it's decided; then it is.
+#[cfg(feature = "mcp")]
+#[tokio::test]
+async fn a_proposal_from_its_session_holds_the_run() {
+    let w = World::new().await;
+    let f = &w.factory;
+    let root = plan(f).await;
+    let t = add_task(f, &root, "Build it", REPO).await;
+    execute(f, &root).await;
+    let r = w.reconciler("r1");
+    r.pass().await.unwrap();
+    let run = run_of(f, &root, &t).await;
+    assert!(
+        w.driver.created()[0]
+            .prompt
+            .contains(&format!("Give `propose` run {}", run.r#ref))
+    );
+
+    w.driver.turn("sess-1");
+    let item = propose_for(
+        f,
+        &root,
+        serde_json::json!({ "node": t, "run": run.r#ref, "summary": "Push it as is?" }),
+    )
+    .await;
+    w.driver.idle("sess-1");
+    r.pass().await.unwrap();
+    let held = run_of(f, &root, &t).await;
+    assert_eq!(held.attempt, 1);
+    assert_eq!(
+        held.state.as_known(),
+        Some(wg::RunState::RUN_STATE_INPUT_REQUIRED),
+        "{}",
+        held.error
+    );
+    assert!(held.inbox.as_option().is_some());
+
+    // Decided: the session gets a while to act on it.
+    f.resolve_attention(&item, "accept", "", &who())
+        .await
+        .unwrap();
+    r.pass().await.unwrap();
+    assert_eq!(run_of(f, &root, &t).await.attempt, 1);
+    w.at(Utc::now().timestamp() + factory_core::executor::PR_SYNC_GRACE.num_seconds() + 60);
+    r.pass().await.unwrap();
+    let failed = f
+        .runs(&root)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|r| r.attempt == 1)
+        .unwrap();
+    assert_eq!(
+        failed.state.as_known(),
+        Some(wg::RunState::RUN_STATE_FAILED)
+    );
+    assert!(failed.error.contains("without a PR"), "{}", failed.error);
+}
