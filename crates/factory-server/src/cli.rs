@@ -252,6 +252,33 @@ pub struct Args {
     /// Seconds between reconciler passes when nothing happens.
     #[arg(long, env = "FACTORY_TICK", default_value_t = 5)]
     tick: u64,
+    /// Seconds one reconciler pass may take before it's abandoned and the
+    /// next one starts: an await that never returns (a call on a connection
+    /// the network dropped) can't stop the reconciler.
+    #[arg(long, env = "FACTORY_PASS_TIMEOUT", default_value_t = 120)]
+    pass_timeout: u64,
+    /// Seconds one call to Omnigent or the code host may take before it
+    /// fails, like an unreachable server: the run keeps the error and the
+    /// next pass tries again.
+    #[arg(long, env = "FACTORY_HTTP_TIMEOUT", default_value_t = 30)]
+    http_timeout: u64,
+    /// After how many ticks without a finished reconciler pass the watchdog
+    /// logs an error (and, with --watchdog-exit, exits). Must come to more
+    /// than --pass-timeout plus a tick.
+    #[arg(long, env = "FACTORY_WATCHDOG_AFTER", default_value_t = 36)]
+    watchdog_after: u64,
+    /// Exit (status 70) when the watchdog sees the reconciler stalled, for a
+    /// supervisor (launchd, systemd, a container's restart policy) to start
+    /// the server again. Off: it only logs.
+    #[arg(
+        long,
+        env = "FACTORY_WATCHDOG_EXIT",
+        value_parser = clap::builder::BoolishValueParser::new(),
+        default_value_t = false,
+        num_args = 0..=1,
+        default_missing_value = "true"
+    )]
+    watchdog_exit: bool,
     /// At start-up, archive the Omnigent sessions (and their sub-agents')
     /// of runs that have ended: `off`, `log` (one line per session it would
     /// archive) or `archive`. Cleans up after a crash, or after a version
@@ -637,7 +664,9 @@ pub async fn run(
         Some(url) => {
             let token = omnigent_token(&args, oauth.as_ref());
             let reconciler = reconciler(&factory, url, &args, token, app.as_ref())?;
-            reconciler.spawn();
+            let watchdog =
+                crate::reconciler::Watchdog::logging(watchdog_after(&args)?, args.watchdog_exit);
+            reconciler.spawn_watched(watchdog);
             tracing::info!(omnigent = %url, github = %args.github, "reconciler running");
         }
         None => tracing::info!("no --omnigent-url: nothing will be dispatched"),
@@ -688,10 +717,16 @@ fn reconciler(
         driver = driver.with_token(token);
     }
     crate::reconciler::check_registry(factory.registry(), &driver)?;
-    let code_host = code_host(args, github_app)?;
+    let http_timeout = Duration::from_secs(args.http_timeout.max(1));
+    let driver = crate::bounded::BoundedDriver::new(Arc::new(driver), http_timeout);
+    let code_host = code_host(args, github_app)?.map(|host| {
+        Arc::new(crate::bounded::BoundedCodeHost::new(host, http_timeout))
+            as Arc<dyn factory_core::codehost::CodeHost>
+    });
     let tick = std::time::Duration::from_secs(args.tick.max(1));
     let config = crate::reconciler::Config {
         tick,
+        pass_timeout: Duration::from_secs(args.pass_timeout.max(1)),
         lease: tick * 6,
         session_sweep: args.session_sweep,
         ..Default::default()
@@ -702,6 +737,24 @@ fn reconciler(
         code_host,
         config,
     )))
+}
+
+/// How long the watchdog waits for a reconciler pass: `--watchdog-after`
+/// ticks, refused unless that's more than `--pass-timeout` plus a tick (a
+/// pass that times out still finishes within that).
+fn watchdog_after(args: &Args) -> Result<Duration, Box<dyn std::error::Error>> {
+    let tick = args.tick.max(1);
+    let after = args.watchdog_after.saturating_mul(tick);
+    let pass = args.pass_timeout.max(1);
+    if after <= pass + tick {
+        return Err(format!(
+            "--watchdog-after {} ticks is {after}s, which a pass may take (--pass-timeout {pass}s, \
+             plus a {tick}s tick): make it more",
+            args.watchdog_after
+        )
+        .into());
+    }
+    Ok(Duration::from_secs(after))
 }
 
 /// The OAuth client of the service principal the factory calls Omnigent as
@@ -839,6 +892,39 @@ mod tests {
             Some("http://localhost:4330/".to_owned())
         );
         assert!(Args::try_parse_from(["factory-server", "--control-room-url", "nope"]).is_err());
+    }
+
+    #[test]
+    fn the_watchdog_waits_longer_than_a_pass_may_take() {
+        let args = Args::try_parse_from(["factory-server"]).unwrap();
+        assert_eq!(watchdog_after(&args).unwrap(), Duration::from_secs(180));
+        assert!(!args.watchdog_exit);
+        let args = Args::try_parse_from([
+            "factory-server",
+            "--tick",
+            "10",
+            "--pass-timeout",
+            "60",
+            "--watchdog-after",
+            "7",
+        ])
+        .unwrap();
+        let err = watchdog_after(&args).unwrap_err().to_string();
+        assert!(err.contains("--pass-timeout 60s"), "{err}");
+        let args =
+            Args::try_parse_from(["factory-server", "--watchdog-after", "8", "--tick", "10"])
+                .unwrap();
+        assert!(watchdog_after(&args).is_err(), "120s + a tick needs more");
+        let args = Args::try_parse_from(["factory-server", "--watchdog-exit"]).unwrap();
+        assert!(args.watchdog_exit);
+    }
+
+    #[test]
+    fn db_timeouts_default_for_a_flaky_network() {
+        let args = Args::try_parse_from(["factory-server"]).unwrap();
+        assert_eq!(pool_config(&args), PoolConfig::default());
+        let args = Args::try_parse_from(["factory-server", "--db-idle-timeout", "20"]).unwrap();
+        assert_eq!(pool_config(&args).idle_timeout, Duration::from_secs(20));
     }
 
     #[test]

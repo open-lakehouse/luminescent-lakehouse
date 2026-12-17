@@ -402,3 +402,23 @@ command:
   `FACTORY_MCP_APP_TOKENS`): development tokens for `/mcp`
   ([workgraph-mcp.md](../../docs/factory/workgraph-mcp.md)).
 - `--static <dir>`: serves a built control room as well.
+
+## When the network goes away
+
+The reconciler runs a pass every `--tick` seconds (`FACTORY_TICK`, default
+5), and on every change. A laptop that sleeps, or a network that drops a
+connection with a request in flight, could leave a pass waiting for a reply
+that never comes, and with it the whole reconciler: leases not renewed, no
+runs driven, no logs. These settings stop that from happening:
+
+| Flag | Variable | Default | What it does |
+|---|---|---|---|
+| `--http-timeout` | `FACTORY_HTTP_TIMEOUT` | 30 s | Fails a call to Omnigent or the code host that takes longer. The run keeps the error (`last_error`), as when Omnigent is unreachable, and the next pass tries again. A session's event stream is bounded only while it opens. |
+| `--pass-timeout` | `FACTORY_PASS_TIMEOUT` | 120 s | Abandons a pass that takes longer, and starts the next. Run writes are conditional, and sessions are found again by their labels, so the next pass picks up whatever the abandoned one left. |
+| `--watchdog-after` | `FACTORY_WATCHDOG_AFTER` | 36 ticks | Logs an error when no pass has finished for this many ticks, or when the reconciler's loop has ended, and logs again when passes resume. It has to be longer than `--pass-timeout` plus a tick. |
+| `--watchdog-exit` | `FACTORY_WATCHDOG_EXIT` | off | Exits with status 70 after the watchdog's error, for a supervisor (launchd, systemd, a container's restart policy) to start the server again. |
+
+The store's own timeouts ([Flaky networks](#flaky-networks)) bound every
+store call inside a pass, so `--pass-timeout` catches only what they and
+`--http-timeout` don't, and the watchdog only a loop that can't time out
+at all.
