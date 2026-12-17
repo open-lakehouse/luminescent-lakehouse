@@ -584,6 +584,54 @@ where
             .await
     }
 
+    async fn run_versioned(&self, root: &str, run_ref: &str) -> Result<Option<(wg::Run, u64)>> {
+        let id = parse_ref(run_ref)?;
+        let name = ResourceName::new([graph_segment(root)?, id.to_string()]);
+        match self.store.get_by_name(FactoryLabel::Run, &name).await {
+            Ok(obj) => {
+                let run = serde_json::from_value(
+                    obj.properties
+                        .ok_or_else(|| Error::internal("run without properties"))?,
+                )?;
+                Ok(Some((run, obj.version)))
+            }
+            Err(olai_store::Error::NotFound) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    async fn put_run_if(&self, root: &str, run: &wg::Run, expected: Option<u64>) -> Result<u64> {
+        let id = parse_ref(&run.r#ref)?;
+        let name = ResourceName::new([graph_segment(root)?, id.to_string()]);
+        let props = serde_json::to_value(run)?;
+        let stale = || Error::Conflict(format!("run {} changed since it was read", run.r#ref));
+        let written = match expected {
+            None => self
+                .store
+                .create(FactoryLabel::Run, &name, Some(props), None, None)
+                .await
+                .map_err(|e| match e {
+                    olai_store::Error::AlreadyExists => stale(),
+                    e => e.into(),
+                })?,
+            Some(version) => {
+                let obj = match self.store.get_by_name(FactoryLabel::Run, &name).await {
+                    Ok(obj) => obj,
+                    Err(olai_store::Error::NotFound) => return Err(stale()),
+                    Err(e) => return Err(e.into()),
+                };
+                self.store
+                    .update(&obj.id, Some(props), Precondition::Version(version), None)
+                    .await
+                    .map_err(|e| match e {
+                        olai_store::Error::Conflict => stale(),
+                        e => e.into(),
+                    })?
+            }
+        };
+        Ok(written.version)
+    }
+
     async fn put_plan_state(&self, state: &wg::PlanState) -> Result<()> {
         let name = ResourceName::new([graph_segment(&state.root)?]);
         self.put_record(FactoryLabel::PlanState, name, state).await

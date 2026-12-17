@@ -21,6 +21,8 @@ use factory_proto::workgraph::v1 as wg;
 use factory_server::cli::{Watch, Watcher, open_backend, watch};
 use tokio::sync::broadcast;
 
+mod common;
+
 /// A fresh database on the test server, and its URL.
 async fn fresh_db() -> Option<String> {
     let Ok(base) = std::env::var("FACTORY_TEST_DATABASE_URL") else {
@@ -405,4 +407,16 @@ async fn poll_mode_gives_the_same_events() {
     next(&mut rx, &root).await;
     let echo = tokio::time::timeout(Duration::from_millis(500), next(&mut rx, &root)).await;
     assert!(echo.is_err(), "B's own write came back: {echo:?}");
+}
+
+/// #409 on Postgres: a PR reported while a pass polls its session survives
+/// the pass's write.
+#[tokio::test]
+async fn a_report_during_a_drive_survives() {
+    let Some(url) = fresh_db().await else { return };
+    let backend = open_backend(&url, true, None, &common::schema(), &StaticCredentials)
+        .await
+        .unwrap();
+    common::a_report_during_a_drive_survives(common::World::with_backend(backend, common::EXAMPLE))
+        .await;
 }

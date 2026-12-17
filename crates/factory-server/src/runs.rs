@@ -27,6 +27,187 @@ pub fn is_live(run: &wg::Run) -> bool {
     )
 }
 
+/// A run the reconciler changed after slow work (polling its sessions and
+/// the code host) on top of the run as stored now: `before` is the run it
+/// read, `mine` its copy since. What it changed wins; what it didn't comes
+/// from `stored`, so another writer's change in between (a reported PR, a
+/// cancel, a pause, a retry) stands. [`Factory::update_run`] retries it on
+/// a fresher record when another process wrote in between.
+///
+/// - A field the reconciler changed (`mine` differs from `before`) is
+///   `mine`'s; any other is `stored`'s.
+/// - Artifacts merge one by one (a PR by URL, a release by repo, package
+///   and version): the reconciler's changed and new ones over the stored
+///   ones, keeping the later `reported_at` and a stored PR's group.
+/// - A stored cancel ends a run the reconciler kept live, and a stored pause
+///   pauses it: the API's decision stands over the pass's.
+pub fn rebase(stored: &wg::Run, before: &wg::Run, mine: wg::Run) -> wg::Run {
+    macro_rules! pick {
+        ($field:ident) => {
+            if $field != before.$field {
+                $field
+            } else {
+                stored.$field.clone()
+            }
+        };
+    }
+    // No `..`: a new field must say how it merges.
+    let wg::Run {
+        r#ref,
+        node,
+        attempt,
+        state,
+        session_id,
+        lease_expiry,
+        prompt_name,
+        prompt_version,
+        trace_id,
+        created_at,
+        updated_at,
+        executor,
+        stage,
+        revision,
+        steps,
+        artifacts,
+        cost_usd,
+        lease_holder,
+        environment,
+        profile,
+        error,
+        executor_state,
+        waiting,
+        retry_requested,
+        pause,
+        inbox,
+        last_error,
+        offline,
+        retry_requested_at,
+        __buffa_unknown_fields,
+    } = mine;
+    let artifacts = merge_artifacts(&stored.artifacts, &before.artifacts, artifacts);
+    let mut out = wg::Run {
+        r#ref: pick!(r#ref),
+        node: pick!(node),
+        attempt: pick!(attempt),
+        state: pick!(state),
+        session_id: pick!(session_id),
+        lease_expiry: pick!(lease_expiry),
+        prompt_name: pick!(prompt_name),
+        prompt_version: pick!(prompt_version),
+        trace_id: pick!(trace_id),
+        created_at: pick!(created_at),
+        updated_at: later(&updated_at, &stored.updated_at),
+        executor: pick!(executor),
+        stage: pick!(stage),
+        revision: pick!(revision),
+        steps: pick!(steps),
+        artifacts,
+        cost_usd: if cost_usd.to_bits() != before.cost_usd.to_bits() {
+            cost_usd
+        } else {
+            stored.cost_usd
+        },
+        lease_holder: pick!(lease_holder),
+        environment: pick!(environment),
+        profile: pick!(profile),
+        error: pick!(error),
+        executor_state: pick!(executor_state),
+        waiting: pick!(waiting),
+        retry_requested: pick!(retry_requested),
+        pause: pick!(pause),
+        inbox: pick!(inbox),
+        last_error: pick!(last_error),
+        offline: pick!(offline),
+        retry_requested_at: pick!(retry_requested_at),
+        __buffa_unknown_fields: pick!(__buffa_unknown_fields),
+    };
+    if !stored.retry_requested.is_empty() && out.retry_requested.is_empty() && is_live(&out) {
+        out.retry_requested.clone_from(&stored.retry_requested);
+        out.retry_requested_at = stored.retry_requested_at.clone();
+    }
+    match stored.state.as_known() {
+        Some(wg::RunState::RUN_STATE_CANCELED) if is_live(&out) => {
+            out.state = stored.state;
+            out.error.clone_from(&stored.error);
+            out.lease_holder.clone_from(&stored.lease_holder);
+        }
+        Some(wg::RunState::RUN_STATE_PAUSED)
+            if is_live(&out) && out.state.as_known() != Some(wg::RunState::RUN_STATE_PAUSED) =>
+        {
+            out.state = stored.state;
+            out.pause = stored.pause.clone();
+        }
+        _ => {}
+    }
+    out
+}
+
+/// An artifact's identity: a PR's URL, a release's repo, package and
+/// version.
+fn artifact_key(a: &wg::Artifact) -> Option<String> {
+    match &a.artifact {
+        Some(wg::artifact::Artifact::PullRequest(pr)) => Some(format!("pr {}", pr.url)),
+        Some(wg::artifact::Artifact::Release(r)) => {
+            Some(format!("release {} {} {}", r.repo, r.package, r.version))
+        }
+        _ => None,
+    }
+}
+
+fn merge_artifacts(
+    stored: &[wg::Artifact],
+    before: &[wg::Artifact],
+    mine: Vec<wg::Artifact>,
+) -> Vec<wg::Artifact> {
+    let mut out = stored.to_vec();
+    for a in mine {
+        let Some(key) = artifact_key(&a) else {
+            if !before.contains(&a) && !out.contains(&a) {
+                out.push(a);
+            }
+            continue;
+        };
+        let was = before
+            .iter()
+            .find(|b| artifact_key(b).as_deref() == Some(key.as_str()));
+        if was == Some(&a) {
+            continue;
+        }
+        match out
+            .iter_mut()
+            .find(|o| artifact_key(o).as_deref() == Some(key.as_str()))
+        {
+            Some(o) => {
+                let mut a = a;
+                a.reported_at = later(&a.reported_at, &o.reported_at);
+                if let (
+                    Some(wg::artifact::Artifact::PullRequest(mine)),
+                    Some(wg::artifact::Artifact::PullRequest(theirs)),
+                ) = (&mut a.artifact, &o.artifact)
+                    && mine.group.as_option().is_none()
+                {
+                    mine.group = theirs.group.clone();
+                }
+                *o = a;
+            }
+            None => out.push(a),
+        }
+    }
+    out
+}
+
+/// The later of two optional timestamps.
+fn later(
+    a: &buffa::MessageField<Timestamp>,
+    b: &buffa::MessageField<Timestamp>,
+) -> buffa::MessageField<Timestamp> {
+    match (a.as_option(), b.as_option()) {
+        (Some(x), Some(y)) if (y.seconds, y.nanos) > (x.seconds, x.nanos) => b.clone(),
+        (None, Some(_)) => b.clone(),
+        _ => a.clone(),
+    }
+}
+
 /// Pause `run` for `info`: a person stepped into one of its sessions, or
 /// `PauseRun`. Raises its `intervention`, or, while one is open, updates it.
 /// The caller records the run.
@@ -134,7 +315,7 @@ pub async fn queue_run(
         artifacts: prev.map(carried).unwrap_or_default(),
         ..Default::default()
     };
-    factory.put_run(&run, provenance).await?;
+    factory.create_run(&run, provenance).await?;
     Ok(run)
 }
 
@@ -327,12 +508,22 @@ pub async fn retry(
     provenance: &Provenance,
 ) -> Result<wg::Run> {
     if is_live(run) {
-        let mut asked = run.clone();
-        reason.clone_into(&mut asked.retry_requested);
-        asked.retry_requested_at = Timestamp::now().into();
-        asked.updated_at = Timestamp::now().into();
-        factory.put_run(&asked, provenance).await?;
-        return Ok(asked);
+        let mut ended = false;
+        let asked = factory
+            .update_run(root, &run.r#ref, provenance, |stored| {
+                ended = !is_live(stored);
+                if ended {
+                    return Ok(false);
+                }
+                reason.clone_into(&mut stored.retry_requested);
+                stored.retry_requested_at = Timestamp::now().into();
+                stored.updated_at = Timestamp::now().into();
+                Ok(true)
+            })
+            .await?;
+        if !ended {
+            return Ok(asked);
+        }
     }
     queue_run(
         factory,
@@ -493,5 +684,139 @@ mod tests {
         places.take("b", "box");
         assert_eq!(places.admit(&c, "box", 2), Admission::Admitted);
         assert_eq!(places.admit(&c, "box", 1), Admission::Waiting { ahead: 0 });
+    }
+}
+
+#[cfg(test)]
+mod rebase_tests {
+    use super::*;
+
+    fn pr(url: &str) -> wg::Artifact {
+        wg::Artifact {
+            artifact: Some(wg::artifact::Artifact::PullRequest(Box::new(
+                wg::PullRequest {
+                    url: url.into(),
+                    ..Default::default()
+                },
+            ))),
+            ..Default::default()
+        }
+    }
+
+    fn at(seconds: i64) -> buffa::MessageField<Timestamp> {
+        Timestamp::from_unix_secs(seconds).into()
+    }
+
+    fn base() -> wg::Run {
+        wg::Run {
+            r#ref: "olai:r".into(),
+            node: "olai:n".into(),
+            attempt: 1,
+            state: wg::RunState::RUN_STATE_WORKING.into(),
+            stage: "implementing".into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn what_the_pass_didnt_change_comes_from_the_store() {
+        let before = base();
+        let mut stored = before.clone();
+        stored.artifacts.push(pr("https://x/pull/1"));
+        stored.artifacts[0].reported_at = at(50);
+        stored.profile = "other".into();
+        let mut mine = before.clone();
+        mine.stage = "in_review".into();
+        mine.cost_usd = 1.5;
+        let out = rebase(&stored, &before, mine);
+        assert_eq!(out.stage, "in_review");
+        assert_eq!(out.cost_usd, 1.5);
+        assert_eq!(out.profile, "other");
+        assert_eq!(out.artifacts, stored.artifacts, "the reported PR stands");
+        // A pass that changed nothing writes the stored run back as it is.
+        assert_eq!(rebase(&stored, &before, before.clone()), stored);
+    }
+
+    #[test]
+    fn artifacts_merge_one_by_one() {
+        let mut before = base();
+        before.artifacts = vec![pr("https://x/pull/1")];
+        // Since: the agent reported #1 (in a group) and #2.
+        let mut stored = before.clone();
+        let mut reported = pr("https://x/pull/1");
+        reported.reported_at = at(50);
+        if let Some(wg::artifact::Artifact::PullRequest(p)) = &mut reported.artifact {
+            p.group = wg::Group {
+                name: "stack".into(),
+                position: 1,
+                of: 2,
+                ..Default::default()
+            }
+            .into();
+        }
+        stored.artifacts = vec![reported, pr("https://x/pull/2")];
+        // The pass saw #1 merge, and #3 detected.
+        let mut mine = before.clone();
+        if let Some(wg::artifact::Artifact::PullRequest(p)) = &mut mine.artifacts[0].artifact {
+            p.state = "merged".into();
+        }
+        mine.artifacts.push(pr("https://x/pull/3"));
+        let out = rebase(&stored, &before, mine);
+        let urls: Vec<String> = executor::pull_requests(&out)
+            .into_iter()
+            .map(|p| p.url.clone())
+            .collect();
+        assert_eq!(
+            urls,
+            ["https://x/pull/1", "https://x/pull/2", "https://x/pull/3"]
+        );
+        let first = &executor::pull_requests(&out)[0];
+        assert_eq!(first.state, "merged");
+        assert_eq!(
+            first.group.as_option().map(|g| g.name.as_str()),
+            Some("stack")
+        );
+        assert_eq!(out.artifacts[0].reported_at, at(50));
+    }
+
+    #[test]
+    fn the_apis_cancel_pause_and_retry_stand() {
+        let before = base();
+        let mut mine = before.clone();
+        mine.state = wg::RunState::RUN_STATE_INPUT_REQUIRED.into();
+
+        let mut canceled = before.clone();
+        canceled.state = wg::RunState::RUN_STATE_CANCELED.into();
+        canceled.error = "canceled".into();
+        let out = rebase(&canceled, &before, mine.clone());
+        assert_eq!(out.state.as_known(), Some(wg::RunState::RUN_STATE_CANCELED));
+        assert_eq!(out.error, "canceled");
+
+        let mut paused = before.clone();
+        paused.state = wg::RunState::RUN_STATE_PAUSED.into();
+        paused.pause = wg::PauseInfo {
+            signal: "operator".into(),
+            ..Default::default()
+        }
+        .into();
+        let out = rebase(&paused, &before, mine.clone());
+        assert_eq!(out.state.as_known(), Some(wg::RunState::RUN_STATE_PAUSED));
+        assert!(out.pause.as_option().is_some());
+
+        let mut retried = before.clone();
+        retried.retry_requested = "retried by a person".into();
+        retried.retry_requested_at = at(70);
+        let out = rebase(&retried, &before, mine.clone());
+        assert_eq!(out.retry_requested, "retried by a person");
+        assert_eq!(
+            out.state.as_known(),
+            Some(wg::RunState::RUN_STATE_INPUT_REQUIRED)
+        );
+
+        // A run the pass ended stays ended.
+        let mut failed = before.clone();
+        finish(&mut failed, wg::RunState::RUN_STATE_FAILED, "idle");
+        let out = rebase(&canceled, &before, failed);
+        assert_eq!(out.state.as_known(), Some(wg::RunState::RUN_STATE_FAILED));
     }
 }

@@ -756,6 +756,28 @@ dispatched until one runs (`factory-server --omnigent-url …`).
 
 The runs, steps, artifacts and attention items are records in the same store
 as the graph, so the reconciler resumes from it after a restart.
+
+A run is written read-modify-write (`Factory::update_run`), never replaced
+whole. The read and the write happen under the factory's write lock, and the
+write is conditional on the version the record had when it was read
+(`RecordStore::put_run_if`, olai-store's `Precondition::Version`). So in one
+process no two writers interleave, and across processes the writer that loses
+gets a conflict and runs its change again on the fresh record. A new run is
+created only if its ref isn't taken.
+
+The reconciler can't hold the lock while it polls a run's sessions and the
+code host, which can take seconds. So it writes back what it changed since it
+read the run, on top of the run as stored then (`runs::rebase`):
+
+- A field the pass changed keeps the pass's value. Every other field keeps
+  the stored one.
+- Artifacts merge one at a time: a PR by URL, a release by repo, package and
+  version.
+- A cancel, pause or retry that the API recorded in between stands.
+
+An agent's `report_change` during a pass is therefore kept, along with what
+the pass saw (#409). Before this, the pass overwrote the reported PR, and the
+attempt then failed as "idle without a PR".
 `factory-server --db` (`FACTORY_DB`) selects it:
 
 | `FACTORY_DB` | Store |
@@ -913,7 +935,9 @@ as a Databricks App" has the flags; what they mean for execution:
   or a GitHub App's installation token per owner). `factory_core::artifact` merges a run's PRs from the three
   sources by URL.
 - The record store keeps attention items, and `Factory::lease_run` leases a
-  run to one reconciler.
+  run to one reconciler. Every write of a run is `Factory::update_run`, which
+  is conditional on the run's version; the conformance suite checks it on
+  every backend, two factories on one store included.
 - The plan's lifecycle (`factory_core::lifecycle`): the `PlanState` record
   and its transitions, the derivation for older roots, `ApprovePlan` and the
   other lifecycle RPCs, and the reconciler applying inbox decisions on a
@@ -941,8 +965,9 @@ as a Databricks App" has the flags; what they mean for execution:
 - Cedar on the new actions (`start_run`, `resolve_attention`), and on
   amendments (an agent's amendment scope).
 - Webhooks instead of polling, for Omnigent and the code host.
-- Leases across processes: `lease_run` is atomic within one process, so run
-  one reconciler per store until the store can compare-and-swap a record.
+- Several reconcilers on one store. Across processes, a run's writes and its
+  lease are compare-and-swap. Dispatch isn't: two reconcilers could each queue
+  a node's next run. So run one reconciler per store.
   Watching isn't limited that way: any number of servers on one Postgres
   store see each other's writes ([above](#watching-across-processes)).
 - A cache for `find_sessions`, whose lookup is a scan of the caller's sessions.
