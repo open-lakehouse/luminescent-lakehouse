@@ -166,20 +166,23 @@ its sessions push with the operator's own `gh` and git credentials. Those
 reach every repo the person can push to, and only push asks bound them. So
 the same task also keeps the token in a file (`--git-credential-file`): the
 token and a newline, mode 0600, replaced by a rename ten minutes before it
-expires. The host's git credential helper and `GH_TOKEN` read it
+expires. The host reads it through a git config and a `gh` config directory
+of its own, which an Omnigent session only sees through
+`OMNIGENT_RUNNER_ENV_PASSTHROUGH` and `GH_CONFIG_DIR`
 ([factory-server's README](../../crates/factory-server/README.md#running-as-a-databricks-app)
-has both). The same one-owner limit applies, and with both sinks on, both get
-the same token.
+has the recipe, #407). The same one-owner limit applies, and with both sinks
+on, both get the same token.
 
 - **A file, not an endpoint.** A loopback `git credential` endpoint on
   factory-server, behind `/mcp`'s static tokens, was the alternative. `gh`
-  doesn't use git's credential helpers, so either way it needs the token in
-  `GH_TOKEN`, from a wrapper. With an endpoint that wrapper needs a client
-  and a second secret, the endpoint's own token, stored where the session can
-  read it, which guards nothing more on one user's machine. The endpoint
-  would also be a route that hands out a push credential, which the `/mcp`
-  token policies (workgraph tools) don't describe. And a file keeps working
-  while the server restarts: its token is good until it expires.
+  doesn't use git's credential helpers, so either way it needs the token
+  in its own config (`hosts.yml`) or `GH_TOKEN`. With an endpoint, that
+  takes a client and a second secret, the endpoint's own token, stored where
+  the session can read it, which guards nothing more on one user's machine.
+  The endpoint would also be a route that hands out a push credential, which
+  the `/mcp` token policies (workgraph tools) don't describe. And a file
+  keeps working while the server restarts: its token is good until it
+  expires.
 - **A default, not a boundary.** The session still runs as the operator, so
   it could read their keychain, `~/.config/gh` or ssh-agent. Giving the host
   only this credential makes the App's token the path every agent takes.
