@@ -36,6 +36,7 @@
 
 #[cfg(feature = "bin")]
 pub mod apps;
+pub mod bounded;
 #[cfg(feature = "bin")]
 pub mod cli;
 mod convert;

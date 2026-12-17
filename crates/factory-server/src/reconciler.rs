@@ -106,6 +106,12 @@ pub const ASK_GONE_GRACE: chrono::Duration = chrono::Duration::minutes(2);
 pub struct Config {
     /// The time between passes when nothing happens.
     pub tick: Duration,
+    /// How long one pass may take. A pass that runs out (an await that
+    /// never returns: a store or HTTP call on a connection the network
+    /// dropped) is abandoned, and the next one starts over. Run writes are
+    /// conditional, and sessions are found again by their labels, so an
+    /// abandoned pass leaves nothing half done that the next can't see.
+    pub pass_timeout: Duration,
     /// How long a lease lasts; renewed every pass.
     pub lease: Duration,
     /// Poll the code host every this many passes.
@@ -162,6 +168,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             tick: Duration::from_secs(5),
+            pass_timeout: Duration::from_secs(120),
             lease: Duration::from_secs(30),
             poll_every: 6,
             holder: format!("reconciler-{}", factory_core::olai::new_ref()),
@@ -223,6 +230,106 @@ pub struct Reconciler {
     /// Ended runs (root, run) whose sessions aren't all archived yet: tried
     /// again every pass.
     cleanup: Mutex<HashSet<(String, String)>>,
+    /// When [`spawn`](Self::spawn)'s loop last finished a pass.
+    heartbeat: Arc<Heartbeat>,
+}
+
+/// When the reconciler's loop last finished a pass (done, failed or timed
+/// out), for [`Watchdog`].
+#[derive(Debug)]
+pub struct Heartbeat {
+    last: std::sync::Mutex<tokio::time::Instant>,
+    passes: std::sync::atomic::AtomicU64,
+}
+
+impl Heartbeat {
+    fn new() -> Self {
+        Self {
+            last: std::sync::Mutex::new(tokio::time::Instant::now()),
+            passes: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+
+    fn beat(&self) {
+        *self.last.lock().unwrap_or_else(|e| e.into_inner()) = tokio::time::Instant::now();
+        self.passes
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// How long since the last pass finished (or the loop started).
+    pub fn since(&self) -> Duration {
+        self.last
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .elapsed()
+    }
+
+    /// How many passes the loop has finished.
+    pub fn passes(&self) -> u64 {
+        self.passes.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// What the [`Watchdog`] saw: the loop hasn't finished a pass for `since`
+/// (after `passes` of them), or it has `stopped`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stall {
+    pub since: Duration,
+    pub passes: u64,
+    /// The loop's task ended: it panicked, or the factory was dropped.
+    pub stopped: bool,
+}
+
+/// Watches the reconciler's loop, which should finish a pass every
+/// [`Config::tick`] or so, and at most [`Config::pass_timeout`] apart.
+/// When none has finished for [`after`](Self::after), or the loop's task
+/// ended, it calls [`on_stall`](Self::on_stall) once (again only after a
+/// pass finishes), and [`on_recover`](Self::on_recover) when passes resume.
+pub struct Watchdog {
+    pub after: Duration,
+    pub on_stall: Box<dyn Fn(Stall) + Send + Sync>,
+    pub on_recover: Box<dyn Fn(Stall) + Send + Sync>,
+}
+
+impl Watchdog {
+    /// Logs a stall as an error, and a recovery; with `exit`, exits the
+    /// process with status 70 after logging a stall, so a supervisor
+    /// restarts it.
+    pub fn logging(after: Duration, exit: bool) -> Self {
+        Self {
+            after,
+            on_stall: Box::new(move |stall| {
+                if stall.stopped {
+                    tracing::error!(passes = stall.passes, "the reconciler's loop stopped");
+                } else {
+                    tracing::error!(
+                        since = ?stall.since,
+                        passes = stall.passes,
+                        "the reconciler hasn't finished a pass for {:?}",
+                        stall.since
+                    );
+                }
+                if exit {
+                    tracing::error!(
+                        "exiting for the supervisor to restart the server (--watchdog-exit)"
+                    );
+                    std::process::exit(70);
+                }
+            }),
+            on_recover: Box::new(|stall| {
+                tracing::warn!(stalled = ?stall.since, passes = stall.passes, "the reconciler is passing again");
+            }),
+        }
+    }
+}
+
+/// Aborts the task when dropped: the watchdog owns the loop it watches.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 /// What applying an action did to the rest of the run's actions.
@@ -267,7 +374,13 @@ impl Reconciler {
             passes: std::sync::atomic::AtomicU64::new(0),
             who,
             cleanup: Mutex::new(HashSet::new()),
+            heartbeat: Arc::new(Heartbeat::new()),
         }
+    }
+
+    /// When [`spawn`](Self::spawn)'s loop last finished a pass.
+    pub fn heartbeat(&self) -> &Arc<Heartbeat> {
+        &self.heartbeat
     }
 
     fn now(&self) -> DateTime<Utc> {
@@ -275,14 +388,21 @@ impl Reconciler {
     }
 
     /// Run a pass on every graph change and every tick, until the factory
-    /// is dropped.
+    /// is dropped. A pass that takes longer than [`Config::pass_timeout`] is
+    /// abandoned, and the next one starts over.
     pub fn spawn(self: Arc<Self>) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
             let mut changes = self.factory.subscribe();
             loop {
-                if let Err(e) = self.pass().await {
-                    tracing::warn!("reconciler pass: {e}");
+                match tokio::time::timeout(self.config.pass_timeout, self.pass()).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => tracing::warn!("reconciler pass: {e}"),
+                    Err(_) => tracing::warn!(
+                        timeout = ?self.config.pass_timeout,
+                        "reconciler pass timed out; the next one starts over"
+                    ),
                 }
+                self.heartbeat.beat();
                 tokio::select! {
                     () = tokio::time::sleep(self.config.tick) => {}
                     change = changes.recv() => {
@@ -293,6 +413,42 @@ impl Reconciler {
                         tokio::time::sleep(Duration::from_millis(50)).await;
                         while changes.try_recv().is_ok() {}
                     }
+                }
+            }
+        })
+    }
+
+    /// [`spawn`](Self::spawn), watched by `watchdog`, which checks the loop
+    /// every tick. The watchdog's task ends with the loop's, after telling
+    /// of it; the handle is the watchdog's, and aborting it aborts both.
+    pub fn spawn_watched(self: Arc<Self>, watchdog: Watchdog) -> tokio::task::JoinHandle<()> {
+        let heartbeat = self.heartbeat.clone();
+        let every = self.config.tick;
+        let looping = self.spawn();
+        tokio::spawn(async move {
+            let looping = AbortOnDrop(looping);
+            let mut stalled: Option<Stall> = None;
+            loop {
+                tokio::time::sleep(every).await;
+                let stall = Stall {
+                    since: heartbeat.since(),
+                    passes: heartbeat.passes(),
+                    stopped: looping.0.is_finished(),
+                };
+                if stall.stopped {
+                    (watchdog.on_stall)(stall);
+                    return;
+                }
+                match stalled {
+                    None if stall.since >= watchdog.after => {
+                        (watchdog.on_stall)(stall);
+                        stalled = Some(stall);
+                    }
+                    Some(at) if stall.passes > at.passes => {
+                        (watchdog.on_recover)(at);
+                        stalled = None;
+                    }
+                    _ => {}
                 }
             }
         })

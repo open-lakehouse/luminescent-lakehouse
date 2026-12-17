@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use chrono::{DateTime, TimeZone, Utc};
 use factory_core::backend::Backend;
 use factory_core::codehost::FakeCodeHost;
+use factory_core::driver::OmnigentDriver;
 use factory_core::driver::fake::FakeDriver;
 use factory_core::payload::{pack, spec};
 use factory_core::schema::{PLAN, TASK};
@@ -75,6 +76,33 @@ impl World {
         Reconciler::new(
             self.factory.clone(),
             self.driver.clone(),
+            Some(self.host.clone()),
+            config,
+        )
+    }
+
+    /// A reconciler over the world's factory and code host, driving
+    /// Omnigent through `driver` (the world's fake, wrapped); `tune` changes
+    /// its config.
+    pub fn reconciler_on(
+        &self,
+        holder: &str,
+        driver: Arc<dyn OmnigentDriver>,
+        tune: impl FnOnce(&mut Config),
+    ) -> Reconciler {
+        let clock = self.clock.clone();
+        let mut config = Config {
+            poll_every: 1,
+            holder: holder.into(),
+            clock: Arc::new(move || -> DateTime<Utc> {
+                Utc.timestamp_opt(clock.load(Ordering::SeqCst), 0).unwrap()
+            }),
+            ..Default::default()
+        };
+        tune(&mut config);
+        Reconciler::new(
+            self.factory.clone(),
+            driver,
             Some(self.host.clone()),
             config,
         )

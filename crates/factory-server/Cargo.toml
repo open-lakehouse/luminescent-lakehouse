@@ -43,7 +43,7 @@ tracing-subscriber = { workspace = true, optional = true }
 factory-core = { workspace = true, features = ["testing"] }
 buffa-descriptor = { workspace = true, features = ["reflect"] }
 factory-proto = { workspace = true, features = ["client"] }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "test-util"] }
 # The Postgres test creates its own database.
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres"] }
 
