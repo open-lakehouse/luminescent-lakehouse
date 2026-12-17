@@ -1,6 +1,7 @@
 //! Connecting the [olai-store backend](crate::olai) to Postgres: where the
 //! connection comes from ([`PgSource`]), where its password comes from
-//! ([`Credentials`]), the pool ([`connect`]), a dedicated connection
+//! ([`Credentials`]), the pool ([`connect`], with [`PoolConfig`]'s
+//! timeouts), a dedicated connection
 //! ([`connection`]) and the migrations ([`migrate`]). The standalone server
 //! and `luminescent-migrate factory` share it. With feature `lakebase`,
 //! [`LakebaseCredentials`] supplies a Databricks service principal's OAuth
@@ -15,6 +16,8 @@
 //! unless [`migrate`] is given a schema of its own. A role that can't create
 //! objects in `public` needs one: since Postgres 15 only the database's owner
 //! can, and a Databricks App's service principal on Lakebase isn't the owner.
+
+use std::time::Duration;
 
 use async_trait::async_trait;
 
@@ -119,13 +122,79 @@ impl Credentials for StaticCredentials {
     }
 }
 
-/// A pool on `source`, with `credentials`' password. Doesn't check the
-/// schema: see [`olai::postgres_check`](crate::olai::postgres_check).
+/// How long the pool and the store wait on Postgres, for a network that
+/// drops idle connections (a NAT or a VPN between a laptop and Neon) and a
+/// compute that may be waking up.
+///
+/// sqlx can't set TCP keepalive on its sockets, so a connection the path
+/// dropped is noticed only when it's used. [`idle_timeout`](Self::idle_timeout)
+/// closes idle connections before the path's idle cutoff, the ping before
+/// each acquire (on) discards one that died anyway, and
+/// [`call_timeout`](Self::call_timeout) bounds each store call, which is
+/// retried once on a connection error
+/// ([`Resilient`](crate::resilient::Resilient)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PoolConfig {
+    /// How long to wait for a connection from the pool, opening one
+    /// included.
+    pub acquire_timeout: Duration,
+    /// Close a connection idle this long: under the network path's idle
+    /// cutoff, so the pool doesn't hand out one the path dropped.
+    pub idle_timeout: Duration,
+    /// How long one store call may take before it fails (and is retried
+    /// once, see [`Resilient`](crate::resilient::Resilient)).
+    pub call_timeout: Duration,
+    /// [`acquire_timeout`](Self::acquire_timeout) for [`migrate`]: long
+    /// enough for a suspended compute to start.
+    pub migrate_acquire_timeout: Duration,
+}
+
+impl Default for PoolConfig {
+    fn default() -> Self {
+        Self {
+            acquire_timeout: Duration::from_secs(10),
+            idle_timeout: Duration::from_secs(60),
+            call_timeout: Duration::from_secs(30),
+            migrate_acquire_timeout: Duration::from_secs(120),
+        }
+    }
+}
+
+impl PoolConfig {
+    /// The pool's options: [`acquire_timeout`](Self::acquire_timeout),
+    /// [`idle_timeout`](Self::idle_timeout), and a ping before each acquire.
+    pub fn pool_options(&self) -> PgPoolOptions {
+        PgPoolOptions::new()
+            .acquire_timeout(self.acquire_timeout)
+            .idle_timeout(self.idle_timeout)
+            .test_before_acquire(true)
+    }
+
+    /// These settings, waiting as long for a connection as [`migrate`]
+    /// does: for a pool opened right after a migration, on a compute that
+    /// may still be starting.
+    #[must_use]
+    pub fn for_migration(self) -> Self {
+        Self {
+            acquire_timeout: self.migrate_acquire_timeout,
+            ..self
+        }
+    }
+}
+
+/// A pool on `source`, with `credentials`' password and `config`'s
+/// timeouts. Doesn't check the schema: see
+/// [`olai::postgres_check`](crate::olai::postgres_check).
 /// [`Credentials::maintain`] keeps its password current.
-pub async fn connect(source: &PgSource, credentials: &dyn Credentials) -> Result<PgPool> {
+pub async fn connect(
+    source: &PgSource,
+    credentials: &dyn Credentials,
+    config: &PoolConfig,
+) -> Result<PgPool> {
     let base = source.options()?;
     let options = credentials.apply(base.clone()).await?;
-    let pool = PgPoolOptions::new()
+    let pool = config
+        .pool_options()
         .connect_with(options)
         .await
         .map_err(|e| Error::internal(format!("connecting to {}: {e}", source.redacted())))?;
@@ -187,14 +256,19 @@ pub fn refuse_pooler(source: &PgSource) -> Result<()> {
 /// session finds the store there (one through a pooler too, since the server
 /// applies a role's settings when the session starts), and runs the
 /// migrations in it. `schema` is a plain lowercase identifier.
+///
+/// The connection waits [`PoolConfig::migrate_acquire_timeout`]: a deploy
+/// step (or `--migrate`) may be the first to wake a suspended compute.
 pub async fn migrate(
     source: &PgSource,
     credentials: &dyn Credentials,
     schema: Option<&str>,
+    config: &PoolConfig,
 ) -> Result<()> {
     let into = schema.map(in_schema).transpose()?;
     let options = credentials.apply(source.options()?).await?;
     let pool = PgPoolOptions::new()
+        .acquire_timeout(config.migrate_acquire_timeout)
         .max_connections(1)
         .connect_with(options)
         .await

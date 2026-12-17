@@ -180,15 +180,26 @@ pub async fn ensure_workgraph_groups(pool: &PgPool) -> anyhow::Result<()> {
 /// [`WORKGRAPH_DATABASE`] holds it on a Neon branch) to the Postgres `db`
 /// names, in factory-server's `FACTORY_DB` forms: a `postgres://` URL, or
 /// `postgres` for libpq's `PG*` variables. Over a direct connection (the
-/// migrator holds a session advisory lock); checked afterwards.
+/// migrator holds a session advisory lock); checked afterwards. With
+/// [`PoolConfig`](factory_core::pg::PoolConfig)'s default timeouts: see
+/// [`migrate_factory_with`].
 pub async fn migrate_factory(db: &str) -> anyhow::Result<()> {
+    migrate_factory_with(db, &factory_core::pg::PoolConfig::default()).await
+}
+
+/// [`migrate_factory`], waiting `config.migrate_acquire_timeout` for the
+/// connection (a deploy step may be the first to wake a suspended compute).
+pub async fn migrate_factory_with(
+    db: &str,
+    config: &factory_core::pg::PoolConfig,
+) -> anyhow::Result<()> {
     use factory_core::pg::{self, PgSource, StaticCredentials};
 
     let source = PgSource::parse(db).with_context(|| {
         "FACTORY_DB is a `postgres://` URL, or `postgres` for the PG* variables".to_owned()
     })?;
-    pg::migrate(&source, &StaticCredentials, None).await?;
-    let pool = pg::connect(&source, &StaticCredentials).await?;
+    pg::migrate(&source, &StaticCredentials, None, config).await?;
+    let pool = pg::connect(&source, &StaticCredentials, &config.for_migration()).await?;
     let checked = factory_core::olai::postgres_check(&pool).await;
     pool.close().await;
     checked?;
