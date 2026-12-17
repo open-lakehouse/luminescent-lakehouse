@@ -375,10 +375,11 @@ impl Reconciler {
                     .await
                     .contains(&(root.to_owned(), run.r#ref.clone()))
             {
+                let before = run.clone();
                 let mut run = run;
                 let node_done = completed.contains(&run.node);
                 if self.end_sessions(root, &mut run, node_done).await {
-                    self.factory.put_run(&run, &self.who).await?;
+                    self.write_back(root, &before, run).await?;
                 }
             }
         }
@@ -394,6 +395,7 @@ impl Reconciler {
         if !runs::is_live(&run) || run.lease_holder != self.config.holder {
             return Ok(());
         }
+        let before = run.clone();
         let now = self.now();
         let mut last = run.last_error.as_option().cloned().unwrap_or_default();
         if last.count == 0 {
@@ -419,7 +421,7 @@ impl Reconciler {
         }
         run.last_error = last.into();
         run.updated_at = Timestamp::now().into();
-        self.factory.put_run(&run, &self.who).await
+        self.write_back(root, &before, run).await.map(drop)
     }
 
     // --- amendments and dispatch ----------------------------------------
@@ -585,7 +587,7 @@ impl Reconciler {
                 wg::RunState::RUN_STATE_FAILED,
                 "no executor for its node kind",
             );
-            return self.factory.put_run(&run, &self.who).await;
+            return self.write_back(root, &before, run).await.map(drop);
         };
 
         let mut interventions = Vec::new();
@@ -610,7 +612,7 @@ impl Reconciler {
         // isn't asked meanwhile.
         let retrying = !run.retry_requested.is_empty();
         if retrying && !self.drains(&run) {
-            return self.retry_requested(root, run).await;
+            return self.retry_requested(root, &before, run).await;
         }
         // A paused run's sessions are followed, but nothing moves it on; nor
         // does anything while a session's runner is gone, whose status is
@@ -696,29 +698,10 @@ impl Reconciler {
             self.end_sessions(root, &mut run, completed).await;
         }
         if changed(&before, &run) {
-            // What an API call wrote since the lease (a cancel, a retry)
-            // stands.
-            let stored = self.factory.run(root, &run.r#ref).await?;
-            if run.retry_requested.is_empty() {
-                run.retry_requested = stored.retry_requested;
-                run.retry_requested_at = stored.retry_requested_at;
-            }
-            match stored.state.as_known() {
-                Some(wg::RunState::RUN_STATE_CANCELED) if runs::is_live(&run) => {
-                    run.state = stored.state;
-                    run.error = stored.error;
-                }
-                Some(wg::RunState::RUN_STATE_PAUSED)
-                    if runs::is_live(&run)
-                        && run.state.as_known() != Some(wg::RunState::RUN_STATE_PAUSED) =>
-                {
-                    run.state = stored.state;
-                    run.pause = stored.pause;
-                }
-                _ => {}
-            }
+            // What another writer recorded since the lease (a reported PR, a
+            // cancel, a pause, a retry) stands: `runs::rebase`.
             run.updated_at = Timestamp::now().into();
-            self.factory.put_run(&run, &self.who).await?;
+            run = self.write_back(root, &before, run).await?;
         }
         if let Some(reason) = retry {
             runs::queue_run(
@@ -1595,7 +1578,14 @@ impl Reconciler {
                 // what's about to be sent.
                 run.executor_state = state.into();
                 run.updated_at = Timestamp::now().into();
-                self.factory.put_run(run, &self.who).await?;
+                let (state, at) = (run.executor_state.clone(), run.updated_at.clone());
+                self.factory
+                    .update_run(root, &run.r#ref, &self.who, |stored| {
+                        stored.executor_state = state.clone();
+                        stored.updated_at = at.clone();
+                        Ok(true)
+                    })
+                    .await?;
             }
             Action::RaiseAttention {
                 kind,
@@ -1959,10 +1949,24 @@ impl Reconciler {
     /// A canceled run still has active steps: interrupt their sessions,
     /// close them, and archive the sessions.
     async fn interrupt_canceled(&self, root: &str, mut run: wg::Run) -> Result<()> {
+        let before = run.clone();
         self.interrupt_active(&mut run).await;
         runs::finish(&mut run, wg::RunState::RUN_STATE_CANCELED, "");
         self.end_sessions(root, &mut run, false).await;
-        self.factory.put_run(&run, &self.who).await
+        self.write_back(root, &before, run).await.map(drop)
+    }
+
+    /// Write `run` back after this pass's slow work, on top of the run as
+    /// stored now ([`runs::rebase`]): `before` is the run as the pass read
+    /// it. Returns the run as written.
+    async fn write_back(&self, root: &str, before: &wg::Run, run: wg::Run) -> Result<wg::Run> {
+        let run_ref = run.r#ref.clone();
+        self.factory
+            .update_run(root, &run_ref, &self.who, |stored| {
+                *stored = runs::rebase(stored, before, run.clone());
+                Ok(true)
+            })
+            .await
     }
 
     /// `RetryRun` asked for the next attempt of a live run: end this one
@@ -1991,13 +1995,13 @@ impl Reconciler {
         false
     }
 
-    async fn retry_requested(&self, root: &str, mut run: wg::Run) -> Result<()> {
+    async fn retry_requested(&self, root: &str, before: &wg::Run, mut run: wg::Run) -> Result<()> {
         let reason = std::mem::take(&mut run.retry_requested);
         self.interrupt_active(&mut run).await;
         runs::finish(&mut run, wg::RunState::RUN_STATE_FAILED, &reason);
         self.end_sessions(root, &mut run, false).await;
         run.updated_at = Timestamp::now().into();
-        self.factory.put_run(&run, &self.who).await?;
+        let run = self.write_back(root, before, run).await?;
         runs::queue_run(
             &self.factory,
             root,
@@ -2220,6 +2224,7 @@ impl Reconciler {
             if runs::is_live(&run) || has_active(&run) {
                 continue;
             }
+            let read = run.clone();
             let mut changed = false;
             for step in &mut run.steps {
                 let Some(mut s) = executor::session_of(step) else {
@@ -2254,7 +2259,7 @@ impl Reconciler {
                 }
             }
             if changed {
-                self.factory.put_run(&run, &self.who).await?;
+                self.write_back(root, &read, run).await?;
             }
         }
         Ok(found)
@@ -2351,11 +2356,20 @@ impl Reconciler {
                     }
                 }
                 (Some(wg::AttentionKind::ATTENTION_KIND_INTERVENTION), "cancel") => {
-                    let mut run = self.factory.run(root, &item.run).await?;
-                    if runs::is_live(&run) {
-                        run.state = wg::RunState::RUN_STATE_CANCELED.into();
-                        run.error = "canceled after a person stepped in".into();
-                        run.pause = Default::default();
+                    let mut canceled = false;
+                    let run = self
+                        .factory
+                        .update_run(root, &item.run, &self.who, |run| {
+                            canceled = runs::is_live(run);
+                            if canceled {
+                                run.state = wg::RunState::RUN_STATE_CANCELED.into();
+                                run.error = "canceled after a person stepped in".into();
+                                run.pause = Default::default();
+                            }
+                            Ok(canceled)
+                        })
+                        .await?;
+                    if canceled {
                         self.interrupt_canceled(root, run).await?;
                     }
                 }
@@ -2717,18 +2731,25 @@ impl Reconciler {
             }
         }
         self.driver.send(session, text).await?;
-        let mut run = self.factory.run(root, run_ref).await?;
-        if let Some(s) = run.steps.iter_mut().find(|s| s.index == step)
-            && let Some(mut payload) = executor::session_of(s)
-            && payload.session_id == session
-        {
-            payload.follow_ups += 1;
-            payload.stopped = false;
-            payload.last_turn_cancelled = false;
-            s.payload = payload::pack(&payload).into();
-            run.updated_at = Timestamp::now().into();
-            self.factory.put_run(&run, &self.who).await?;
-        }
+        self.factory
+            .update_run(root, run_ref, &self.who, |run| {
+                let Some(s) = run.steps.iter_mut().find(|s| s.index == step) else {
+                    return Ok(false);
+                };
+                let Some(mut payload) = executor::session_of(s) else {
+                    return Ok(false);
+                };
+                if payload.session_id != session {
+                    return Ok(false);
+                }
+                payload.follow_ups += 1;
+                payload.stopped = false;
+                payload.last_turn_cancelled = false;
+                s.payload = payload::pack(&payload).into();
+                run.updated_at = Timestamp::now().into();
+                Ok(true)
+            })
+            .await?;
         Ok(())
     }
 
@@ -2754,11 +2775,14 @@ impl Reconciler {
             self.restart(root, run_ref, index, &payload.session_id, RESUMED)
                 .await?;
         }
-        let mut run = self.factory.run(root, run_ref).await?;
-        run.state = wg::RunState::RUN_STATE_WORKING.into();
-        run.pause = Default::default();
-        run.updated_at = Timestamp::now().into();
-        self.factory.put_run(&run, &self.who).await?;
+        self.factory
+            .update_run(root, run_ref, &self.who, |run| {
+                run.state = wg::RunState::RUN_STATE_WORKING.into();
+                run.pause = Default::default();
+                run.updated_at = Timestamp::now().into();
+                Ok(true)
+            })
+            .await?;
         tracing::info!(run = %run_ref, "resumed");
         Ok(())
     }

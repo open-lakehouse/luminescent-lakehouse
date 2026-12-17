@@ -572,15 +572,21 @@ impl Factory {
         } else {
             format!("the plan was abandoned: {reason}")
         };
-        for mut run in self.backend.runs(root).await? {
+        for run in self.backend.runs(root).await? {
             if !live(&run) {
                 continue;
             }
-            run.state = wg::RunState::RUN_STATE_CANCELED.into();
-            run.error = why.clone();
-            run.lease_holder.clear();
-            run.updated_at = Timestamp::now().into();
-            self.backend.put_run(root, &run).await?;
+            self.update_run_unlocked(root, &run.r#ref, &mut |run: &mut wg::Run| {
+                if !live(run) {
+                    return Ok(false);
+                }
+                run.state = wg::RunState::RUN_STATE_CANCELED.into();
+                run.error = why.clone();
+                run.lease_holder.clear();
+                run.updated_at = Timestamp::now().into();
+                Ok(true)
+            })
+            .await?;
         }
         for item in self.backend.attention(root).await? {
             if !item.resolved

@@ -6,11 +6,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use chrono::{DateTime, TimeZone, Utc};
+use factory_core::backend::Backend;
 use factory_core::codehost::FakeCodeHost;
 use factory_core::driver::fake::FakeDriver;
 use factory_core::payload::{pack, spec};
 use factory_core::schema::{PLAN, TASK};
-use factory_core::{Factory, FactoryBuilder, Provenance, Registry, olai};
+use factory_core::{Factory, FactoryBuilder, Provenance, Registry, Schema, olai};
 use factory_proto::workgraph::v1 as wg;
 use factory_server::reconciler::{Config, Reconciler};
 
@@ -32,12 +33,17 @@ impl World {
     }
 
     pub async fn with_registry(yaml: &str) -> Self {
-        let builder = FactoryBuilder::new();
-        let backend = olai::in_memory(&builder.schema().unwrap());
+        let backend = olai::in_memory(&FactoryBuilder::new().schema().unwrap());
+        Self::with_backend(Arc::new(backend), yaml)
+    }
+
+    /// The world over `backend`, opened with [`schema`], and `yaml`'s
+    /// registry.
+    pub fn with_backend(backend: Arc<dyn Backend>, yaml: &str) -> Self {
         let registry = Registry::from_yaml(yaml).unwrap();
         let factory = Arc::new(
-            builder
-                .build(Arc::new(backend))
+            FactoryBuilder::new()
+                .build(backend)
                 .unwrap()
                 .with_registry(registry),
         );
@@ -196,4 +202,64 @@ pub async fn attention(f: &Factory, root: &str, kind: wg::AttentionKind) -> Vec<
         .into_iter()
         .filter(|a| a.kind.as_known() == Some(kind))
         .collect()
+}
+
+/// The schema a world's backend is opened with.
+pub fn schema() -> Schema {
+    FactoryBuilder::new().schema().unwrap()
+}
+
+/// #409: a PR its session reports while a pass polls that session (a slow
+/// Omnigent) survives the pass's write of the run, and so does what the
+/// pass saw. Its session going idle then is the change going to review,
+/// not "idle without a PR".
+pub async fn a_report_during_a_drive_survives(w: World) {
+    let f = &w.factory;
+    let root = plan(f).await;
+    let t = add_task(f, &root, "Build it", REPO).await;
+    execute(f, &root).await;
+    let r = w.reconciler("r1");
+    r.pass().await.unwrap();
+    let run = run_of(f, &root, &t).await;
+    assert_eq!(run.stage, "implementing");
+    w.driver.turn("sess-1");
+    w.driver.cost("sess-1", 1.5);
+
+    let pr = "https://github.com/open-lakehouse/luminescent-lakehouse/pull/7";
+    let gate = w.driver.hold_polls();
+    let report = async {
+        gate.entered().await;
+        let reported = wg::Artifact {
+            artifact: Some(wg::artifact::Artifact::PullRequest(Box::new(
+                wg::PullRequest {
+                    url: pr.into(),
+                    ..Default::default()
+                },
+            ))),
+            ..Default::default()
+        };
+        f.report_artifacts(
+            &run.r#ref,
+            &[reported],
+            &Provenance::new("executor", "workgraph-mcp"),
+        )
+        .await
+        .unwrap();
+        gate.release();
+    };
+    let (passed, ()) = tokio::join!(r.pass(), report);
+    passed.unwrap();
+
+    let run = run_of(f, &root, &t).await;
+    let got = factory_core::executor::pull_requests(&run);
+    assert_eq!(got.len(), 1, "the reported PR survives the pass: {run:?}");
+    assert_eq!(got[0].url, pr);
+    assert!(run.artifacts[0].reported_at.as_option().is_some());
+    assert_eq!(run.cost_usd, 1.5, "and what the pass saw is recorded too");
+
+    w.driver.idle("sess-1");
+    r.pass().await.unwrap();
+    let run = run_of(f, &root, &t).await;
+    assert_eq!(run.attempt, 1, "{}", run.error);
+    assert_eq!(run.stage, "in_review");
 }

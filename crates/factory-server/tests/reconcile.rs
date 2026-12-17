@@ -1961,3 +1961,21 @@ async fn a_registry_with_env_needs_a_driver_that_sends_it() {
     let plain = factory_core::Registry::from_yaml(EXAMPLE).unwrap();
     factory_server::reconciler::check_registry(&plain, &omnigent).unwrap();
 }
+
+#[tokio::test]
+async fn a_report_during_a_drive_survives() {
+    common::a_report_during_a_drive_survives(World::new().await).await;
+}
+
+#[cfg(feature = "bin")]
+#[tokio::test]
+async fn a_report_during_a_drive_survives_on_sqlite() {
+    let backend = factory_core::olai::sqlite("sqlite::memory:", &common::schema())
+        .await
+        .unwrap();
+    common::a_report_during_a_drive_survives(World::with_backend(
+        Arc::new(backend),
+        common::EXAMPLE,
+    ))
+    .await;
+}

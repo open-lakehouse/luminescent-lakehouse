@@ -167,9 +167,18 @@ pub trait RecordStore: Send + Sync + 'static {
     async fn add_annotation(&self, annotation: &wg::Annotation) -> Result<()>;
     /// Oldest first.
     async fn annotations(&self, node_ref: &str) -> Result<Vec<wg::Annotation>>;
-    /// Create or replace a run.
+    /// Create or replace a run, whatever is stored. Writers that read the
+    /// run first use [`put_run_if`](Self::put_run_if).
     async fn put_run(&self, root: &str, run: &wg::Run) -> Result<()>;
     async fn runs(&self, root: &str) -> Result<Vec<wg::Run>>;
+    /// A run of `root`'s graph and its version, the precondition
+    /// [`put_run_if`](Self::put_run_if) checks. `None` when there's none.
+    async fn run_versioned(&self, root: &str, run_ref: &str) -> Result<Option<(wg::Run, u64)>>;
+    /// Write a run only if its stored version is still `expected`, or, with
+    /// `None`, only if it doesn't exist yet. A stale writer gets
+    /// [`Error::Conflict`](crate::Error::Conflict) and nothing is written.
+    /// Returns the new version.
+    async fn put_run_if(&self, root: &str, run: &wg::Run, expected: Option<u64>) -> Result<u64>;
     async fn append_event(&self, root: &str, event: &Event) -> Result<()>;
     /// Oldest first.
     async fn events(&self, root: &str) -> Result<Vec<Event>>;

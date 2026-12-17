@@ -25,9 +25,12 @@
 //! its tree (an archived sub-agent too) is in it, and not once it's on
 //! another branch ([`FakeDriver::switch_branch`]). An offline host refuses
 //! the delete.
+//!
+//! [`FakeDriver::hold_polls`] makes session polls wait until the test lets
+//! them go: a slow Omnigent, for interleaving another write with a pass.
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use futures::StreamExt;
@@ -157,6 +160,34 @@ struct State {
 pub struct FakeDriver {
     state: Mutex<State>,
     slices: SliceKeys,
+    gate: Mutex<Option<Arc<PollGate>>>,
+}
+
+/// Holds the fake's session polls ([`FakeDriver::hold_polls`]).
+pub struct PollGate {
+    entered: tokio::sync::Notify,
+    open: tokio::sync::watch::Sender<bool>,
+}
+
+impl PollGate {
+    /// Wait until a poll is held.
+    pub async fn entered(&self) {
+        self.entered.notified().await;
+    }
+
+    /// Let the held polls, and every later one, go.
+    pub fn release(&self) {
+        self.open.send_replace(true);
+    }
+
+    async fn pass(&self) {
+        let mut open = self.open.subscribe();
+        if *open.borrow() {
+            return;
+        }
+        self.entered.notify_one();
+        let _ = open.wait_for(|o| *o).await;
+    }
 }
 
 impl Default for FakeDriver {
@@ -183,7 +214,19 @@ impl FakeDriver {
                 ..Default::default()
             }),
             slices: SliceKeys::new(),
+            gate: Mutex::new(None),
         }
+    }
+
+    /// Hold every session poll (`snapshot`) from now on until the gate's
+    /// [`release`](PollGate::release): a slow Omnigent.
+    pub fn hold_polls(&self) -> Arc<PollGate> {
+        let gate = Arc::new(PollGate {
+            entered: tokio::sync::Notify::new(),
+            open: tokio::sync::watch::channel(false).0,
+        });
+        *self.gate.lock().expect("fake driver gate") = Some(gate.clone());
+        gate
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
@@ -842,6 +885,10 @@ impl OmnigentDriver for FakeDriver {
     }
 
     async fn snapshot(&self, session: &str) -> Result<SessionSnapshot> {
+        let gate = self.gate.lock().expect("fake driver gate").clone();
+        if let Some(gate) = gate {
+            gate.pass().await;
+        }
         self.route("snapshot", session);
         self.with(|s| {
             s.sessions

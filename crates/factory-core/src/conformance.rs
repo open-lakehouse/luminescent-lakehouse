@@ -102,6 +102,7 @@ where
     notifies_watchers(&make().await).await;
     keeps_attention(&make().await).await;
     leases_runs(&make().await).await;
+    writes_runs_conditionally(&make().await).await;
     requires_a_repo(&make().await).await;
     keeps_plan_state(&make().await).await;
 }
@@ -334,6 +335,112 @@ async fn keeps_attention(f: &Factory) {
     ));
     assert_eq!(f.attention(Some(&root), false).await.unwrap().len(), 1);
     assert_eq!(f.attention(None, true).await.unwrap().len(), 2);
+}
+
+/// A run's writes are conditional on its version (#409): a stale writer
+/// gets a conflict and writes nothing, a new run can't replace one, and
+/// two factories on one store (two processes) updating the same run
+/// concurrently both keep their changes.
+async fn writes_runs_conditionally(f: &Factory) {
+    let p = who();
+    let root = plan(f, "P").await;
+    let a = item(f, &root, "A").await;
+    let run = wg::Run {
+        r#ref: crate::olai::new_ref(),
+        node: a.clone(),
+        attempt: 1,
+        state: wg::RunState::RUN_STATE_WORKING.into(),
+        ..Default::default()
+    };
+    f.create_run(&run, &p).await.unwrap();
+    assert!(matches!(
+        f.create_run(&run, &p).await,
+        Err(Error::Conflict(_))
+    ));
+
+    let store = f.backend();
+    let (read, version) = store
+        .run_versioned(&root, &run.r#ref)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(read, run);
+    let mut first = read.clone();
+    first.stage = "implementing".into();
+    let next = store
+        .put_run_if(&root, &first, Some(version))
+        .await
+        .unwrap();
+    assert_ne!(next, version);
+    let mut stale = read.clone();
+    stale.stage = "lost".into();
+    assert!(matches!(
+        store.put_run_if(&root, &stale, Some(version)).await,
+        Err(Error::Conflict(_))
+    ));
+    assert!(matches!(
+        store.put_run_if(&root, &stale, None).await,
+        Err(Error::Conflict(_))
+    ));
+    let stored = f.run(&root, &run.r#ref).await.unwrap();
+    assert_eq!(
+        stored.stage, "implementing",
+        "the stale writes changed nothing"
+    );
+    assert!(
+        store
+            .run_versioned(&root, &crate::olai::new_ref())
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    // Another process, on the same store: each adds its own PRs, at once.
+    let other = Factory::new(store.clone(), crate::Extensions::builtin());
+    tokio::join!(
+        add_prs(f, &root, &run.r#ref, "a"),
+        add_prs(&other, &root, &run.r#ref, "b")
+    );
+    let stored = f.run(&root, &run.r#ref).await.unwrap();
+    assert_eq!(stored.artifacts.len(), 16, "no write lost the other's");
+    assert_eq!(stored.stage, "implementing");
+
+    // A closure that writes nothing leaves the run, and its version, alone.
+    let (_, before) = store
+        .run_versioned(&root, &run.r#ref)
+        .await
+        .unwrap()
+        .unwrap();
+    f.update_run(&root, &run.r#ref, &p, |_| Ok(false))
+        .await
+        .unwrap();
+    let (_, after) = store
+        .run_versioned(&root, &run.r#ref)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(before, after);
+}
+
+/// Add eight PRs to a run, one `update_run` each.
+async fn add_prs(f: &Factory, root: &str, run_ref: &str, who_: &str) {
+    for i in 0..8 {
+        let artifact = wg::Artifact {
+            artifact: Some(wg::artifact::Artifact::PullRequest(Box::new(
+                wg::PullRequest {
+                    url: format!("https://github.com/o/r/pull/{who_}{i}"),
+                    ..Default::default()
+                },
+            ))),
+            ..Default::default()
+        };
+        f.update_run(root, run_ref, &who(), |run| {
+            run.artifacts.push(artifact.clone());
+            Ok(true)
+        })
+        .await
+        .unwrap();
+    }
 }
 
 async fn leases_runs(f: &Factory) {

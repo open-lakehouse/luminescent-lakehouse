@@ -159,6 +159,10 @@ pub mod condition {
     pub const AWAITING_GATE: &str = "AwaitingGate";
 }
 
+/// How often [`Factory::update_run`] tries a write that keeps losing to
+/// another process's.
+const RUN_WRITE_ATTEMPTS: usize = 8;
+
 pub struct Factory {
     backend: Arc<dyn Backend>,
     extensions: Extensions,
@@ -237,6 +241,12 @@ impl Factory {
     /// The merged extensions: registered conditions, hooks and descriptors.
     pub fn extensions(&self) -> &Extensions {
         &self.extensions
+    }
+
+    /// The store, for a second factory over it (another process's, in
+    /// tests) or a direct read.
+    pub fn backend(&self) -> Arc<dyn Backend> {
+        self.backend.clone()
     }
 
     pub fn backend_name(&self) -> &'static str {
@@ -1047,21 +1057,93 @@ impl Factory {
         Ok(annotation)
     }
 
-    /// Record a run (the reconciler's job; also seeds demos).
+    /// Record a run as it is, replacing whatever is stored: for seeding
+    /// (demos, tests). A writer that read the run first uses
+    /// [`update_run`](Self::update_run), so it can't overwrite what another
+    /// wrote in between, and a new run is [`create_run`](Self::create_run).
     pub async fn put_run(&self, run: &wg::Run, provenance: &Provenance) -> Result<()> {
         let _w = self.writes.lock().await;
         let root = self.backend.root_of(&run.node).await?;
         self.backend.put_run(&root, run).await?;
+        self.recorded_run(&root, run, provenance).await
+    }
+
+    /// Record a new run; [`Error::Conflict`] when its ref is taken.
+    pub async fn create_run(&self, run: &wg::Run, provenance: &Provenance) -> Result<()> {
+        let _w = self.writes.lock().await;
+        let root = self.backend.root_of(&run.node).await?;
+        self.backend.put_run_if(&root, run, None).await?;
+        self.recorded_run(&root, run, provenance).await
+    }
+
+    /// Read-modify-write a run: `f` changes the stored run, and returns
+    /// whether to write it. Returns the run as stored afterwards.
+    ///
+    /// Atomic within this process (the write lock is held from the read to
+    /// the write) and across processes: the write is conditional on the
+    /// version read, and a write that loses to another process's is retried
+    /// on the fresh record, `f` again included. So `f` must only compute:
+    /// a writer that did slow work (polling a session) since it read the
+    /// run applies its changes to the run `f` is given, never its own copy
+    /// whole.
+    pub async fn update_run(
+        &self,
+        root: &str,
+        run_ref: &str,
+        provenance: &Provenance,
+        mut f: impl FnMut(&mut wg::Run) -> Result<bool> + Send,
+    ) -> Result<wg::Run> {
+        let _w = self.writes.lock().await;
+        let (run, written) = self.update_run_unlocked(root, run_ref, &mut f).await?;
+        if written {
+            self.recorded_run(root, &run, provenance).await?;
+        }
+        Ok(run)
+    }
+
+    /// [`update_run`](Self::update_run) for a caller that holds the write
+    /// lock, without recording the change: the run, and whether it was
+    /// written.
+    pub(crate) async fn update_run_unlocked(
+        &self,
+        root: &str,
+        run_ref: &str,
+        f: &mut (dyn FnMut(&mut wg::Run) -> Result<bool> + Send),
+    ) -> Result<(wg::Run, bool)> {
+        for _ in 0..RUN_WRITE_ATTEMPTS {
+            let (mut run, version) = self
+                .backend
+                .run_versioned(root, run_ref)
+                .await?
+                .ok_or_else(|| Error::NotFound(format!("run {run_ref}")))?;
+            if !f(&mut run)? {
+                return Ok((run, false));
+            }
+            match self.backend.put_run_if(root, &run, Some(version)).await {
+                Ok(_) => return Ok((run, true)),
+                Err(Error::Conflict(_)) => {
+                    tracing::debug!(run = run_ref, "the run changed since it was read: again");
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Err(Error::Conflict(format!(
+            "run {run_ref} kept changing while it was written"
+        )))
+    }
+
+    /// After a run's write: its event, the revision, and the watchers.
+    async fn recorded_run(&self, root: &str, run: &wg::Run, provenance: &Provenance) -> Result<()> {
         self.event(
-            &root,
+            root,
             &run.node,
             "run",
             format!("{:?}", run.state),
             provenance,
         )
         .await?;
-        let rev = self.record(&root, provenance).await?;
-        self.publish(&root, &rev, Some(run.clone()), None).await;
+        let rev = self.record(root, provenance).await?;
+        self.publish(root, &rev, Some(run.clone()), None).await;
         Ok(())
     }
 
@@ -1100,64 +1182,66 @@ impl Factory {
         artifacts: &[wg::Artifact],
         provenance: &Provenance,
     ) -> Result<wg::Run> {
-        let (_, mut run) = self.find_run(run_ref).await?;
-        let step = run.steps.last().map_or(0, |s| s.index);
-        let mut prs = Vec::new();
-        let mut releases = Vec::new();
-        for a in artifacts {
-            match &a.artifact {
-                Some(wg::artifact::Artifact::PullRequest(pr)) if !pr.url.is_empty() => {
-                    prs.push((**pr).clone());
-                }
-                Some(wg::artifact::Artifact::Release(r)) => releases.push((**r).clone()),
-                _ => {
-                    return Err(Error::invalid(
-                        "an artifact needs a PR with a url, or a release",
-                    ));
+        let (root, _) = self.find_run(run_ref).await?;
+        self.update_run(&root, run_ref, provenance, |run| {
+            let step = run.steps.last().map_or(0, |s| s.index);
+            let mut prs = Vec::new();
+            let mut releases = Vec::new();
+            for a in artifacts {
+                match &a.artifact {
+                    Some(wg::artifact::Artifact::PullRequest(pr)) if !pr.url.is_empty() => {
+                        prs.push((**pr).clone());
+                    }
+                    Some(wg::artifact::Artifact::Release(r)) => releases.push((**r).clone()),
+                    _ => {
+                        return Err(Error::invalid(
+                            "an artifact needs a PR with a url, or a release",
+                        ));
+                    }
                 }
             }
-        }
-        if prs.len() > 1 && prs.iter().all(|p| p.group.as_option().is_none()) {
-            let of = prs.len() as u32;
-            for (i, pr) in prs.iter_mut().enumerate() {
-                pr.group = wg::Group {
-                    name: run.r#ref.clone(),
-                    position: i as u32 + 1,
-                    of,
-                    ..Default::default()
+            if prs.len() > 1 && prs.iter().all(|p| p.group.as_option().is_none()) {
+                let of = prs.len() as u32;
+                for (i, pr) in prs.iter_mut().enumerate() {
+                    pr.group = wg::Group {
+                        name: run.r#ref.clone(),
+                        position: i as u32 + 1,
+                        of,
+                        ..Default::default()
+                    }
+                    .into();
                 }
-                .into();
             }
-        }
-        crate::artifact::merge_prs(
-            &mut run,
-            &prs,
-            wg::ArtifactSource::ARTIFACT_SOURCE_REPORTED,
-            step,
-        );
-        crate::artifact::merge_releases(&mut run, &releases, step);
-        // A report after a fix round's findings is a new change, even when
-        // the head hasn't been seen to move.
-        let now = buffa_types::google::protobuf::Timestamp::now();
-        for a in &mut run.artifacts {
-            if let Some(wg::artifact::Artifact::PullRequest(p)) = &a.artifact
-                && prs.iter().any(|r| r.url == p.url)
-            {
-                a.reported_at = now.clone().into();
+            crate::artifact::merge_prs(
+                run,
+                &prs,
+                wg::ArtifactSource::ARTIFACT_SOURCE_REPORTED,
+                step,
+            );
+            crate::artifact::merge_releases(run, &releases, step);
+            // A report after a fix round's findings is a new change, even when
+            // the head hasn't been seen to move.
+            let now = buffa_types::google::protobuf::Timestamp::now();
+            for a in &mut run.artifacts {
+                if let Some(wg::artifact::Artifact::PullRequest(p)) = &a.artifact
+                    && prs.iter().any(|r| r.url == p.url)
+                {
+                    a.reported_at = now.clone().into();
+                }
             }
-        }
-        run.updated_at = now.into();
-        self.put_run(&run, provenance).await?;
-        Ok(run)
+            run.updated_at = now.into();
+            Ok(true)
+        })
+        .await
     }
 
     /// Take or renew a run's lease for `holder` until `until`. It's taken
     /// when the run has no holder, `holder` has it, or the lease expired.
     /// Returns the run as leased, or `None` when another holder has it.
     ///
-    /// The check is atomic within this process (every write holds the
-    /// write lock). Across processes it isn't yet: run one reconciler per
-    /// store.
+    /// The check and the write are one [`update_run`](Self::update_run):
+    /// atomic within this process and, by the run's version, across
+    /// processes, so two reconcilers on one store never both hold it.
     pub async fn lease_run(
         &self,
         root: &str,
@@ -1166,28 +1250,31 @@ impl Factory {
         until: chrono::DateTime<Utc>,
     ) -> Result<Option<wg::Run>> {
         let _w = self.writes.lock().await;
-        let mut run = self
-            .backend
-            .runs(root)
-            .await?
-            .into_iter()
-            .find(|r| r.r#ref == run_ref)
-            .ok_or_else(|| Error::NotFound(format!("run {run_ref}")))?;
-        let expired = run
-            .lease_expiry
-            .as_option()
-            .is_none_or(|t| t.seconds < Utc::now().timestamp());
-        if !run.lease_holder.is_empty() && run.lease_holder != holder && !expired {
+        let mut refused = false;
+        let mut taken = false;
+        let (run, written) = self
+            .update_run_unlocked(root, run_ref, &mut |run: &mut wg::Run| {
+                let expired = run
+                    .lease_expiry
+                    .as_option()
+                    .is_none_or(|t| t.seconds < Utc::now().timestamp());
+                refused = !run.lease_holder.is_empty() && run.lease_holder != holder && !expired;
+                if refused {
+                    return Ok(false);
+                }
+                taken = run.lease_holder != holder;
+                run.lease_holder = holder.into();
+                run.lease_expiry = buffa_types::google::protobuf::Timestamp {
+                    seconds: until.timestamp(),
+                    ..Default::default()
+                }
+                .into();
+                Ok(true)
+            })
+            .await?;
+        if !written {
             return Ok(None);
         }
-        let taken = run.lease_holder != holder;
-        run.lease_holder = holder.into();
-        run.lease_expiry = buffa_types::google::protobuf::Timestamp {
-            seconds: until.timestamp(),
-            ..Default::default()
-        }
-        .into();
-        self.backend.put_run(root, &run).await?;
         if taken {
             // A renewal isn't news; a new holder is.
             let revision = self

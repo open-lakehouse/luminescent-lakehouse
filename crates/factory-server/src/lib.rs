@@ -52,7 +52,7 @@ use connectrpc::{
 use factory_core::authz::{self, Action, ActionSet, AuthzMode};
 use factory_core::lifecycle::NewPlan;
 use factory_core::tool::Caller;
-use factory_core::{Factory, Provenance};
+use factory_core::{Error, Factory, Provenance};
 use factory_proto::connect_gen::factory::v1::{FactoryService, FactoryServiceExt};
 use factory_proto::v1;
 use factory_proto::workgraph::v1 as wg;
@@ -950,25 +950,26 @@ impl FactoryService for FactoryApi {
     ) -> R<v1::CancelRunResponse> {
         self.check(&ctx, Action::Operate, None)?;
         let req = req.to_owned_message();
-        let (_, mut run) = self
+        let (root, run) = self
             .factory
             .find_run(required("run", &req.run)?)
             .await
             .map_err(error)?;
-        if !runs::is_live(&run) {
-            return Err(ConnectError::failed_precondition(format!(
-                "{} isn't live",
-                run.r#ref
-            )));
-        }
-        // The steps stay active until the reconciler has interrupted their
-        // sessions.
-        run.state = wg::RunState::RUN_STATE_CANCELED.into();
-        run.error = opt(&req.reason).unwrap_or("canceled").to_owned();
-        run.lease_holder.clear();
-        run.updated_at = buffa_types::google::protobuf::Timestamp::now().into();
-        self.factory
-            .put_run(&run, &provenance(&ctx))
+        let reason = opt(&req.reason).unwrap_or("canceled").to_owned();
+        let run = self
+            .factory
+            .update_run(&root, &run.r#ref, &provenance(&ctx), |run| {
+                if !runs::is_live(run) {
+                    return Err(Error::precondition(format!("{} isn't live", run.r#ref)));
+                }
+                // The steps stay active until the reconciler has interrupted
+                // their sessions.
+                run.state = wg::RunState::RUN_STATE_CANCELED.into();
+                run.error.clone_from(&reason);
+                run.lease_holder.clear();
+                run.updated_at = buffa_types::google::protobuf::Timestamp::now().into();
+                Ok(true)
+            })
             .await
             .map_err(error)?;
         Response::ok(v1::CancelRunResponse {
@@ -1007,8 +1008,19 @@ impl FactoryService for FactoryApi {
             runs::intervene(&self.factory, &root, &mut run, info, &who)
                 .await
                 .map_err(error)?;
-            run.updated_at = buffa_types::google::protobuf::Timestamp::now().into();
-            self.factory.put_run(&run, &who).await.map_err(error)?;
+            run = self
+                .factory
+                .update_run(&root, &run.r#ref, &who, |stored| {
+                    if !runs::is_live(stored) {
+                        return Err(Error::precondition(format!("{} isn't live", stored.r#ref)));
+                    }
+                    stored.state = run.state;
+                    stored.pause = run.pause.clone();
+                    stored.updated_at = buffa_types::google::protobuf::Timestamp::now().into();
+                    Ok(true)
+                })
+                .await
+                .map_err(error)?;
         }
         Response::ok(v1::PauseRunResponse {
             run: run.into(),
