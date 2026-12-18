@@ -542,6 +542,24 @@ async fn an_agent_reads_and_amends_its_plan() {
     )
     .await;
     assert_eq!(note["annotation"]["kind"], factory_core::schema::LEARNING);
+    // `evidence` is a list, and the schema says so; one given as a string is
+    // refused with the shape (#412).
+    let tools = client.list_all_tools().await.unwrap();
+    let annotate = tools.iter().find(|t| t.name == "annotate").unwrap();
+    let learning = &annotate.input_schema["properties"]["payload"]["anyOf"][0];
+    assert_eq!(learning["title"], "Learning");
+    assert_eq!(learning["properties"]["evidence"]["type"], "array");
+    let err = call_err(
+        &client,
+        "annotate",
+        json!({
+            "node": new_ref, "kind": "Learning",
+            "payload": { "lesson": "Lists are lists.", "evidence": "https://example.com/pr/1" }
+        }),
+    )
+    .await;
+    assert!(err.contains("expected a sequence"), "{err}");
+    assert!(err.contains("evidence: [string]"), "{err}");
     let err = call_err(
         &client,
         "add_item",

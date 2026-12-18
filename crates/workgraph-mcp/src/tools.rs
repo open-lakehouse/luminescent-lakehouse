@@ -21,6 +21,7 @@ use factory_core::{Error, Result, condition, lifecycle, payload};
 use factory_proto::workgraph::v1 as wg;
 use serde_json::{Map, Value, json};
 
+use crate::payloads;
 use crate::render::{self, holds, phase};
 
 /// The names of the built-in tools. An extension can't reuse them.
@@ -164,17 +165,20 @@ fn graph() -> Vec<ToolSpec> {
             Op::AddItem,
             "add_item",
             "Add an item",
-            "Add an item under `parent`. It lands proposed: nothing runs it until the plan's \
-             revision is approved. `kind` is a node kind's short name (`Task`, `Gate`, \
-             `Decision`) or its type URL; `payload` is that kind's message as proto-JSON. \
-             Returns the new item.",
+            &format!(
+                "Add an item under `parent`. It lands proposed: nothing runs it until the plan's \
+                 revision is approved. `kind` is a node kind's short name (`Task`, `Gate`, \
+                 `Decision`) or its type URL; `payload` is that kind's message as proto-JSON: \
+                 {}. Returns the new item.",
+                payloads::shapes(&payloads::node_kinds())
+            ),
             object(
                 json!({
                     "parent": { "type": "string", "description": "The parent item's ref." },
                     "kind": { "type": "string" },
                     "title": { "type": "string" },
                     "body": { "type": "string", "description": "Markdown." },
-                    "payload": { "type": "object", "description": "The kind's message as proto-JSON; `@type` may be left out." },
+                    "payload": payloads::payload_schema(&payloads::node_kinds(), "The kind's message as proto-JSON; `@type` may be left out."),
                     "labels": { "type": "object", "additionalProperties": { "type": "string" } }
                 }),
                 &["parent", "kind", "title"],
@@ -195,7 +199,7 @@ fn graph() -> Vec<ToolSpec> {
                     "ref": { "type": "string", "description": "The item's ref." },
                     "title": { "type": "string" },
                     "body": { "type": "string", "description": "Markdown." },
-                    "payload": { "type": "object", "description": "The kind's message as proto-JSON; `@type` may be left out. Replaces the payload whole." },
+                    "payload": payloads::payload_schema(&payloads::node_kinds(), "The kind's message as proto-JSON; `@type` may be left out. Replaces the payload whole."),
                     "labels": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Replaces the item's labels whole." },
                     "etag": { "type": "string", "description": "The item's etag the change is based on (`metadata.etag` in `item_read`)." }
                 }),
@@ -221,14 +225,17 @@ fn graph() -> Vec<ToolSpec> {
             Op::Annotate,
             "annotate",
             "Annotate an item",
-            "Attach a record to an item, outside the plan's content (not part of its revision): \
-             a `Learning` ({lesson, evidence}), a `ReconcileNote` ({text}), a `ReviewVerdict` \
-             ({run, step, pass, findings}), or another annotation type by type URL.",
+            &format!(
+                "Attach a record to an item, outside the plan's content (not part of its \
+                 revision). `payload` is the kind's message as proto-JSON: {}, or another \
+                 annotation type's by type URL. A `[string]` field is a list, even of one.",
+                payloads::shapes(&payloads::annotation_kinds())
+            ),
             object(
                 json!({
                     "node": { "type": "string" },
                     "kind": { "type": "string", "description": "`Learning`, `ReconcileNote`, `ReviewVerdict`, `DecisionOutcome`, or a type URL." },
-                    "payload": { "type": "object", "description": "The annotation's message as proto-JSON." }
+                    "payload": payloads::payload_schema(&payloads::annotation_kinds(), "The annotation's message as proto-JSON; `@type` may be left out.")
                 }),
                 &["node", "kind"],
             ),
@@ -249,7 +256,7 @@ fn graph() -> Vec<ToolSpec> {
                     "node": { "type": "string", "description": "The item the change concerns." },
                     "run": { "type": "string", "description": "The run proposing it, when a run's session does. Defaults to this session's run." },
                     "summary": { "type": "string", "description": "What to change and why (Markdown)." },
-                    "changes": { "description": "The change itself, structured, if it helps (items to add, fields to edit)." },
+                    "changes": { "anyOf": [{ "type": "object" }, { "type": "array" }], "description": "The change itself, structured, if it helps (items to add, fields to edit)." },
                     "draft": {
                         "type": "object",
                         "description": "A task to add if the proposal is accepted.",
@@ -279,6 +286,7 @@ fn graph() -> Vec<ToolSpec> {
                     "group": { "type": "string", "description": "A name for the group (a stack's name). Defaults to the run's ref." },
                     "prs": {
                         "type": "array",
+                        "description": "The PRs, in landing order: a list, even of one.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -296,6 +304,7 @@ fn graph() -> Vec<ToolSpec> {
                     },
                     "releases": {
                         "type": "array",
+                        "description": "The releases the change published: a list, even of one.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -395,7 +404,12 @@ fn any(type_url: &str, payload: Option<&Value>) -> Result<Option<Any>> {
             map.insert("@type".into(), type_url.into());
         }
     }
-    from_json("payload", Value::Object(map)).map(Some)
+    from_json("payload", Value::Object(map))
+        .map(Some)
+        .map_err(|e| match (e, payloads::shape_of(type_url)) {
+            (Error::InvalidArgument(m), Some(shape)) => Error::invalid(format!("{m} ({shape})")),
+            (e, _) => e,
+        })
 }
 
 impl Builtin {
