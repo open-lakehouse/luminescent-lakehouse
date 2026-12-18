@@ -5711,6 +5711,39 @@ pub struct OmnigentSession {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_default_enum_value"
     )]
     pub cleanup: ::buffa::EnumValue<SessionCleanup>,
+    /// How many times the factory restarted it because its MCP client lost the
+    /// factory's MCP server (a call failed with "has no live session", #410).
+    ///
+    /// Field 16: `mcp_restarts`
+    #[serde(
+        rename = "mcpRestarts",
+        alias = "mcp_restarts",
+        with = "::buffa::json_helpers::uint32",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
+    )]
+    pub mcp_restarts: u32,
+    /// When it last did: a failed call from before then is the one it
+    /// restarted for.
+    ///
+    /// Field 17: `mcp_restarted_at`
+    #[serde(
+        rename = "mcpRestartedAt",
+        alias = "mcp_restarted_at",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub mcp_restarted_at: ::buffa::MessageField<
+        ::buffa_types::google::protobuf::Timestamp,
+    >,
+    /// Whether a `stalled` item was raised once the restarts ran out.
+    ///
+    /// Field 18: `mcp_raised`
+    #[serde(
+        rename = "mcpRaised",
+        alias = "mcp_raised",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub mcp_raised: bool,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -5733,6 +5766,9 @@ impl ::core::fmt::Debug for OmnigentSession {
             .field("items_cursor", &self.items_cursor)
             .field("last_turn_cancelled", &self.last_turn_cancelled)
             .field("cleanup", &self.cleanup)
+            .field("mcp_restarts", &self.mcp_restarts)
+            .field("mcp_restarted_at", &self.mcp_restarted_at)
+            .field("mcp_raised", &self.mcp_raised)
             .finish()
     }
 }
@@ -5830,6 +5866,20 @@ impl ::buffa::Message for OmnigentSession {
             if val != 0 {
                 size += 1u32 + ::buffa::types::int32_encoded_len(val) as u32;
             }
+        }
+        if self.mcp_restarts != 0u32 {
+            size += 2u32 + ::buffa::types::uint32_encoded_len(self.mcp_restarts) as u32;
+        }
+        if self.mcp_restarted_at.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.mcp_restarted_at.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 2u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
+        if self.mcp_raised {
+            size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
@@ -5948,6 +5998,25 @@ impl ::buffa::Message for OmnigentSession {
                     .encode(buf);
                 ::buffa::types::encode_int32(val, buf);
             }
+        }
+        if self.mcp_restarts != 0u32 {
+            ::buffa::encoding::Tag::new(16u32, ::buffa::encoding::WireType::Varint)
+                .encode(buf);
+            ::buffa::types::encode_uint32(self.mcp_restarts, buf);
+        }
+        if self.mcp_restarted_at.is_set() {
+            ::buffa::encoding::Tag::new(
+                    17u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+            self.mcp_restarted_at.write_to(__cache, buf);
+        }
+        if self.mcp_raised {
+            ::buffa::encoding::Tag::new(18u32, ::buffa::encoding::WireType::Varint)
+                .encode(buf);
+            ::buffa::types::encode_bool(self.mcp_raised, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -6124,6 +6193,40 @@ impl ::buffa::Message for OmnigentSession {
                     ::buffa::types::decode_int32(buf)?,
                 );
             }
+            16u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 16u32,
+                        expected: 0u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                self.mcp_restarts = ::buffa::types::decode_uint32(buf)?;
+            }
+            17u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 17u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::Message::merge_length_delimited(
+                    self.mcp_restarted_at.get_or_insert_default(),
+                    buf,
+                    depth,
+                )?;
+            }
+            18u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 18u32,
+                        expected: 0u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                self.mcp_raised = ::buffa::types::decode_bool(buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, depth)?);
@@ -6147,6 +6250,9 @@ impl ::buffa::Message for OmnigentSession {
         self.items_cursor.clear();
         self.last_turn_cancelled = false;
         self.cleanup = ::buffa::EnumValue::from(0);
+        self.mcp_restarts = 0u32;
+        self.mcp_restarted_at = ::buffa::MessageField::none();
+        self.mcp_raised = false;
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -28587,6 +28693,22 @@ pub mod __buffa {
             ///
             /// Field 15: `cleanup`
             pub cleanup: ::buffa::EnumValue<super::super::SessionCleanup>,
+            /// How many times the factory restarted it because its MCP client lost the
+            /// factory's MCP server (a call failed with "has no live session", #410).
+            ///
+            /// Field 16: `mcp_restarts`
+            pub mcp_restarts: u32,
+            /// When it last did: a failed call from before then is the one it
+            /// restarted for.
+            ///
+            /// Field 17: `mcp_restarted_at`
+            pub mcp_restarted_at: ::buffa::MessageFieldView<
+                ::buffa_types::google::protobuf::__buffa::view::TimestampView<'a>,
+            >,
+            /// Whether a `stalled` item was raised once the restarts ran out.
+            ///
+            /// Field 18: `mcp_raised`
+            pub mcp_raised: bool,
             pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
         }
         impl<'a> OmnigentSessionView<'a> {
@@ -28817,6 +28939,52 @@ pub mod __buffa {
                                 ::buffa::types::decode_int32(&mut cur)?,
                             );
                         }
+                        16u32 => {
+                            if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 16u32,
+                                    expected: 0u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.mcp_restarts = ::buffa::types::decode_uint32(&mut cur)?;
+                        }
+                        17u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 17u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            if depth == 0 {
+                                return Err(::buffa::DecodeError::RecursionLimitExceeded);
+                            }
+                            let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                            match view.mcp_restarted_at.as_mut() {
+                                Some(existing) => existing._merge_into_view(sub, depth - 1)?,
+                                None => {
+                                    view.mcp_restarted_at = ::buffa::MessageFieldView::set(
+                                        ::buffa_types::google::protobuf::__buffa::view::TimestampView::_decode_depth(
+                                            sub,
+                                            depth - 1,
+                                        )?,
+                                    );
+                                }
+                            }
+                        }
+                        18u32 => {
+                            if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 18u32,
+                                    expected: 0u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.mcp_raised = ::buffa::types::decode_bool(&mut cur)?;
+                        }
                         9u32 => {
                             if tag.wire_type()
                                 != ::buffa::encoding::WireType::LengthDelimited
@@ -28908,6 +29076,16 @@ pub mod __buffa {
                     items_cursor: self.items_cursor.to_string(),
                     last_turn_cancelled: self.last_turn_cancelled,
                     cleanup: self.cleanup,
+                    mcp_restarts: self.mcp_restarts,
+                    mcp_restarted_at: match self.mcp_restarted_at.as_option() {
+                        Some(v) => {
+                            ::buffa::MessageField::<
+                                ::buffa_types::google::protobuf::Timestamp,
+                            >::some(v.to_owned_from_source(__buffa_src))
+                        }
+                        None => ::buffa::MessageField::none(),
+                    },
+                    mcp_raised: self.mcp_raised,
                     __buffa_unknown_fields: self
                         .__buffa_unknown_fields
                         .to_owned()
@@ -29003,6 +29181,23 @@ pub mod __buffa {
                     if val != 0 {
                         size += 1u32 + ::buffa::types::int32_encoded_len(val) as u32;
                     }
+                }
+                if self.mcp_restarts != 0u32 {
+                    size
+                        += 2u32
+                            + ::buffa::types::uint32_encoded_len(self.mcp_restarts)
+                                as u32;
+                }
+                if self.mcp_restarted_at.is_set() {
+                    let __slot = __cache.reserve();
+                    let inner_size = self.mcp_restarted_at.compute_size(__cache);
+                    __cache.set(__slot, inner_size);
+                    size
+                        += 2u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                            + inner_size;
+                }
+                if self.mcp_raised {
+                    size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
                 }
                 size += self.__buffa_unknown_fields.encoded_len() as u32;
                 size
@@ -29141,6 +29336,31 @@ pub mod __buffa {
                         ::buffa::types::encode_int32(val, buf);
                     }
                 }
+                if self.mcp_restarts != 0u32 {
+                    ::buffa::encoding::Tag::new(
+                            16u32,
+                            ::buffa::encoding::WireType::Varint,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_uint32(self.mcp_restarts, buf);
+                }
+                if self.mcp_restarted_at.is_set() {
+                    ::buffa::encoding::Tag::new(
+                            17u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+                    self.mcp_restarted_at.write_to(__cache, buf);
+                }
+                if self.mcp_raised {
+                    ::buffa::encoding::Tag::new(
+                            18u32,
+                            ::buffa::encoding::WireType::Varint,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_bool(self.mcp_raised, buf);
+                }
                 self.__buffa_unknown_fields.write_to(buf);
             }
         }
@@ -29239,6 +29459,29 @@ pub mod __buffa {
                     &self.cleanup,
                 ) {
                     __map.serialize_entry("cleanup", &self.cleanup)?;
+                }
+                if !::buffa::json_helpers::skip_if::is_zero_u32(&self.mcp_restarts) {
+                    struct _W(u32);
+                    impl ::serde::Serialize for _W {
+                        fn serialize<__S: ::serde::Serializer>(
+                            &self,
+                            __s: __S,
+                        ) -> ::core::result::Result<__S::Ok, __S::Error> {
+                            ::buffa::json_helpers::uint32::serialize(&self.0, __s)
+                        }
+                    }
+                    __map.serialize_entry("mcpRestarts", &_W(self.mcp_restarts))?;
+                }
+                {
+                    if let ::core::option::Option::Some(__v) = self
+                        .mcp_restarted_at
+                        .as_option()
+                    {
+                        __map.serialize_entry("mcpRestartedAt", __v)?;
+                    }
+                }
+                if self.mcp_raised {
+                    __map.serialize_entry("mcpRaised", &self.mcp_raised)?;
                 }
                 __map.end()
             }
@@ -29457,6 +29700,33 @@ pub mod __buffa {
             #[must_use]
             pub fn cleanup(&self) -> ::buffa::EnumValue<super::super::SessionCleanup> {
                 self.0.reborrow().cleanup
+            }
+            /// How many times the factory restarted it because its MCP client lost the
+            /// factory's MCP server (a call failed with "has no live session", #410).
+            ///
+            /// Field 16: `mcp_restarts`
+            #[must_use]
+            pub fn mcp_restarts(&self) -> u32 {
+                self.0.reborrow().mcp_restarts
+            }
+            /// When it last did: a failed call from before then is the one it
+            /// restarted for.
+            ///
+            /// Field 17: `mcp_restarted_at`
+            #[must_use]
+            pub fn mcp_restarted_at(
+                &self,
+            ) -> &::buffa::MessageFieldView<
+                ::buffa_types::google::protobuf::__buffa::view::TimestampView<'_>,
+            > {
+                &self.0.reborrow().mcp_restarted_at
+            }
+            /// Whether a `stalled` item was raised once the restarts ran out.
+            ///
+            /// Field 18: `mcp_raised`
+            #[must_use]
+            pub fn mcp_raised(&self) -> bool {
+                self.0.reborrow().mcp_raised
             }
         }
         impl ::core::convert::From<::buffa::OwnedView<OmnigentSessionView<'static>>>

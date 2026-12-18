@@ -40,7 +40,7 @@ use serde_json::{Map, Value};
 
 use super::{
     AgentRef, Ask, AskAction, ChildSession, Created, DetectedPr, DetectedPrs, DriverEvent,
-    HarnessState, HostInfo, INTERRUPTED, OmnigentDriver, SessionItem, SessionLabels,
+    HarnessState, HostInfo, INTERRUPTED, McpFailure, OmnigentDriver, SessionItem, SessionLabels,
     SessionRequest, SessionSnapshot, SessionStatus, SliceKeys,
 };
 use crate::{Error, Result};
@@ -645,6 +645,24 @@ impl FakeDriver {
                 DriverEvent::Status(SessionStatus::Failed),
             ],
         );
+    }
+
+    /// A tool call of the session's fails with `output`: Omnigent records
+    /// the call and its output, and the snapshot lists it if it reads as a
+    /// dead MCP client ([`super::dead_mcp`]).
+    pub fn tool_failed(&self, id: &str, tool: &str, output: &str) {
+        self.with(|s| {
+            s.next_item += 1;
+            let failure = super::dead_mcp(tool, output).map(|server| McpFailure {
+                call_id: format!("call-{}", s.next_item),
+                tool: tool.into(),
+                server,
+                output: output.into(),
+                created_at: s.now.unwrap_or_else(|| chrono::Utc::now().timestamp()),
+            });
+            let x = s.sessions.get_mut(id).expect("no such fake session");
+            x.snapshot.mcp_failures.extend(failure);
+        });
     }
 
     /// The session's spend so far.

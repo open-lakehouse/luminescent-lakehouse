@@ -377,6 +377,57 @@ pub struct SessionSnapshot {
     /// Whether its last turn was cancelled (an interrupt, a declined ask)
     /// and no turn has started since.
     pub last_turn_cancelled: bool,
+    /// Its tool calls that failed because its MCP client lost the server
+    /// ([`dead_mcp`]), oldest first.
+    pub mcp_failures: Vec<McpFailure>,
+}
+
+/// A tool call that failed because the session's MCP client has no
+/// connection to the server any more.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct McpFailure {
+    pub call_id: String,
+    /// The tool as the agent called it, e.g. `workgraph__item_read`.
+    pub tool: String,
+    /// The MCP server, e.g. `workgraph`.
+    pub server: String,
+    pub output: String,
+    /// Epoch seconds.
+    pub created_at: i64,
+}
+
+/// What Omnigent's MCP client raises once its connection's lifecycle task
+/// has failed: it never reconnects, so every later call fails the same way
+/// (`omnigent/tools/mcp.py`, #410).
+pub const MCP_NO_SESSION: &str = "has no live session";
+
+/// What the runner tells the agent instead of a tool call's own error,
+/// which it logs (`runner/app_support.py`).
+pub const RUNNER_MASKED: &str = "Request failed on the runner";
+
+/// The MCP server whose client is dead, if a tool call to `tool` with
+/// `output` reads as one: the client's own error, which names it, or the
+/// runner's masked one on an MCP tool (`<server>__<tool>`, or Claude Code's
+/// `mcp__<server>__<tool>`). The masked error also hides a call's own
+/// failures (a bad argument), so a caller caps what it does about one.
+pub fn dead_mcp(tool: &str, output: &str) -> Option<String> {
+    let named = || {
+        let at = output.find("MCP server '")? + "MCP server '".len();
+        let len = output[at..].find('\'')?;
+        Some(output[at..at + len].to_owned())
+    };
+    let prefix = || {
+        let name = tool.strip_prefix("mcp__").unwrap_or(tool);
+        let (server, rest) = name.split_once("__")?;
+        (!server.is_empty() && !rest.is_empty()).then(|| server.to_owned())
+    };
+    if output.contains(MCP_NO_SESSION) {
+        named().or_else(prefix)
+    } else if output.contains(RUNNER_MASKED) {
+        prefix()
+    } else {
+        None
+    }
 }
 
 /// A user message in a session's history.
@@ -703,6 +754,29 @@ mod tests {
         ] {
             assert_eq!(SessionStatus::parse(s).as_str(), s);
         }
+    }
+
+    #[test]
+    fn a_dead_mcp_reads_from_the_call() {
+        let gone = "RuntimeError: MCP server 'workgraph' has no live session — call connect() \
+                    before call_tool()";
+        let masked =
+            "Request failed on the runner; see the runner log for details: ~/.omnigent/logs/r.log";
+        assert_eq!(
+            dead_mcp("workgraph__item_read", gone).as_deref(),
+            Some("workgraph")
+        );
+        assert_eq!(dead_mcp("anything", gone).as_deref(), Some("workgraph"));
+        assert_eq!(
+            dead_mcp("workgraph__propose", masked).as_deref(),
+            Some("workgraph")
+        );
+        assert_eq!(
+            dead_mcp("mcp__workgraph__annotate", masked).as_deref(),
+            Some("workgraph")
+        );
+        assert_eq!(dead_mcp("bash", masked), None, "not an MCP tool");
+        assert_eq!(dead_mcp("workgraph__item_read", "{\"ok\": true}"), None);
     }
 
     #[test]
