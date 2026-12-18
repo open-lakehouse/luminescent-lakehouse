@@ -524,6 +524,7 @@ impl Reconciler {
         if execution.is_some() && lifecycle::phase(&plan) == wg::PlanPhase::PLAN_PHASE_EXECUTING {
             self.amend(root).await?;
             self.dispatch(root).await?;
+            self.resolve_canceled(root).await?;
             self.factory.finish_plan(root, &self.who).await?;
         }
         let choice = execution
@@ -549,22 +550,182 @@ impl Reconciler {
                 && has_active(&run)
             {
                 self.interrupt_canceled(root, run).await?;
-            } else if cleanup_due(&run, completed.contains(&run.node))
-                || self
-                    .cleanup
-                    .lock()
-                    .await
-                    .contains(&(root.to_owned(), run.r#ref.clone()))
-            {
+            } else {
                 let before = run.clone();
                 let mut run = run;
+                // A kept branch's PRs, polled after the run ended: once all
+                // are merged or closed, its commits are on the remote.
+                let mut changed = self.poll_kept(&mut run, pass).await;
                 let node_done = completed.contains(&run.node);
-                if self.end_sessions(root, &mut run, node_done).await {
+                if cleanup_due(&run, node_done)
+                    || self
+                        .cleanup
+                        .lock()
+                        .await
+                        .contains(&(root.to_owned(), run.r#ref.clone()))
+                {
+                    changed |= self.end_sessions(root, &mut run, node_done).await;
+                }
+                if changed {
                     self.write_back(root, &before, run).await?;
                 }
             }
         }
+        let phase = lifecycle::phase(&self.factory.plan_state(root).await?);
+        if matches!(
+            phase,
+            wg::PlanPhase::PLAN_PHASE_DONE | wg::PlanPhase::PLAN_PHASE_ABANDONED
+        ) {
+            self.ask_cleanup(root).await?;
+        }
         self.apply_resolutions(root).await
+    }
+
+    /// Executing nodes whose last run was canceled, with no retry: nothing
+    /// else will resolve them, so `finish_plan` would wait for them forever.
+    /// One that nothing open waits on is dropped. One that blocks open nodes
+    /// isn't, since a dropped node counts as resolved and they would start
+    /// without its work: a `stalled` item asks a person to retry or drop it.
+    async fn resolve_canceled(&self, root: &str) -> Result<()> {
+        let state = self.factory.graph(root).await?;
+        let graph = &state.graph;
+        let runs = self.factory.runs(root).await?;
+        let phase = |r: &str| {
+            graph
+                .nodes
+                .iter()
+                .find(|n| n.r#ref == r)
+                .and_then(|n| n.status.as_option())
+                .and_then(|s| s.phase.as_known())
+                .unwrap_or(wg::Phase::PHASE_UNSPECIFIED)
+        };
+        for node in &graph.nodes {
+            if node.r#ref == graph.root || phase(&node.r#ref) != wg::Phase::PHASE_APPROVED {
+                continue;
+            }
+            let mine: Vec<&wg::Run> = runs.iter().filter(|r| r.node == node.r#ref).collect();
+            if mine.iter().any(|r| runs::is_live(r)) {
+                continue;
+            }
+            let Some(last) = mine.iter().max_by_key(|r| r.attempt) else {
+                continue;
+            };
+            if last.state.as_known() != Some(wg::RunState::RUN_STATE_CANCELED) {
+                continue;
+            }
+            let waiting: Vec<String> = graph
+                .edges
+                .iter()
+                .filter(|e| e.kind == schema::BLOCKED_BY && e.to == node.r#ref)
+                .filter(|e| {
+                    !matches!(
+                        phase(&e.from),
+                        wg::Phase::PHASE_DONE | wg::Phase::PHASE_DROPPED
+                    )
+                })
+                .filter_map(|e| graph.nodes.iter().find(|n| n.r#ref == e.from))
+                .map(|n| n.spec.title.clone())
+                .collect();
+            if waiting.is_empty() {
+                self.factory
+                    .set_phase(&node.r#ref, wg::Phase::PHASE_DROPPED, &self.who)
+                    .await?;
+                tracing::info!(root, node = %node.r#ref, run = %last.r#ref, "canceled with no retry: dropped");
+            } else {
+                let summary = format!(
+                    "{CANCELED_SUMMARY}these wait on it: {}. Retry it, or drop it to let them start \
+                     without it",
+                    waiting.join(", ")
+                );
+                self.raise_once(
+                    root,
+                    last,
+                    wg::AttentionKind::ATTENTION_KIND_STALLED,
+                    summary,
+                    |a| a.summary.starts_with(CANCELED_SUMMARY),
+                )
+                .await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The plan has ended: each run whose worktree is still kept, with
+    /// nothing to show its commits are on the remote, gets one `cleanup`
+    /// item. Omnigent deletes a branch with `git branch -D`, so only a
+    /// person decides to lose what may be only there.
+    async fn ask_cleanup(&self, root: &str) -> Result<()> {
+        for run in self.factory.runs(root).await? {
+            if runs::is_live(&run) {
+                continue;
+            }
+            let kept: Vec<String> = run
+                .steps
+                .iter()
+                .filter_map(executor::session_of)
+                .filter(|s| s.cleanup.as_known() == Some(wg::SessionCleanup::SESSION_CLEANUP_KEPT))
+                .filter_map(|s| {
+                    s.spec
+                        .as_option()
+                        .map(|x| format!("`{}` on host `{}`", x.branch, x.host_id))
+                })
+                .collect();
+            if kept.is_empty() {
+                continue;
+            }
+            let summary = format!(
+                "the plan has ended, and the worktree of {} is kept: it may hold commits that \
+                 aren't on the remote (the run had no PR, or one is still open). Accept to delete \
+                 the worktree and its branch, or dismiss to keep them",
+                kept.join(", ")
+            );
+            self.raise_once(
+                root,
+                &run,
+                wg::AttentionKind::ATTENTION_KIND_CLEANUP,
+                summary,
+                |_| true,
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// Poll a kept branch's open PRs on the code host, every
+    /// `poll_every` passes, as a live run's are. Returns whether one changed.
+    async fn poll_kept(&self, run: &mut wg::Run, pass: u64) -> bool {
+        let Some(host) = &self.code_host else {
+            return false;
+        };
+        if !pass.is_multiple_of(self.config.poll_every.max(1)) {
+            return false;
+        }
+        let kept = run
+            .steps
+            .iter()
+            .filter_map(executor::session_of)
+            .any(|s| s.cleanup.as_known() == Some(wg::SessionCleanup::SESSION_CLEANUP_KEPT));
+        if !kept {
+            return false;
+        }
+        let open: Vec<String> = executor::pull_requests(run)
+            .iter()
+            .filter(|p| p.state != "merged" && p.state != "closed" && host.handles(&p.url))
+            .map(|p| p.url.clone())
+            .collect();
+        let before = run.artifacts.clone();
+        for url in open {
+            match host.pull_request(&url).await {
+                Ok(status) => artifact::merge_prs(
+                    run,
+                    &[artifact::from_status(&status)],
+                    wg::ArtifactSource::ARTIFACT_SOURCE_CODE_HOST,
+                    0,
+                ),
+                Err(e) => tracing::warn!(url, "code host: {e}"),
+            }
+        }
+        run.artifacts != before
     }
 
     /// Keep the error driving a run failed with on the run
@@ -879,6 +1040,8 @@ impl Reconciler {
             .map(|s| s.cost_usd)
             .sum();
         if runs::is_live(&before) && !runs::is_live(&run) {
+            // A run that completed is this node's run that completed: its
+            // PRs are merged, so its branches go whatever their state reads.
             let completed = run.state.as_known() == Some(wg::RunState::RUN_STATE_COMPLETED);
             self.end_sessions(root, &mut run, completed).await;
         }
@@ -1904,6 +2067,38 @@ impl Reconciler {
         Ok(())
     }
 
+    /// [`Self::raise`], once per run: not again after a person resolved the
+    /// item either. `same` picks the run's items of `kind` that count.
+    async fn raise_once(
+        &self,
+        root: &str,
+        run: &wg::Run,
+        kind: wg::AttentionKind,
+        summary: String,
+        same: impl Fn(&wg::Attention) -> bool,
+    ) -> Result<()> {
+        let all = self.factory.attention(Some(root), true).await?;
+        if all
+            .iter()
+            .any(|a| a.run == run.r#ref && a.kind.as_known() == Some(kind) && same(a))
+        {
+            return Ok(());
+        }
+        self.factory
+            .raise_attention(
+                wg::Attention {
+                    kind: kind.into(),
+                    node: run.node.clone(),
+                    run: run.r#ref.clone(),
+                    summary,
+                    ..Default::default()
+                },
+                &self.who,
+            )
+            .await?;
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn apply(
         &self,
@@ -2393,6 +2588,90 @@ impl Reconciler {
         self.write_back(root, &before, run).await.map(drop)
     }
 
+    /// A `stalled` item resolved with `drop`: drop its node, so the plan can
+    /// finish without it, and cancel the node's run if it's still live.
+    async fn drop_node(&self, root: &str, item: &wg::Attention) -> Result<()> {
+        if !item.run.is_empty() {
+            let mut canceled = false;
+            let run = self
+                .factory
+                .update_run(root, &item.run, &self.who, |run| {
+                    canceled = runs::is_live(run);
+                    if canceled {
+                        run.state = wg::RunState::RUN_STATE_CANCELED.into();
+                        run.error = "canceled: its node was dropped".into();
+                        run.pause = Default::default();
+                    }
+                    Ok(canceled)
+                })
+                .await?;
+            if canceled {
+                self.interrupt_canceled(root, run).await?;
+            }
+        }
+        let by = Provenance::new(item.resolved_by.clone(), "attention");
+        self.factory
+            .set_phase(&item.node, wg::Phase::PHASE_DROPPED, &by)
+            .await?;
+        tracing::info!(root, node = %item.node, "dropped by a person");
+        Ok(())
+    }
+
+    /// A `cleanup` item accepted: delete the run's kept sessions with their
+    /// worktrees and branches. Returns whether all are gone; an offline
+    /// host's wait for a later pass.
+    async fn delete_kept(&self, root: &str, run_ref: &str) -> Result<bool> {
+        let mut run = self.factory.run(root, run_ref).await?;
+        let before = run.clone();
+        let online = self.online_hosts().await;
+        let mut done = true;
+        let mut changed = false;
+        for step in &mut run.steps {
+            let Some(mut s) = executor::session_of(step) else {
+                continue;
+            };
+            if s.cleanup.as_known() != Some(wg::SessionCleanup::SESSION_CLEANUP_KEPT) {
+                continue;
+            }
+            let host = s
+                .spec
+                .as_option()
+                .map(|x| x.host_id.clone())
+                .unwrap_or_default();
+            if !online.contains(&host) {
+                tracing::info!(session = %s.session_id, host, "cleanup waits for the host to come back online");
+                done = false;
+                continue;
+            }
+            if self.delete_session(&mut s).await {
+                s.cleanup = wg::SessionCleanup::SESSION_CLEANUP_DELETED.into();
+            } else {
+                done = false;
+            }
+            step.payload = payload::pack(&s).into();
+            changed = true;
+        }
+        if changed {
+            self.write_back(root, &before, run).await?;
+        }
+        Ok(done)
+    }
+
+    /// The hosts that are online now; none when they can't be listed.
+    async fn online_hosts(&self) -> HashSet<String> {
+        match self.driver.hosts().await {
+            Ok(hosts) => hosts
+                .into_iter()
+                .filter(|h| h.online)
+                .map(|h| h.id)
+                .collect(),
+            Err(e) => {
+                tracing::warn!("listing hosts: {e}");
+                HashSet::new()
+            }
+        }
+    }
+
     /// Write `run` back after this pass's slow work, on top of the run as
     /// stored now ([`runs::rebase`]): `before` is the run as the pass read
     /// it. Returns the run as written.
@@ -2500,19 +2779,7 @@ impl Reconciler {
                     .then_some(wg::SessionCleanup::SESSION_CLEANUP_KEPT),
                 Cleanup::Delete => {
                     if online.is_none() {
-                        online = match self.driver.hosts().await {
-                            Ok(hosts) => Some(
-                                hosts
-                                    .into_iter()
-                                    .filter(|h| h.online)
-                                    .map(|h| h.id)
-                                    .collect(),
-                            ),
-                            Err(e) => {
-                                tracing::warn!("listing hosts: {e}");
-                                Some(HashSet::new())
-                            }
-                        };
+                        online = Some(self.online_hosts().await);
                     }
                     let host = s.spec.as_option().map(|x| x.host_id.as_str()).unwrap_or("");
                     if online.as_ref().is_some_and(|o| o.contains(host)) {
@@ -2808,6 +3075,28 @@ impl Reconciler {
                         .await?;
                     if canceled {
                         self.interrupt_canceled(root, run).await?;
+                    }
+                }
+                (Some(wg::AttentionKind::ATTENTION_KIND_STALLED), "drop")
+                    if !item.node.is_empty() =>
+                {
+                    if let Err(e) = self.drop_node(root, &item).await {
+                        tracing::warn!(item = %item.r#ref, "dropping the node: {e}");
+                        continue;
+                    }
+                }
+                (Some(wg::AttentionKind::ATTENTION_KIND_CLEANUP), "accept")
+                    if !item.run.is_empty() =>
+                {
+                    match self.delete_kept(root, &item.run).await {
+                        Ok(true) => {}
+                        // An offline host, or a failed call: the next pass
+                        // tries again.
+                        Ok(false) => continue,
+                        Err(e) => {
+                            tracing::warn!(item = %item.r#ref, "deleting the kept worktrees: {e}");
+                            continue;
+                        }
                     }
                 }
                 (Some(wg::AttentionKind::ATTENTION_KIND_PROPOSAL), "accept" | "decline") => {
@@ -3542,6 +3831,9 @@ fn has_active(run: &wg::Run) -> bool {
 
 /// The session's unarchived children, deepest first, then the session
 /// itself: (id, status), in the order they're archived.
+/// How a canceled node's `stalled` item starts ([`Reconciler::resolve_canceled`]).
+const CANCELED_SUMMARY: &str = "canceled with no retry, and ";
+
 /// What a run's end does with one of its sessions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Cleanup {
@@ -3588,14 +3880,15 @@ fn prs_settled(run: &wg::Run) -> bool {
 }
 
 /// Whether an ended run's sessions still need cleaning up: one is pending,
-/// or kept while `node_done` says a run of its node has completed.
+/// or kept while `node_done` says a run of its node has completed, or its
+/// PRs have all been merged or closed since.
 fn cleanup_due(run: &wg::Run, node_done: bool) -> bool {
     run.steps
         .iter()
         .filter_map(executor::session_of)
         .any(|s| match s.cleanup.as_known() {
             Some(wg::SessionCleanup::SESSION_CLEANUP_PENDING) => true,
-            Some(wg::SessionCleanup::SESSION_CLEANUP_KEPT) => node_done,
+            Some(wg::SessionCleanup::SESSION_CLEANUP_KEPT) => node_done || prs_settled(run),
             _ => false,
         })
 }

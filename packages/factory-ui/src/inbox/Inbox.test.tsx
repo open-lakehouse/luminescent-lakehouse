@@ -197,6 +197,33 @@ describe("Inbox", () => {
     expect(r.fake.runCalls).toEqual([]);
   });
 
+  test("a stalled run's task can be dropped", async () => {
+    const r = setup();
+    const card = await r.card(r.seed.stalled);
+    r.click(card, "Drop the task");
+    await waitFor(() => expect(r.fake.resolutions).toHaveLength(1));
+    expect(r.fake.resolutions[0]).toMatchObject({ ref: r.seed.stalled, resolution: "drop" });
+    expect(r.fake.runCalls).toEqual([]);
+  });
+
+  test("a kept worktree is deleted, or kept", async () => {
+    const r = setup();
+    for (const ref of ["mem:att-cleanup-1", "mem:att-cleanup-2"]) {
+      r.fake.putAttention({
+        ref,
+        kind: AttentionKind.CLEANUP,
+        node: r.root,
+        summary: "the worktree of `factory/run-1` on host `local` is kept",
+        createdAt: { seconds: BigInt(Math.floor(Date.now() / 1000)) },
+      });
+    }
+    r.click(await r.card("mem:att-cleanup-1"), "Delete the worktree");
+    await waitFor(() => expect(r.fake.resolutions).toHaveLength(1));
+    r.click(await r.card("mem:att-cleanup-2"), "Keep it");
+    await waitFor(() => expect(r.fake.resolutions).toHaveLength(2));
+    expect(r.fake.resolutions.map((x) => x.resolution)).toEqual(["accept", "dismiss"]);
+  });
+
   test("cancelling a review escalation cancels its run, then resolves it", async () => {
     const r = setup();
     const card = await r.card(r.seed.escalation);
