@@ -428,6 +428,18 @@ out. `root` defaults to the grant's. Results are JSON in `structuredContent`;
 the reads and the plan's writes put markdown in their text
 ([below](#text-and-structured-results)).
 
+A `payload`'s schema is an `anyOf` with one titled object per kind the
+server knows (`annotate`: `Learning`, `ReconcileNote`, `ReviewVerdict`,
+`DecisionOutcome`; `add_item` and `update_item`: `Task`, `Decision`), and one
+for any other kind's message by `@type`. It names each field, and says which
+are lists: a `Learning`'s `evidence` is a list of strings, even of one. The
+tool's description says the same shapes. The parse stays strict, so a field
+of the wrong shape is refused, and the error adds the kind's shape (`invalid:
+payload: invalid type: string "…", expected a sequence (a Learning is
+{evidence: [string], lesson: string})`). `payloads::tests` round-trips each
+schema through its message, so a proto change that the schema misses fails
+there.
+
 | Tool | Read-only | Arguments | Does |
 |---|---|---|---|
 | `plan_read` | yes | `root?`, `under?` | The plan's outline: items with ref, parent, kind, title, phase and the conditions that hold; edges other than `child_of`; the revision, the approved revision, and what drifted; the plan's `phase` (`draft`, `submitted`, `returned`, `executing`, `done`, `abandoned`), its `submitted_revision`, and a returned plan's `returned_notes`. `under` narrows it to an item and what's below it, and the edges that touch them (and adds `under` to the result) |
@@ -559,6 +571,11 @@ It replaces an `isError` result's text with its own "The external MCP tool
 failed. Check the tool input…", and passes a JSON-RPC error's message and a
 successful result through unchanged. Tried on staging, 2026-11-29 (#265).
 So the agent still sees what to fix.
+
+Omnigent's runner doesn't pass a JSON-RPC error's message on yet: a session
+on a local Omnigent saw "Request failed on the runner; see the runner log
+for details" for an invalid `annotate` payload (#412), so it retried blind (#429).
+That's Omnigent's to fix; the error's message here stays what to fix.
 
 ## An extension's tools
 
