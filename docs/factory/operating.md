@@ -162,6 +162,7 @@ the worktree and its branch once that can't lose work.**
 | a fix round or retry messages a stopped session | nothing more: the message relaunches it on a new sandbox |
 | the run is completed, failed or canceled | interrupts whatever still runs, then ends every step's session and every descendant, as [below](#worktrees-and-branches-on-a-connected-host) |
 | `RetryRun` on a live run | the reconciler interrupts and ends the old attempt's sessions (archived, worktrees and branches kept), then queues the next attempt. While a sub-agent of the run is busy (a fix in flight), the retry waits for it, for at most `RETRY_DRAIN_GRACE` (10 minutes) from the request (`Run.retry_requested_at`). A busy step session alone doesn't hold it. The next attempt starts with the failed one's open PRs. |
+| a session's workgraph calls fail on a dead MCP client | stops it and sends it a follow-up, which starts a new runner with a new client, at most `MCP_RESTARTS` times ([below](#when-a-sessions-workgraph-mcp-dies)) |
 | the server starts | with `--session-sweep archive`, archives the unarchived sessions of runs that aren't live (an idempotent sweep that cleans up after a crash). It never deletes a worktree or branch. |
 
 Stopping rather than archiving keeps the session's transcript and its place in
@@ -369,6 +370,39 @@ the session failing, so it's no reason to spend an attempt.
   renewing the credential (`codex login`, say) lets it carry on without a retry.
 - To see the code, the reconciler reads a failed session's snapshot. The stream's
   failure event carries only the message.
+
+## When a session's workgraph MCP dies
+
+A session reaches the factory's tools through Omnigent's MCP client, one per
+runner, connected to the factory's `/mcp` as `workgraph`. When that
+connection fails while the session runs, say during a factory-server
+restart, Omnigent (0.26) never reconnects it. Every later `workgraph__*`
+call fails with `MCP server 'workgraph' has no live session`, for the rest of
+the session's life (#410). `/mcp` keeps no sessions (#397), so a new
+connection would work at once. Omnigent's fix, reconnecting on the next call,
+is #425. Until it lands:
+
+- The reconciler reads each followed session's tool calls, and its busy
+  sub-agents' calls, from their histories. A call to a `workgraph__*` tool
+  whose output has the client's error, or the runner's masked `Request failed
+  on the runner; see the runner log …` that the agent sees in its place, is a
+  dead client. A sub-agent's call counts for its root, whose runner it shares.
+- Unless the run is paused, or waits for its runner anyway, the reconciler
+  stops the step's session and sends it `The session lost its connection to
+  the workgraph MCP server, and was restarted to get it back. Call the
+  workgraph tools that failed again, then carry on with the task`, counted as
+  a follow-up. The message starts a new runner with a new client. No attempt
+  is spent.
+- Each restart records `mcp_restarts` and `mcp_restarted_at` on the session.
+  Only a call that failed after that time counts, so a failure still in the
+  history doesn't restart the session again.
+- The masked error also hides a call's own failure, a bad argument, which a
+  restart doesn't fix. So after `MCP_RESTARTS` (3) restarts, the reconciler
+  raises one `stalled` item ("workgraph keeps failing in …") and leaves the
+  session alone (`mcp_raised`).
+- Live sessions aren't restarted when the server starts. A session whose
+  client survived the restart (#410's session B) would lose its turn for
+  nothing. A dead client shows itself on its first call.
 
 ## Accepted proposals
 

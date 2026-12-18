@@ -20,7 +20,7 @@ use url::Url;
 
 use super::{
     AgentRef, Ask, AskAction, AskQuestion, ChildSession, Created, DetectedPr, DetectedPrs,
-    DriverEvent, HarnessState, HostInfo, INTERRUPTED, OmnigentDriver, SLICE_KEY_HEADER,
+    DriverEvent, HarnessState, HostInfo, INTERRUPTED, McpFailure, OmnigentDriver, SLICE_KEY_HEADER,
     SessionItem, SessionRequest, SessionSnapshot, SessionStatus, SliceKeys, Target,
 };
 use crate::token::{StaticToken, TokenSource};
@@ -472,7 +472,49 @@ pub fn snapshot(s: &api::Session) -> SessionSnapshot {
         archived: s.archived,
         items: user_items(s),
         last_turn_cancelled: last_turn_cancelled(s),
+        mcp_failures: mcp_failures(s),
     }
+}
+
+/// The session's tool calls whose output reads as a dead MCP client
+/// ([`super::dead_mcp`]): each `function_call_output` with the
+/// `function_call` of the same `call_id`, which names the tool.
+fn mcp_failures(s: &api::Session) -> Vec<McpFailure> {
+    let data = |i: &api::ConversationItem| i.data.as_option().map(omnigent_client::from_struct);
+    let field = |d: &Map<String, Value>, k: &str| {
+        d.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let tools: HashMap<String, String> = s
+        .items
+        .iter()
+        .filter(|i| i.r#type == "function_call")
+        .filter_map(|i| data(i).map(|d| (field(&d, "call_id"), field(&d, "name"))))
+        .collect();
+    s.items
+        .iter()
+        .filter(|i| i.r#type == "function_call_output")
+        .filter_map(|i| {
+            let d = data(i)?;
+            let call_id = field(&d, "call_id");
+            let output = match d.get("output") {
+                Some(Value::String(o)) => o.clone(),
+                Some(other) => other.to_string(),
+                None => return None,
+            };
+            let tool = tools.get(&call_id).cloned().unwrap_or_default();
+            let server = super::dead_mcp(&tool, &output)?;
+            Some(McpFailure {
+                call_id,
+                tool,
+                server,
+                output,
+                created_at: i.created_at,
+            })
+        })
+        .collect()
 }
 
 /// The session's user messages, oldest first.
@@ -942,6 +984,55 @@ mod tests {
         assert_eq!(snap.status, SessionStatus::parse(&session.status));
         assert_eq!(snap.turns, 2, "the recording has two turns");
         assert!(snap.last_error.is_empty());
+    }
+
+    #[test]
+    fn a_dead_mcp_reads_from_the_tool_calls() {
+        // Omnigent's items: a `function_call` names the tool, and its
+        // `function_call_output` of the same `call_id` has what it returned.
+        let item = |id: &str, kind: &str, data: Value, at: i64| {
+            serde_json::json!({"id": id, "type": kind, "status": "completed",
+                "response_id": "resp_1", "created_at": at, "data": data})
+        };
+        let call = |id: &str, name: &str| {
+            serde_json::json!({"call_id": id, "name": name,
+            "arguments": "{}"})
+        };
+        let output = |id: &str, text: &str| serde_json::json!({"call_id": id, "output": text});
+        let gone = "RuntimeError: MCP server 'workgraph' has no live session — call connect() \
+                    before call_tool()";
+        let masked = "Request failed on the runner; see the runner log for details: ~/r.log";
+        let session = serde_json::json!({
+            "id": "conv_1", "agent_id": "ag", "status": "running", "created_at": 1,
+            "archived": false,
+            "items": [
+                item("i1", "function_call", call("c1", "workgraph__item_read"), 10),
+                item("i2", "function_call_output", output("c1", "{\"title\": \"T\"}"), 11),
+                item("i3", "function_call", call("c2", "workgraph__report_change"), 20),
+                item("i4", "function_call_output", output("c2", gone), 21),
+                item("i5", "function_call", call("c3", "bash"), 30),
+                item("i6", "function_call_output", output("c3", masked), 31),
+                item("i7", "function_call", call("c4", "workgraph__propose"), 40),
+                item("i8", "function_call_output", output("c4", masked), 41),
+            ]
+        });
+        let s: api::Session = serde_json::from_value(session).unwrap();
+        let failures = snapshot(&s).mcp_failures;
+        assert_eq!(
+            failures
+                .iter()
+                .map(|f| (
+                    f.call_id.as_str(),
+                    f.tool.as_str(),
+                    f.server.as_str(),
+                    f.created_at
+                ))
+                .collect::<Vec<_>>(),
+            [
+                ("c2", "workgraph__report_change", "workgraph", 21),
+                ("c4", "workgraph__propose", "workgraph", 41),
+            ]
+        );
     }
 
     #[test]

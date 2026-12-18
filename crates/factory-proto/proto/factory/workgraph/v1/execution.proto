@@ -282,6 +282,14 @@ message OmnigentSession {
   // What the end of its run did with it, and with its worktree and branch
   // on a connected host.
   SessionCleanup cleanup = 15;
+  // How many times the factory restarted it because its MCP client lost the
+  // factory's MCP server (a call failed with "has no live session", #410).
+  uint32 mcp_restarts = 16;
+  // When it last did: a failed call from before then is the one it
+  // restarted for.
+  google.protobuf.Timestamp mcp_restarted_at = 17;
+  // Whether a `stalled` item was raised once the restarts ran out.
+  bool mcp_raised = 18;
 }
 
 // What a run's end does with a session (docs/factory/operating.md,

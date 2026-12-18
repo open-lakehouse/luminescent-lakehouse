@@ -70,7 +70,7 @@ use buffa_types::google::protobuf::Timestamp;
 use chrono::{DateTime, TimeZone, Utc};
 use factory_core::codehost::CodeHost;
 use factory_core::driver::{
-    Ask, AskAction, ChildSession, DetectedPrs, DriverEvent, HostInfo, INTERRUPTED,
+    Ask, AskAction, ChildSession, DetectedPrs, DriverEvent, HostInfo, INTERRUPTED, McpFailure,
     OUTAGE_CREDENTIAL, OmnigentDriver, SessionItem, SessionLabels, SessionRequest, SessionSnapshot,
     SessionStatus, Target,
 };
@@ -115,6 +115,16 @@ pub const CREDENTIAL_BACKOFF_MAX: chrono::Duration = chrono::Duration::minutes(1
 /// model's credential, before a person is told (a `stalled` item). A
 /// laptop's DarkWake is shorter, so a night's sleep raises nothing.
 pub const CREDENTIAL_GRACE: chrono::Duration = chrono::Duration::minutes(10);
+
+/// How many times a session is restarted because its MCP client lost the
+/// factory's MCP server, before a person is told instead (a `stalled`
+/// item). The runner's masked error also hides a call's own failure (a bad
+/// argument), which a restart doesn't fix.
+pub const MCP_RESTARTS: u32 = 3;
+
+/// The name the agents give the factory's MCP server: their tools are
+/// `workgraph__<tool>`.
+pub const WORKGRAPH_MCP: &str = "workgraph";
 
 /// How the reconciler runs.
 #[derive(Clone)]
@@ -761,23 +771,27 @@ impl Reconciler {
             return self.write_back(root, &before, run).await.map(drop);
         };
 
-        let mut interventions = Vec::new();
-        let mut outages: Vec<Outage> = Vec::new();
+        let mut found = Found::default();
         let seen = self
-            .observe(
-                root,
-                &node,
-                &mut run,
-                pass,
-                &mut interventions,
-                &mut outages,
-            )
+            .observe(root, &node, &mut run, pass, &mut found)
             .await?;
+        let Found {
+            interventions,
+            outages,
+            dead,
+        } = found;
         if let Some(info) = interventions.into_iter().next() {
             tracing::info!(run = %run.r#ref, signal = %info.signal, actor = %info.actor, session = %info.session_id, "a person stepped in: pausing");
             runs::intervene(&self.factory, root, &mut run, info, &self.who).await?;
         }
         self.record_outage(root, &mut run, outages).await?;
+        // A session whose MCP client lost the factory's server is restarted,
+        // unless a person is in it or its runner is gone anyway.
+        if run.state.as_known() != Some(wg::RunState::RUN_STATE_PAUSED)
+            && run.offline.as_option().is_none()
+        {
+            self.relaunch_dead_mcp(root, &mut run, dead).await?;
+        }
         // A retry ends the attempt, unless a sub-agent is mid-fix: then it
         // waits for that to finish (and push), for a while. Its executor
         // isn't asked meanwhile.
@@ -892,16 +906,16 @@ impl Reconciler {
 
     /// Observe the run: its active sessions, their PRs, the code host, the
     /// node's verdicts and attention. Folds what it sees into the run, and
-    /// collects what people did in its sessions (`interventions`) and the
-    /// sessions whose runners are gone (`outages`).
+    /// collects what people did in its sessions (`interventions`), the
+    /// sessions whose runners are gone (`outages`), and those whose MCP
+    /// client lost the factory's server (`dead`).
     async fn observe(
         &self,
         root: &str,
         node: &wg::Node,
         run: &mut wg::Run,
         pass: u64,
-        interventions: &mut Vec<wg::PauseInfo>,
-        outages: &mut Vec<Outage>,
+        found: &mut Found,
     ) -> Result<Observations> {
         let mut seen = Observations::at(self.now());
         seen.plan = self.factory.plan_state(root).await?;
@@ -947,13 +961,15 @@ impl Reconciler {
                 if let Some(snap) = &snapshot {
                     payload.last_turn_cancelled |= snap.last_turn_cancelled;
                     let was = was_offline.as_ref().filter(|o| o.session_id == session);
-                    self.detect_in(&session, snap, &mut payload, interventions, outages, was)
+                    self.detect_in(&session, snap, &mut payload, found, was)
                         .await;
                 }
                 let guard = payload.factory_interrupt_at.as_option().map(|t| t.seconds);
                 let now = self.now();
                 if interrupt && !guarded(guard, now.timestamp()) {
-                    interventions.push(pause_info("interrupt", "", &session, now, ""));
+                    found
+                        .interventions
+                        .push(pause_info("interrupt", "", &session, now, ""));
                 }
                 payload.status = if view.missing {
                     "missing".into()
@@ -1273,16 +1289,44 @@ impl Reconciler {
     /// already lost (`was`, the run's outage on this session) stays one
     /// until the runner is back. A turn that failed on the model's
     /// credential is one too, until a retried turn ends otherwise.
+    ///
+    /// A call of the session's, or of a sub-agent's, that failed on a dead
+    /// MCP client for the factory's server (`dead`) is one it wasn't
+    /// restarted for yet.
     async fn detect_in(
         &self,
         holder: &str,
         snap: &SessionSnapshot,
         payload: &mut wg::OmnigentSession,
-        found: &mut Vec<wg::PauseInfo>,
-        outages: &mut Vec<Outage>,
+        found: &mut Found,
         was: Option<&wg::HostOutage>,
     ) {
+        let Found {
+            interventions: found,
+            outages,
+            dead,
+        } = found;
         let now = self.now();
+        let restarted = payload
+            .mcp_restarted_at
+            .as_option()
+            .map_or(i64::MIN, |t| t.seconds);
+        let stopped = payload.stopped;
+        let mut lost_mcp = |failures: &[McpFailure]| {
+            let latest = failures
+                .iter()
+                .rfind(|f| f.server == WORKGRAPH_MCP && f.created_at > restarted);
+            if let Some(f) = latest
+                && !stopped
+                && !dead.iter().any(|d| d.holder == holder)
+            {
+                dead.push(DeadMcp {
+                    holder: holder.into(),
+                    failure: f.clone(),
+                });
+            }
+        };
+        lost_mcp(&snap.mcp_failures);
         let author = snap.initial_author();
         let guard = payload.factory_interrupt_at.as_option().map(|t| t.seconds);
         found.extend(detect(
@@ -1371,7 +1415,80 @@ impl Reconciler {
                     &mut c.items_cursor,
                 ));
             }
+            // A sub-agent runs in its root's runner, whose MCP client it
+            // shares: restarting the root's runner is what fixes it.
+            lost_mcp(&child.mcp_failures);
         }
+    }
+
+    /// Restart each step session whose MCP client lost the factory's server
+    /// (`dead`, #410): Omnigent's client doesn't reconnect once its
+    /// connection fails, say while factory-server restarts, so every later
+    /// workgraph call fails. Stopping the session and sending it a message
+    /// starts a new runner, with a new client; the message counts as a
+    /// follow-up. After [`MCP_RESTARTS`], one `stalled` item is raised
+    /// instead.
+    async fn relaunch_dead_mcp(
+        &self,
+        root: &str,
+        run: &mut wg::Run,
+        dead: Vec<DeadMcp>,
+    ) -> Result<()> {
+        let now = self.now();
+        for DeadMcp { holder, failure } in dead {
+            let Some(mut payload) = run
+                .steps
+                .iter()
+                .filter_map(executor::session_of)
+                .find(|p| p.session_id == holder)
+            else {
+                continue;
+            };
+            if payload.mcp_restarts >= MCP_RESTARTS {
+                if !payload.mcp_raised {
+                    tracing::warn!(run = %run.r#ref, session = %holder, tool = %failure.tool, "workgraph keeps failing after restarts: telling a person");
+                    self.raise(
+                        root,
+                        run,
+                        wg::AttentionKind::ATTENTION_KIND_STALLED,
+                        format!(
+                            "workgraph keeps failing in {holder} after {} restarts: {}: {}",
+                            payload.mcp_restarts, failure.tool, failure.output
+                        ),
+                        None,
+                    )
+                    .await?;
+                    payload.mcp_raised = true;
+                }
+            } else {
+                tracing::info!(run = %run.r#ref, session = %holder, tool = %failure.tool, output = %failure.output, "the session's workgraph MCP is gone: restarting it");
+                match self.driver.stop(&holder).await {
+                    Ok(()) | Err(Error::NotFound(_)) => {}
+                    Err(e) => tracing::warn!(session = %holder, "stopping: {e}"),
+                }
+                self.driver.send(&holder, MCP_LOST).await?;
+                payload.follow_ups += 1;
+                payload.stopped = false;
+                payload.last_turn_cancelled = false;
+                payload.mcp_restarts += 1;
+                // Omnigent's clock stamps the failure: a restart is never
+                // before it, so a clock ahead of ours doesn't count it again.
+                let at = now.timestamp().max(failure.created_at);
+                payload.mcp_restarted_at = Timestamp {
+                    seconds: at,
+                    ..Default::default()
+                }
+                .into();
+            }
+            if let Some(step) = run
+                .steps
+                .iter_mut()
+                .find(|s| executor::session_of(s).is_some_and(|p| p.session_id == holder))
+            {
+                step.payload = payload::pack(&payload).into();
+            }
+        }
+        Ok(())
     }
 
     /// Record the run's outage (`Run.offline`), or clear it once every
@@ -3205,6 +3322,28 @@ const RUNNER_GONE: &str = "The session's runner went away; carry on with the tas
 /// the turn is retried.
 pub const CREDENTIAL_RETRY: &str = "The model's credential failed while the host was away; it \
 should be renewed now, so carry on with the task";
+
+/// What a session whose MCP client lost the factory's server is told when
+/// it's restarted.
+pub const MCP_LOST: &str = "The session lost its connection to the workgraph MCP server, and \
+was restarted to get it back. Call the workgraph tools that failed again, then carry on with \
+the task";
+
+/// A step's session whose MCP client lost the factory's server: one of its
+/// calls, or a sub-agent's, failed on it.
+struct DeadMcp {
+    holder: String,
+    failure: McpFailure,
+}
+
+/// What observing a run collects: people stepping in, outages, dead MCP
+/// clients.
+#[derive(Default)]
+struct Found {
+    interventions: Vec<wg::PauseInfo>,
+    outages: Vec<Outage>,
+    dead: Vec<DeadMcp>,
+}
 
 /// A session the run waits out, as `detect_in` found it: its record, and
 /// whether its turn has failed (on the credential) rather than running a
