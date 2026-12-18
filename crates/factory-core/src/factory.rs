@@ -100,21 +100,32 @@ fn run_conditions(run: &wg::Run) -> Vec<wg::Condition> {
             .and_then(|t| chrono::DateTime::from_timestamp(t.seconds, 0))
             .map(|t| format!(" since {}", t.to_rfc3339()))
             .unwrap_or_default();
-        let (reason, message) = if out.host_online {
+        let host = if out.host_id.is_empty() {
+            format!("the host of {}", out.session_id)
+        } else {
+            format!("the host {}", out.host_id)
+        };
+        let (reason, message) = if out.cause == crate::driver::OUTAGE_CREDENTIAL {
+            let next = if !out.host_online {
+                "; retrying when it reconnects".to_owned()
+            } else {
+                out.retry_at
+                    .as_option()
+                    .and_then(|t| chrono::DateTime::from_timestamp(t.seconds, 0))
+                    .map(|t| format!("; retrying at {}", t.to_rfc3339()))
+                    .unwrap_or_default()
+            };
+            (
+                "CredentialFailed",
+                format!("the model's credential failed on {host}{since}{next}"),
+            )
+        } else if out.host_online {
             (
                 "RunnerOffline",
                 format!("the runner of {} is gone{since}", out.session_id),
             )
-        } else if out.host_id.is_empty() {
-            (
-                "HostOffline",
-                format!("the host of {} is offline{since}", out.session_id),
-            )
         } else {
-            (
-                "HostOffline",
-                format!("the host {} is offline{since}", out.host_id),
-            )
+            ("HostOffline", format!("{host} is offline{since}"))
         };
         cs.push(cond(condition::HOST_OFFLINE, true, reason, message));
     }
@@ -148,7 +159,9 @@ pub mod condition {
     pub const WAITING_ON_INBOX: &str = "WaitingOnInbox";
     /// A live run's session lost its runner, the factory didn't stop it,
     /// and the run waits for it (`Run.offline`): `HostOffline` while its
-    /// host is, `RunnerOffline` while only the runner is gone.
+    /// host is, `RunnerOffline` while only the runner is gone. Also
+    /// `CredentialFailed` while its turn failed on the model's credential,
+    /// which the factory retries without spending an attempt.
     pub const HOST_OFFLINE: &str = "HostOffline";
     pub const STALLED: &str = "Stalled";
     pub const DRIFTED: &str = "Drifted";

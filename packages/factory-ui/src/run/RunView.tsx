@@ -173,9 +173,13 @@ export function RunView({ root, run: ref, onOpenSession, onOpenNode, onOpenInbox
         >
           Waiting: {hostOutageLabel(outage)}
           {outage.since ? ` since ${outage.since.toLocaleString()}` : ""}.{" "}
-          {outage.hostOnline
-            ? "The factory restarts it if it doesn't come back."
-            : "The run carries on when the host reconnects."}
+          {outage.credential
+            ? outage.hostOnline
+              ? `The factory retries the turn${outage.retryAt ? ` at ${outage.retryAt.toLocaleString()}` : ""}${outage.raised ? "; the inbox has it" : ""}.`
+              : "The factory retries the turn when the host reconnects."
+            : outage.hostOnline
+              ? "The factory restarts it if it doesn't come back."
+              : "The run carries on when the host reconnects."}
         </p>
       ) : null}
       {inbox ? (

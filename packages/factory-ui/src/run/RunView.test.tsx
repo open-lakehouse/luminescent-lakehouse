@@ -147,6 +147,10 @@ describe("RunView", () => {
           sessionId: "sess-inbox-1",
           hostId: "local",
           hostOnline: false,
+          cause: "",
+          error: "",
+          retries: 0,
+          raised: false,
         },
       });
       return ref;
@@ -155,6 +159,32 @@ describe("RunView", () => {
     const wait = await waitFor(() => r.getByTestId("run-host-offline"));
     expect(wait.textContent).toContain("Waiting: the host local is offline");
     expect(wait.textContent).toContain("carries on when the host reconnects");
+  });
+
+  test("a run whose turn failed on the model's credential says it retries", async () => {
+    const r = setup((fake, root) => {
+      const ref = seedRunWaits(fake, root).inbox;
+      const run = fake.graphs.get(root)?.runs.find((x) => x.ref === ref);
+      if (!run) throw new Error("no run");
+      fake.putRun({
+        ...run,
+        offline: {
+          $typeName: "factory.workgraph.v1.HostOutage",
+          sessionId: "sess-inbox-1",
+          hostId: "local",
+          hostOnline: false,
+          cause: "credential",
+          error: "claude_sdk_auth_failed: 403",
+          retries: 0,
+          raised: false,
+        },
+      });
+      return ref;
+    });
+    await r.view();
+    const wait = await waitFor(() => r.getByTestId("run-host-offline"));
+    expect(wait.textContent).toContain("Waiting: the model's credential failed on the host local");
+    expect(wait.textContent).toContain("retries the turn when the host reconnects");
   });
 
   test("an unknown run says so", async () => {

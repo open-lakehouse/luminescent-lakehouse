@@ -945,6 +945,27 @@ mod tests {
     }
 
     #[test]
+    fn a_harness_credential_failure_reads_from_last_task_error() {
+        let session = |code: &str| {
+            let s: api::Session = serde_json::from_value(serde_json::json!({
+                "id": "conv_1", "agent_id": "ag", "status": "failed", "created_at": 1,
+                "archived": false,
+                "last_task_error": {"code": code, "message": "API Error: 403 authentication_failed"},
+            }))
+            .unwrap();
+            snapshot(&s)
+        };
+        for code in super::super::CREDENTIAL_FAILURES {
+            assert!(session(code).credential_failed(), "{code}");
+        }
+        assert!(!session("executor_error").credential_failed());
+        assert_eq!(
+            session("claude_sdk_auth_failed").error_text(),
+            "claude_sdk_auth_failed: API Error: 403 authentication_failed"
+        );
+    }
+
+    #[test]
     fn a_persons_interrupt_reads_from_the_history() {
         let item = |id: &str, response: &str, kind: &str, by: Option<&str>, data: Value| {
             serde_json::json!({"id": id, "type": kind, "status": "completed",

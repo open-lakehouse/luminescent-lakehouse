@@ -628,6 +628,25 @@ impl FakeDriver {
         );
     }
 
+    /// The session fails with an error `code`, as Omnigent's
+    /// `last_task_error` names it (`claude_sdk_auth_failed`, …).
+    pub fn fail_with(&self, id: &str, code: &str, message: &str) {
+        self.update(id, |s| {
+            s.snapshot.status = SessionStatus::Failed;
+            s.snapshot.last_error = BTreeMap::from([
+                ("code".into(), code.into()),
+                ("message".into(), message.into()),
+            ]);
+        });
+        self.emit(
+            id,
+            vec![
+                DriverEvent::TurnFailed(message.into()),
+                DriverEvent::Status(SessionStatus::Failed),
+            ],
+        );
+    }
+
     /// The session's spend so far.
     pub fn cost(&self, id: &str, usd: f64) {
         self.update(id, |s| s.snapshot.cost_usd = usd);
