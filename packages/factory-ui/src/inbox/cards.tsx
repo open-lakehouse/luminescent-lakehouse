@@ -78,6 +78,21 @@ export function AttentionCard({ entry, links }: { entry: InboxItem; links: ItemL
           links={links}
         />
       );
+    case AttentionKind.CLEANUP:
+      return (
+        <ItemCard
+          entry={entry}
+          links={links}
+          actions={[
+            {
+              label: "Delete the worktree",
+              resolution: Resolution.ACCEPT,
+              variant: "destructive",
+            },
+            { label: "Keep it", resolution: Resolution.DISMISS },
+          ]}
+        />
+      );
     case AttentionKind.GATE:
       return (
         <ItemCard
@@ -564,6 +579,10 @@ function RunTroubleCard({ entry, links }: { entry: InboxItem; links: ItemLinks }
         }
       : { label: "Dismiss", resolution: Resolution.DISMISS },
   ];
+  // A stalled run's node can be dropped, so the plan finishes without it.
+  if (item.kind === AttentionKind.STALLED && item.node) {
+    actions.splice(1, 0, { label: "Drop the task", resolution: Resolution.DROP });
+  }
   return (
     <ItemCard entry={entry} links={links} actions={actions}>
       {run ? (

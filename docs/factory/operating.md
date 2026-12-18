@@ -199,9 +199,16 @@ Archiving keeps both. So a run's end treats each session by where it worked
 | in its own worktree, every PR of the run merged or closed, or a review's on its scratch branch | deletes its sub-agents, then it with its worktree and branch (`DELETED`) |
 | in its own worktree, a PR still open, or no PR | archives it and keeps the worktree and branch (`KEPT`): the branch may hold commits that aren't on the remote |
 | `KEPT`, once a run of the same node completes | deletes it as above: every PR the node had is merged by then, a failed attempt's carried ones too |
+| `KEPT`, once every PR of its run is merged or closed | deletes it as above. The reconciler keeps polling a kept run's open PRs on the code host after the run ended (every `poll_every` passes), so a canceled or failed attempt's branch goes once its PR does |
+| `KEPT` when the plan is done or abandoned | raises one `cleanup` item for the run, naming its branches and hosts. Accepting it deletes them as above (an offline host's wait, the item applied once all are gone); dismissing it keeps them, and it isn't raised again |
 
 - The sub-agents go first because Omnigent keeps a worktree that any other
   session works in, an archived one too, and a sub-agent works in its root's.
+- Nothing shows the factory whether a worktree holds commits that aren't on
+  the remote: Omnigent reports no such thing, and its delete runs
+  `git branch -D`. So a branch goes unasked only on evidence (its run's PRs
+  merged or closed, or a run of the node completed), and otherwise a person
+  decides, once the plan has ended.
 - Only the session's own branch is deleted. The implementing prompt says to
   commit on it and push it under any name (`git push -u origin HEAD:<name>`),
   without creating or switching branches: Omnigent also keeps a worktree
@@ -211,6 +218,26 @@ Archiving keeps both. So a run's end treats each session by where it worked
   with a pending session, after a restart too.
 - Runs that ended before cleanups were recorded keep their sessions as they
   were.
+
+### A canceled task
+
+`finish_plan` ends a plan once every node is done or dropped, and nothing
+but a person's retry runs a node whose run was canceled. So the reconciler
+resolves an executing plan's approved node whose last run is canceled, with no
+live one:
+
+- **Nothing open waits on it** (no undone, undropped node is `blocked_by` it):
+  it drops the node, and the plan can finish.
+- **Open nodes wait on it**: it doesn't drop it, since a dropped node counts as
+  resolved and they would start without its work. It raises one `stalled`
+  item ("canceled with no retry, and these wait on it: …"), which a person
+  resolves with `retry` (the next attempt), `drop` (the node is dropped, and
+  they start), or `dismiss` (it stays as it is; the item isn't raised again).
+
+`drop` resolves any `stalled` item with a node, a last attempt that failed
+too; a run of the node that's still live is canceled first. A retry of a
+dropped node's run (`RetryRun`, or `retry` on an item) approves the node
+again while its plan executes, and is refused once the plan has ended.
 
 ## Waiting on the inbox
 
@@ -436,11 +463,11 @@ nothing (#266). Now:
 | `AskDetail` | `target_session_id`, `holder_session_id` (the old `session_id` reads as both), `mode`, `requested_schema`, `questions` (`AskQuestion{question, header, multi_select, options[{label, description}]}`), `content_preview`; `phase`, `turn`, `gone_at`, `superseded_ids`, `outcome` ([One ask, one item](#one-ask-one-item)) |
 | `Attention.resolution` | `expired`: the factory closed an ask whose tool call ended, with nothing forwarded |
 | `Attention`, `ResolveAttentionRequest` | `content` (`google.protobuf.Struct`) |
-| `Resolution` | `RESUME`, `CANCEL` |
+| `Resolution` | `RESUME`, `CANCEL`; `DROP` (a stalled run's node, [A canceled task](#a-canceled-task)) |
 | `RunState` | `PAUSED` |
 | `Run` | `offline` (`HostOutage`), while a session's runner is gone and the run waits for it; `pause` (`PauseInfo`); `retry_requested`, the reason `RetryRun` gave for a live run, until the reconciler has ended it and queued the next; `inbox` (`InboxWait`), the open asks and proposals it waits on; `last_error` (`DriveError`), the error driving it keeps failing with |
 | `Condition` types | `Queued`, `Starting`, `WaitingOnInbox`, `HostOffline`; `Running` only once the run works |
-| `AttentionKind` | `INTERVENTION`, with `PauseInfo` as its detail |
+| `AttentionKind` | `INTERVENTION`, with `PauseInfo` as its detail; `CLEANUP`, a kept worktree once its plan has ended ([Worktrees and branches](#worktrees-and-branches-on-a-connected-host)) |
 | `OmnigentSession` | `children` (`SubSession`), `stopped`, `archived`, `cleanup` (`SessionCleanup`; a child's `deleted`), `factory_interrupt_at`; `items_cursor` (on `SubSession` too: how far the history has been read for a person stepping in, so a restart or a resume doesn't read it again) and `last_turn_cancelled` |
 | `proposal` detail | `ProposalDetail{text, draft: TaskDraft, added, outcome}` |
 | amendment `approval` detail | `AmendmentDetail{revision, reasons, outcome}`; `outcome` says why accepting couldn't approve |

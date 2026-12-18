@@ -438,6 +438,10 @@ enum AttentionKind {
   // paused, and its detail is the `PauseInfo`. Resolved with `resume` or
   // `cancel`; another intervention while it's open updates it.
   ATTENTION_KIND_INTERVENTION = 8;
+  // An ended run's worktree and branch, kept because nothing shows its
+  // commits are on the remote (no PR, or one still open), once its plan has
+  // ended. Accepting it deletes them; dismissing it keeps them.
+  ATTENTION_KIND_CLEANUP = 9;
 }
 
 // One item of the operator's inbox.
@@ -454,7 +458,8 @@ message Attention {
   bool resolved = 8;
   google.protobuf.Timestamp created_at = 9;
   google.protobuf.Timestamp resolved_at = 10;
-  // How it was resolved: `accept`, `decline`, `retry` or `dismiss`; for an
+  // How it was resolved: `accept`, `decline`, `retry`, `drop` (a stalled
+  // run's node is dropped) or `dismiss`; for an
   // ASK answered outside the factory, `answered_elsewhere` (with no
   // `resolved_by`).
   string resolution = 11;

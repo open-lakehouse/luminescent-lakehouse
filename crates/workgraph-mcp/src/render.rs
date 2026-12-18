@@ -1150,6 +1150,7 @@ fn attention_kind(a: &wg::Attention) -> &'static str {
         Some(K::ATTENTION_KIND_BUDGET) => "budget",
         Some(K::ATTENTION_KIND_PROPOSAL) => "proposal",
         Some(K::ATTENTION_KIND_INTERVENTION) => "intervention",
+        Some(K::ATTENTION_KIND_CLEANUP) => "cleanup",
         _ => "unspecified",
     }
 }

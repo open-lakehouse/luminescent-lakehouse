@@ -193,6 +193,9 @@ pub enum Resolution {
     RESOLUTION_RESUME = 5i32,
     /// An intervention: cancel the paused run.
     RESOLUTION_CANCEL = 6i32,
+    /// A stalled run (a canceled one, or a last attempt that failed): drop its
+    /// node, so the plan can finish without it.
+    RESOLUTION_DROP = 7i32,
 }
 impl Resolution {
     ///Idiomatic alias for [`Self::RESOLUTION_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -216,6 +219,9 @@ impl Resolution {
     ///Idiomatic alias for [`Self::RESOLUTION_CANCEL`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const Cancel: Self = Self::RESOLUTION_CANCEL;
+    ///Idiomatic alias for [`Self::RESOLUTION_DROP`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Drop: Self = Self::RESOLUTION_DROP;
 }
 impl ::core::default::Default for Resolution {
     fn default() -> Self {
@@ -318,6 +324,7 @@ impl ::buffa::Enumeration for Resolution {
             4i32 => ::core::option::Option::Some(Self::RESOLUTION_DISMISS),
             5i32 => ::core::option::Option::Some(Self::RESOLUTION_RESUME),
             6i32 => ::core::option::Option::Some(Self::RESOLUTION_CANCEL),
+            7i32 => ::core::option::Option::Some(Self::RESOLUTION_DROP),
             _ => ::core::option::Option::None,
         }
     }
@@ -333,6 +340,7 @@ impl ::buffa::Enumeration for Resolution {
             Self::RESOLUTION_DISMISS => "RESOLUTION_DISMISS",
             Self::RESOLUTION_RESUME => "RESOLUTION_RESUME",
             Self::RESOLUTION_CANCEL => "RESOLUTION_CANCEL",
+            Self::RESOLUTION_DROP => "RESOLUTION_DROP",
         }
     }
     fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
@@ -350,6 +358,7 @@ impl ::buffa::Enumeration for Resolution {
             }
             "RESOLUTION_RESUME" => ::core::option::Option::Some(Self::RESOLUTION_RESUME),
             "RESOLUTION_CANCEL" => ::core::option::Option::Some(Self::RESOLUTION_CANCEL),
+            "RESOLUTION_DROP" => ::core::option::Option::Some(Self::RESOLUTION_DROP),
             _ => ::core::option::Option::None,
         }
     }
@@ -362,6 +371,7 @@ impl ::buffa::Enumeration for Resolution {
             Self::RESOLUTION_DISMISS,
             Self::RESOLUTION_RESUME,
             Self::RESOLUTION_CANCEL,
+            Self::RESOLUTION_DROP,
         ]
     }
 }

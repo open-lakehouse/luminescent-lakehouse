@@ -525,6 +525,7 @@ pub async fn retry(
             return Ok(asked);
         }
     }
+    reopen_dropped(factory, root, &run.node, provenance).await?;
     queue_run(
         factory,
         root,
@@ -535,6 +536,37 @@ pub async fn retry(
         provenance,
     )
     .await
+}
+
+/// A retry of a dropped node's run (dropped after it was canceled, or by a
+/// person) takes the drop back: the node is approved again, while its plan
+/// executes. An ended plan has nothing to run it in.
+async fn reopen_dropped(
+    factory: &Factory,
+    root: &str,
+    node: &str,
+    provenance: &Provenance,
+) -> Result<()> {
+    let dropped = factory
+        .node(node)
+        .await?
+        .status
+        .as_option()
+        .and_then(|s| s.phase.as_known())
+        == Some(wg::Phase::PHASE_DROPPED);
+    if !dropped {
+        return Ok(());
+    }
+    let plan = factory.plan_state(root).await?;
+    if factory_core::lifecycle::phase(&plan) != wg::PlanPhase::PLAN_PHASE_EXECUTING {
+        return Err(Error::precondition(format!(
+            "{node} was dropped, and its plan isn't executing"
+        )));
+    }
+    factory
+        .set_phase(node, wg::Phase::PHASE_APPROVED, provenance)
+        .await
+        .map(drop)
 }
 
 #[cfg(test)]

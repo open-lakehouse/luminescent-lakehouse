@@ -241,6 +241,7 @@ const RESOLUTION_NAME: Partial<Record<Resolution, string>> = {
   [Resolution.DISMISS]: "dismiss",
   [Resolution.RESUME]: "resume",
   [Resolution.CANCEL]: "cancel",
+  [Resolution.DROP]: "drop",
 };
 
 const LIVE = [RunState.QUEUED, RunState.WORKING, RunState.INPUT_REQUIRED, RunState.PAUSED];

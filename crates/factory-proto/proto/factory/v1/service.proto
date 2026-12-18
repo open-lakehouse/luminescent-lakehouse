@@ -622,6 +622,9 @@ enum Resolution {
   RESOLUTION_RESUME = 5;
   // An intervention: cancel the paused run.
   RESOLUTION_CANCEL = 6;
+  // A stalled run (a canceled one, or a last attempt that failed): drop its
+  // node, so the plan can finish without it.
+  RESOLUTION_DROP = 7;
 }
 
 message ResolveAttentionRequest {
