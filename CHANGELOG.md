@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.13](https://github.com/open-lakehouse/luminescent-lakehouse/compare/v0.0.12...v0.0.13) - 2026-12-18
+
+### Fixed
+
+- *(desktop)* skip the probe embed where <label>.localhost doesn't resolve ([#405](https://github.com/open-lakehouse/luminescent-lakehouse/pull/405))
+
 ## [0.0.12](https://github.com/open-lakehouse/luminescent-lakehouse/compare/v0.0.11...v0.0.12) - 2026-12-15
 
 ### Added

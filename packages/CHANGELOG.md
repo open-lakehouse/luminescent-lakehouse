@@ -10,6 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.7](https://github.com/open-lakehouse/luminescent-lakehouse/compare/factory-v0.0.6...factory-v0.0.7) - 2026-12-18
+
+### Fixed
+
+- *(factory)* relaunch a session whose workgraph MCP died ([#427](https://github.com/open-lakehouse/luminescent-lakehouse/pull/427))
+- *(factory)* a model-credential failure holds the run, not an attempt ([#426](https://github.com/open-lakehouse/luminescent-lakehouse/pull/426))
+
 ## [0.0.6](https://github.com/open-lakehouse/luminescent-lakehouse/compare/factory-v0.0.5...factory-v0.0.6) - 2026-12-15
 
 ### Added
