@@ -414,7 +414,32 @@ pub struct ChildSession {
     pub status: SessionStatus,
 }
 
+/// The `last_task_error` codes a harness reports when the model provider
+/// refused its credential: Claude Code's (`claude_sdk_auth_failed`, a 403
+/// from the gateway), and Codex's, for a token command that gave it none
+/// or a login that expired. On a laptop the credential is renewed by the
+/// host, and isn't while it sleeps, so these mean "wait for the host", not
+/// "the session failed".
+pub const CREDENTIAL_FAILURES: &[&str] = &[
+    "claude_sdk_auth_failed",
+    "codex_provider_auth_failed",
+    "codex_reauth_required",
+];
+
+/// `HostOutage.cause` for a turn that failed on the model's credential.
+pub const OUTAGE_CREDENTIAL: &str = "credential";
+
 impl SessionSnapshot {
+    /// Whether the session's last turn failed on the model provider's
+    /// credential ([`CREDENTIAL_FAILURES`]).
+    pub fn credential_failed(&self) -> bool {
+        self.status == SessionStatus::Failed
+            && self
+                .last_error
+                .get("code")
+                .is_some_and(|c| CREDENTIAL_FAILURES.contains(&c.as_str()))
+    }
+
     /// The last error as one line, empty when there's none.
     pub fn error_text(&self) -> String {
         match (self.last_error.get("code"), self.last_error.get("message")) {

@@ -142,14 +142,19 @@ message Run {
   // Set while a followed session's runner is gone without the factory
   // stopping it: its host went offline (a laptop sleeps), or the runner
   // died. Nobody stepped in, so the run isn't paused. It waits, its
-  // executor isn't asked, and it carries on once the runner is back.
+  // executor isn't asked, and it carries on once the runner is back. Also
+  // set while the session's last turn failed on the model provider's
+  // credential (`cause: credential`): the turn is retried, and no attempt
+  // is spent.
   HostOutage offline = 28;
   // When `retry_requested` was set. The reconciler holds the retry while a
   // sub-agent of the run is busy, for at most `RETRY_DRAIN_GRACE` from it.
   google.protobuf.Timestamp retry_requested_at = 29;
 }
 
-// A run's session lost its runner, and the factory didn't stop it.
+// A run's session lost its runner, and the factory didn't stop it; or its
+// turn failed on the model provider's credential, which the host renews
+// (`cause: credential`).
 message HostOutage {
   // The step's session (or a sub-agent's) whose runner is gone.
   string session_id = 1;
@@ -160,6 +165,23 @@ message HostOutage {
   bool host_online = 3;
   // Since when, unchanged while the outage lasts.
   google.protobuf.Timestamp since = 4;
+  // What the run waits out: empty (or `runner`) for a runner that's gone,
+  // `credential` for a turn that failed on the harness's model credential
+  // (`claude_sdk_auth_failed`, `codex_provider_auth_failed`, …).
+  string cause = 5;
+  // The failed turn's error, for `credential`.
+  string error = 6;
+  // How many times the factory retried the turn, for `credential`.
+  uint32 retries = 7;
+  // When the next retry is due while the host stays online, for
+  // `credential`. A host that reconnects is retried at once.
+  google.protobuf.Timestamp retry_at = 8;
+  // Since when the host has been online, for `credential`; unset while
+  // it's offline.
+  google.protobuf.Timestamp host_online_since = 9;
+  // Whether a `stalled` item was raised for it: once a retry fails on a
+  // host that has been online for `CREDENTIAL_GRACE`.
+  bool raised = 10;
 }
 
 // Driving a run keeps failing.

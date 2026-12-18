@@ -337,6 +337,39 @@ Nobody stepped in, so the run doesn't pause. It waits:
   runner went away; carry on with the task`, counted as a follow-up. The
   message starts a new runner. A host that is still offline is only waited on.
 
+### A model credential that fails while the host is away
+
+On a laptop, the harness's model credential is renewed by the host (an
+`auth_command` reading a token file), and it isn't renewed while the laptop
+sleeps. A DarkWake (macOS's power nap) can resume a turn, which then calls the
+model with the expired token and fails (#411). That's the host being away, not
+the session failing, so it's no reason to spend an attempt.
+
+- A followed session whose last turn failed with one of the harnesses' credential
+  codes (`last_task_error.code`: Claude Code's `claude_sdk_auth_failed`,
+  Codex's `codex_provider_auth_failed` and `codex_reauth_required`) holds the
+  run. It's recorded as `offline` with `cause: credential`, the turn's `error`,
+  and since when. As for an outage, the executor isn't asked, so the run neither
+  stalls nor retries, and its state stays what it was.
+- The factory retries the turn by sending the session `The model's credential
+  failed while the host was away; it should be renewed now, so carry on with the
+  task`, counted as a follow-up. It sends it as soon as the host reconnects.
+  While the host stays online, it sends it after `CREDENTIAL_BACKOFF` (1 minute),
+  doubling with each retry up to 15 minutes (`retries`, `retry_at`). It never
+  retries while the host is offline. Sleeping again meanwhile keeps the hold.
+- The hold lasts while the retried turn runs. A turn that ends any other way
+  ends it: idle or waiting, the executor reads the session as usual, and
+  another failure is the session failing, with the usual retry.
+- The node shows `HostOffline` with reason `CredentialFailed`, and the run view
+  shows "Waiting: the model's credential failed on the host local since …".
+- Nothing goes to the inbox unless it persists. A retry that fails once the host
+  has been online for `CREDENTIAL_GRACE` (10 minutes) raises one `stalled` item:
+  "the model's credential keeps failing on the host …". DarkWakes are shorter,
+  so a night's sleep raises nothing. The run stays held and keeps retrying, so
+  renewing the credential (`codex login`, say) lets it carry on without a retry.
+- To see the code, the reconciler reads a failed session's snapshot. The stream's
+  failure event carries only the message.
+
 ## Accepted proposals
 
 An agent's `propose` used to record only text, and accepting it changed

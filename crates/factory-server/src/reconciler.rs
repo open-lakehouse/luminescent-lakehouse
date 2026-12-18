@@ -70,8 +70,9 @@ use buffa_types::google::protobuf::Timestamp;
 use chrono::{DateTime, TimeZone, Utc};
 use factory_core::codehost::CodeHost;
 use factory_core::driver::{
-    Ask, AskAction, ChildSession, DetectedPrs, DriverEvent, HostInfo, INTERRUPTED, OmnigentDriver,
-    SessionItem, SessionLabels, SessionRequest, SessionSnapshot, SessionStatus, Target,
+    Ask, AskAction, ChildSession, DetectedPrs, DriverEvent, HostInfo, INTERRUPTED,
+    OUTAGE_CREDENTIAL, OmnigentDriver, SessionItem, SessionLabels, SessionRequest, SessionSnapshot,
+    SessionStatus, Target,
 };
 use factory_core::executor::{self, Action, ExecContext, Observations, SessionView, role};
 use factory_core::{Error, Factory, Provenance, Result, artifact, lifecycle, payload, schema};
@@ -100,6 +101,20 @@ pub const RETRY_DRAIN_GRACE: chrono::Duration = chrono::Duration::minutes(10);
 /// withdraws an ask and raises the same tool call's again under a new id,
 /// which keeps the item.
 pub const ASK_GONE_GRACE: chrono::Duration = chrono::Duration::minutes(2);
+
+/// The first wait before a turn that failed on the model's credential is
+/// retried, while its host stays online; it doubles on each retry, up to
+/// [`CREDENTIAL_BACKOFF_MAX`]. A host that reconnects is retried at once.
+pub const CREDENTIAL_BACKOFF: chrono::Duration = chrono::Duration::minutes(1);
+
+/// The longest wait between retries of a turn that failed on the model's
+/// credential.
+pub const CREDENTIAL_BACKOFF_MAX: chrono::Duration = chrono::Duration::minutes(15);
+
+/// How long a host may be online, its session's turn still failing on the
+/// model's credential, before a person is told (a `stalled` item). A
+/// laptop's DarkWake is shorter, so a night's sleep raises nothing.
+pub const CREDENTIAL_GRACE: chrono::Duration = chrono::Duration::minutes(10);
 
 /// How the reconciler runs.
 #[derive(Clone)]
@@ -747,7 +762,7 @@ impl Reconciler {
         };
 
         let mut interventions = Vec::new();
-        let mut outages = Vec::new();
+        let mut outages: Vec<Outage> = Vec::new();
         let seen = self
             .observe(
                 root,
@@ -762,7 +777,7 @@ impl Reconciler {
             tracing::info!(run = %run.r#ref, signal = %info.signal, actor = %info.actor, session = %info.session_id, "a person stepped in: pausing");
             runs::intervene(&self.factory, root, &mut run, info, &self.who).await?;
         }
-        self.record_outage(&mut run, outages).await?;
+        self.record_outage(root, &mut run, outages).await?;
         // A retry ends the attempt, unless a sub-agent is mid-fix: then it
         // waits for that to finish (and push), for a while. Its executor
         // isn't asked meanwhile.
@@ -886,15 +901,11 @@ impl Reconciler {
         run: &mut wg::Run,
         pass: u64,
         interventions: &mut Vec<wg::PauseInfo>,
-        outages: &mut Vec<wg::HostOutage>,
+        outages: &mut Vec<Outage>,
     ) -> Result<Observations> {
         let mut seen = Observations::at(self.now());
         seen.plan = self.factory.plan_state(root).await?;
-        let was_offline = run
-            .offline
-            .as_option()
-            .map(|o| o.session_id.clone())
-            .unwrap_or_default();
+        let was_offline = run.offline.as_option().cloned();
         let active: Vec<(u32, String)> = run
             .steps
             .iter()
@@ -935,8 +946,8 @@ impl Reconciler {
                 }
                 if let Some(snap) = &snapshot {
                     payload.last_turn_cancelled |= snap.last_turn_cancelled;
-                    let lost = was_offline == session;
-                    self.detect_in(&session, snap, &mut payload, interventions, outages, lost)
+                    let was = was_offline.as_ref().filter(|o| o.session_id == session);
+                    self.detect_in(&session, snap, &mut payload, interventions, outages, was)
                         .await;
                 }
                 let guard = payload.factory_interrupt_at.as_option().map(|t| t.seconds);
@@ -1206,8 +1217,12 @@ impl Reconciler {
             f.view.status,
             SessionStatus::Running | SessionStatus::Waiting
         );
+        // A failed session too: only the snapshot's `last_task_error` has
+        // the error's code (the stream's failure carries the message), and a
+        // credential failure holds the run rather than failing it.
+        let failed = f.view.status == SessionStatus::Failed;
         let mut snapshot = None;
-        if f.stale || busy {
+        if f.stale || busy || failed {
             match self.driver.snapshot(session).await {
                 Ok(snap) => {
                     let idle = snap.status == SessionStatus::Idle;
@@ -1255,15 +1270,17 @@ impl Reconciler {
     /// that run under it, from their histories since the payload's
     /// cursors: messages and interrupts that aren't the factory's, and an
     /// archive it didn't make. A runner it didn't stop is an outage; one
-    /// already `lost` stays one until the runner is back.
+    /// already lost (`was`, the run's outage on this session) stays one
+    /// until the runner is back. A turn that failed on the model's
+    /// credential is one too, until a retried turn ends otherwise.
     async fn detect_in(
         &self,
         holder: &str,
         snap: &SessionSnapshot,
         payload: &mut wg::OmnigentSession,
         found: &mut Vec<wg::PauseInfo>,
-        outages: &mut Vec<wg::HostOutage>,
-        lost: bool,
+        outages: &mut Vec<Outage>,
+        was: Option<&wg::HostOutage>,
     ) {
         let now = self.now();
         let author = snap.initial_author();
@@ -1286,16 +1303,48 @@ impl Reconciler {
         // waits on it. Once lost, though, the session's status is whatever
         // it was when the runner went: an idle one isn't done, so the outage
         // lasts until the runner is back.
-        if !snap.runner_online
+        //
+        // A turn that failed on the model's credential (an expired token
+        // during a laptop's DarkWake, #411) isn't the session failing
+        // either: the host renews it. The run waits, as for an outage, and
+        // the turn is retried. The hold lasts through the retried turn while
+        // it runs; a turn that ends any other way ends it. Sleeping again
+        // meanwhile keeps the hold: the session's status is still the failed
+        // turn's.
+        let held = was.is_some_and(|o| o.cause == OUTAGE_CREDENTIAL);
+        let lost = was.is_some_and(|o| o.cause != OUTAGE_CREDENTIAL);
+        let failed = snap.credential_failed();
+        let retrying = held && snap.status == SessionStatus::Running && snap.runner_online;
+        if !payload.stopped && (failed || retrying) {
+            outages.push(Outage {
+                record: wg::HostOutage {
+                    session_id: holder.into(),
+                    host_id: snap.host_id.clone().unwrap_or_default(),
+                    host_online: snap.host_online,
+                    since: timestamp(now).into(),
+                    cause: OUTAGE_CREDENTIAL.into(),
+                    error: if failed {
+                        snap.error_text()
+                    } else {
+                        String::new()
+                    },
+                    ..Default::default()
+                },
+                failed,
+            });
+        } else if !snap.runner_online
             && !payload.stopped
             && (lost || matches!(snap.status, SessionStatus::Running | SessionStatus::Waiting))
         {
-            outages.push(wg::HostOutage {
-                session_id: holder.into(),
-                host_id: snap.host_id.clone().unwrap_or_default(),
-                host_online: snap.host_online,
-                since: timestamp(now).into(),
-                ..Default::default()
+            outages.push(Outage {
+                record: wg::HostOutage {
+                    session_id: holder.into(),
+                    host_id: snap.host_id.clone().unwrap_or_default(),
+                    host_online: snap.host_online,
+                    since: timestamp(now).into(),
+                    ..Default::default()
+                },
+                failed: false,
             });
         }
         // The sub-agents a person may have messaged are the ones running.
@@ -1330,16 +1379,32 @@ impl Reconciler {
     /// gone [`OUTAGE_GRACE`] after its host is online has died: the step's
     /// session is stopped and told to carry on, which starts a new one, and
     /// that message counts as a follow-up.
-    async fn record_outage(&self, run: &mut wg::Run, outages: Vec<wg::HostOutage>) -> Result<()> {
-        let Some(mut outage) = outages.into_iter().next() else {
+    async fn record_outage(
+        &self,
+        root: &str,
+        run: &mut wg::Run,
+        outages: Vec<Outage>,
+    ) -> Result<()> {
+        let Some(Outage {
+            record: mut outage,
+            failed,
+        }) = outages.into_iter().next()
+        else {
             if let Some(was) = run.offline.as_option() {
-                tracing::info!(run = %run.r#ref, session = %was.session_id, "the session's runner is back");
+                if was.cause == OUTAGE_CREDENTIAL {
+                    tracing::info!(run = %run.r#ref, session = %was.session_id, retries = was.retries, "the retried turn didn't fail on the credential: carrying on");
+                } else {
+                    tracing::info!(run = %run.r#ref, session = %was.session_id, "the session's runner is back");
+                }
             }
             run.offline = Default::default();
             return Ok(());
         };
+        if outage.cause == OUTAGE_CREDENTIAL {
+            return self.record_credential(root, run, outage, failed).await;
+        }
         match run.offline.as_option() {
-            Some(was) if was.session_id == outage.session_id => {
+            Some(was) if was.session_id == outage.session_id && was.cause != OUTAGE_CREDENTIAL => {
                 outage.since = was.since.clone();
             }
             _ => {
@@ -1372,6 +1437,105 @@ impl Reconciler {
         payload.stopped = false;
         step.payload = payload::pack(&payload).into();
         run.offline = Default::default();
+        Ok(())
+    }
+
+    /// Hold the run on a turn that failed on the model's credential
+    /// (`Run.offline`, `cause: credential`), and retry the turn: at once
+    /// when the host reconnects, else after [`CREDENTIAL_BACKOFF`],
+    /// doubling up to [`CREDENTIAL_BACKOFF_MAX`]. The retry is a follow-up
+    /// to the session, which starts a new turn; no attempt is spent. Once a
+    /// retry fails on a host online for [`CREDENTIAL_GRACE`], one `stalled`
+    /// item is raised; the run stays held and keeps retrying.
+    async fn record_credential(
+        &self,
+        root: &str,
+        run: &mut wg::Run,
+        mut outage: wg::HostOutage,
+        failed: bool,
+    ) -> Result<()> {
+        let now = self.now();
+        let online_since = |online: bool, was: Option<&wg::HostOutage>| match was {
+            _ if !online => Default::default(),
+            Some(w) if w.host_online => w.host_online_since.clone(),
+            _ => timestamp(now).into(),
+        };
+        let was = run
+            .offline
+            .as_option()
+            .filter(|w| w.session_id == outage.session_id && w.cause == OUTAGE_CREDENTIAL)
+            .cloned();
+        let woke = was.as_ref().is_some_and(|w| !w.host_online) && outage.host_online;
+        outage.host_online_since = online_since(outage.host_online, was.as_ref());
+        match &was {
+            Some(w) => {
+                outage.since = w.since.clone();
+                outage.retries = w.retries;
+                outage.retry_at = w.retry_at.clone();
+                outage.raised = w.raised;
+                if outage.error.is_empty() {
+                    outage.error.clone_from(&w.error);
+                }
+            }
+            None => {
+                tracing::info!(run = %run.r#ref, session = %outage.session_id, host = %outage.host_id, host_online = outage.host_online, error = %outage.error, "the turn failed on the model's credential: holding the run");
+                outage.retry_at = timestamp(now + credential_backoff(0)).into();
+            }
+        }
+        if !failed || !outage.host_online {
+            run.offline = outage.into();
+            return Ok(());
+        }
+        let online_for = outage
+            .host_online_since
+            .as_option()
+            .map_or(0, |t| now.timestamp() - t.seconds);
+        if outage.retries > 0 && !outage.raised && online_for >= CREDENTIAL_GRACE.num_seconds() {
+            let host = if outage.host_id.is_empty() {
+                format!("the host of {}", outage.session_id)
+            } else {
+                format!("the host {}", outage.host_id)
+            };
+            self.raise(
+                root,
+                run,
+                wg::AttentionKind::ATTENTION_KIND_STALLED,
+                format!(
+                    "the model's credential keeps failing on {host}: {}",
+                    outage.error
+                ),
+                None,
+            )
+            .await?;
+            outage.raised = true;
+        }
+        let due = outage
+            .retry_at
+            .as_option()
+            .is_none_or(|t| now.timestamp() >= t.seconds);
+        if !(woke || due) {
+            run.offline = outage.into();
+            return Ok(());
+        }
+        let Some(step) = run
+            .steps
+            .iter_mut()
+            .find(|s| executor::session_of(s).is_some_and(|p| p.session_id == outage.session_id))
+        else {
+            run.offline = outage.into();
+            return Ok(());
+        };
+        let mut payload = executor::session_of(step).expect("found by its session");
+        tracing::info!(run = %run.r#ref, session = %outage.session_id, retry = outage.retries + 1, woke, "retrying the turn that failed on the model's credential");
+        self.driver
+            .send(&outage.session_id, CREDENTIAL_RETRY)
+            .await?;
+        payload.follow_ups += 1;
+        payload.stopped = false;
+        step.payload = payload::pack(&payload).into();
+        outage.retries += 1;
+        outage.retry_at = timestamp(now + credential_backoff(outage.retries)).into();
+        run.offline = outage.into();
         Ok(())
     }
 
@@ -3036,6 +3200,25 @@ const RESUMED: &str = "An operator resumed the run; carry on with the task";
 
 /// What a session whose runner died is told when it's restarted.
 const RUNNER_GONE: &str = "The session's runner went away; carry on with the task";
+
+/// What a session whose turn failed on the model's credential is told when
+/// the turn is retried.
+pub const CREDENTIAL_RETRY: &str = "The model's credential failed while the host was away; it \
+should be renewed now, so carry on with the task";
+
+/// A session the run waits out, as `detect_in` found it: its record, and
+/// whether its turn has failed (on the credential) rather than running a
+/// retry.
+struct Outage {
+    record: wg::HostOutage,
+    failed: bool,
+}
+
+/// The wait before the turn is retried, after `retries` retries.
+fn credential_backoff(retries: u32) -> chrono::Duration {
+    let wait = CREDENTIAL_BACKOFF * 2i32.saturating_pow(retries.min(8));
+    wait.min(CREDENTIAL_BACKOFF_MAX)
+}
 
 /// How an ask answered outside the factory is resolved.
 const ANSWERED_ELSEWHERE: &str = "answered_elsewhere";

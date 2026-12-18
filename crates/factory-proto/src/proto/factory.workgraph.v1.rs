@@ -18053,7 +18053,10 @@ pub struct Run {
     /// Set while a followed session's runner is gone without the factory
     /// stopping it: its host went offline (a laptop sleeps), or the runner
     /// died. Nobody stepped in, so the run isn't paused. It waits, its
-    /// executor isn't asked, and it carries on once the runner is back.
+    /// executor isn't asked, and it carries on once the runner is back. Also
+    /// set while the session's last turn failed on the model provider's
+    /// credential (`cause: credential`): the turn is retried, and no attempt
+    /// is spent.
     ///
     /// Field 28: `offline`
     #[serde(
@@ -18962,7 +18965,9 @@ pub const __RUN_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_r
     from_json: ::buffa::type_registry::any_from_json::<Run>,
     is_wkt: false,
 };
-/// A run's session lost its runner, and the factory didn't stop it.
+/// A run's session lost its runner, and the factory didn't stop it; or its
+/// turn failed on the model provider's credential, which the host renews
+/// (`cause: credential`).
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
@@ -19006,6 +19011,67 @@ pub struct HostOutage {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub since: ::buffa::MessageField<::buffa_types::google::protobuf::Timestamp>,
+    /// What the run waits out: empty (or `runner`) for a runner that's gone,
+    /// `credential` for a turn that failed on the harness's model credential
+    /// (`claude_sdk_auth_failed`, `codex_provider_auth_failed`, …).
+    ///
+    /// Field 5: `cause`
+    #[serde(
+        rename = "cause",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub cause: ::buffa::alloc::string::String,
+    /// The failed turn's error, for `credential`.
+    ///
+    /// Field 6: `error`
+    #[serde(
+        rename = "error",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub error: ::buffa::alloc::string::String,
+    /// How many times the factory retried the turn, for `credential`.
+    ///
+    /// Field 7: `retries`
+    #[serde(
+        rename = "retries",
+        with = "::buffa::json_helpers::uint32",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
+    )]
+    pub retries: u32,
+    /// When the next retry is due while the host stays online, for
+    /// `credential`. A host that reconnects is retried at once.
+    ///
+    /// Field 8: `retry_at`
+    #[serde(
+        rename = "retryAt",
+        alias = "retry_at",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub retry_at: ::buffa::MessageField<::buffa_types::google::protobuf::Timestamp>,
+    /// Since when the host has been online, for `credential`; unset while
+    /// it's offline.
+    ///
+    /// Field 9: `host_online_since`
+    #[serde(
+        rename = "hostOnlineSince",
+        alias = "host_online_since",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub host_online_since: ::buffa::MessageField<
+        ::buffa_types::google::protobuf::Timestamp,
+    >,
+    /// Whether a `stalled` item was raised for it: once a retry fails on a
+    /// host that has been online for `CREDENTIAL_GRACE`.
+    ///
+    /// Field 10: `raised`
+    #[serde(
+        rename = "raised",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub raised: bool,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -19017,6 +19083,12 @@ impl ::core::fmt::Debug for HostOutage {
             .field("host_id", &self.host_id)
             .field("host_online", &self.host_online)
             .field("since", &self.since)
+            .field("cause", &self.cause)
+            .field("error", &self.error)
+            .field("retries", &self.retries)
+            .field("retry_at", &self.retry_at)
+            .field("host_online_since", &self.host_online_since)
+            .field("raised", &self.raised)
             .finish()
     }
 }
@@ -19067,6 +19139,34 @@ impl ::buffa::Message for HostOutage {
                 += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
                     + inner_size;
         }
+        if !self.cause.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.cause) as u32;
+        }
+        if !self.error.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.error) as u32;
+        }
+        if self.retries != 0u32 {
+            size += 1u32 + ::buffa::types::uint32_encoded_len(self.retries) as u32;
+        }
+        if self.retry_at.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.retry_at.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
+        if self.host_online_since.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.host_online_since.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
+        if self.raised {
+            size += 1u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -19106,6 +19206,50 @@ impl ::buffa::Message for HostOutage {
                 .encode(buf);
             ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
             self.since.write_to(__cache, buf);
+        }
+        if !self.cause.is_empty() {
+            ::buffa::encoding::Tag::new(
+                    5u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(&self.cause, buf);
+        }
+        if !self.error.is_empty() {
+            ::buffa::encoding::Tag::new(
+                    6u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(&self.error, buf);
+        }
+        if self.retries != 0u32 {
+            ::buffa::encoding::Tag::new(7u32, ::buffa::encoding::WireType::Varint)
+                .encode(buf);
+            ::buffa::types::encode_uint32(self.retries, buf);
+        }
+        if self.retry_at.is_set() {
+            ::buffa::encoding::Tag::new(
+                    8u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+            self.retry_at.write_to(__cache, buf);
+        }
+        if self.host_online_since.is_set() {
+            ::buffa::encoding::Tag::new(
+                    9u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+            self.host_online_since.write_to(__cache, buf);
+        }
+        if self.raised {
+            ::buffa::encoding::Tag::new(10u32, ::buffa::encoding::WireType::Varint)
+                .encode(buf);
+            ::buffa::types::encode_bool(self.raised, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -19164,6 +19308,74 @@ impl ::buffa::Message for HostOutage {
                     depth,
                 )?;
             }
+            5u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 5u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::types::merge_string(&mut self.cause, buf)?;
+            }
+            6u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 6u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::types::merge_string(&mut self.error, buf)?;
+            }
+            7u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 7u32,
+                        expected: 0u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                self.retries = ::buffa::types::decode_uint32(buf)?;
+            }
+            8u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 8u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::Message::merge_length_delimited(
+                    self.retry_at.get_or_insert_default(),
+                    buf,
+                    depth,
+                )?;
+            }
+            9u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 9u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::Message::merge_length_delimited(
+                    self.host_online_since.get_or_insert_default(),
+                    buf,
+                    depth,
+                )?;
+            }
+            10u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 10u32,
+                        expected: 0u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                self.raised = ::buffa::types::decode_bool(buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, depth)?);
@@ -19176,6 +19388,12 @@ impl ::buffa::Message for HostOutage {
         self.host_id.clear();
         self.host_online = false;
         self.since = ::buffa::MessageField::none();
+        self.cause.clear();
+        self.error.clear();
+        self.retries = 0u32;
+        self.retry_at = ::buffa::MessageField::none();
+        self.host_online_since = ::buffa::MessageField::none();
+        self.raised = false;
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -48147,7 +48365,10 @@ pub mod __buffa {
             /// Set while a followed session's runner is gone without the factory
             /// stopping it: its host went offline (a laptop sleeps), or the runner
             /// died. Nobody stepped in, so the run isn't paused. It waits, its
-            /// executor isn't asked, and it carries on once the runner is back.
+            /// executor isn't asked, and it carries on once the runner is back. Also
+            /// set while the session's last turn failed on the model provider's
+            /// credential (`cause: credential`): the turn is retried, and no attempt
+            /// is spent.
             ///
             /// Field 28: `offline`
             pub offline: ::buffa::MessageFieldView<
@@ -49783,7 +50004,10 @@ pub mod __buffa {
             /// Set while a followed session's runner is gone without the factory
             /// stopping it: its host went offline (a laptop sleeps), or the runner
             /// died. Nobody stepped in, so the run isn't paused. It waits, its
-            /// executor isn't asked, and it carries on once the runner is back.
+            /// executor isn't asked, and it carries on once the runner is back. Also
+            /// set while the session's last turn failed on the model provider's
+            /// credential (`cause: credential`): the turn is retried, and no attempt
+            /// is spent.
             ///
             /// Field 28: `offline`
             #[must_use]
@@ -49837,7 +50061,9 @@ pub mod __buffa {
                 ::serde::Serialize::serialize(&self.0, __s)
             }
         }
-        /// A run's session lost its runner, and the factory didn't stop it.
+        /// A run's session lost its runner, and the factory didn't stop it; or its
+        /// turn failed on the model provider's credential, which the host renews
+        /// (`cause: credential`).
         #[derive(Clone, Debug, Default)]
         pub struct HostOutageView<'a> {
             /// The step's session (or a sub-agent's) whose runner is gone.
@@ -49859,6 +50085,39 @@ pub mod __buffa {
             pub since: ::buffa::MessageFieldView<
                 ::buffa_types::google::protobuf::__buffa::view::TimestampView<'a>,
             >,
+            /// What the run waits out: empty (or `runner`) for a runner that's gone,
+            /// `credential` for a turn that failed on the harness's model credential
+            /// (`claude_sdk_auth_failed`, `codex_provider_auth_failed`, …).
+            ///
+            /// Field 5: `cause`
+            pub cause: &'a str,
+            /// The failed turn's error, for `credential`.
+            ///
+            /// Field 6: `error`
+            pub error: &'a str,
+            /// How many times the factory retried the turn, for `credential`.
+            ///
+            /// Field 7: `retries`
+            pub retries: u32,
+            /// When the next retry is due while the host stays online, for
+            /// `credential`. A host that reconnects is retried at once.
+            ///
+            /// Field 8: `retry_at`
+            pub retry_at: ::buffa::MessageFieldView<
+                ::buffa_types::google::protobuf::__buffa::view::TimestampView<'a>,
+            >,
+            /// Since when the host has been online, for `credential`; unset while
+            /// it's offline.
+            ///
+            /// Field 9: `host_online_since`
+            pub host_online_since: ::buffa::MessageFieldView<
+                ::buffa_types::google::protobuf::__buffa::view::TimestampView<'a>,
+            >,
+            /// Whether a `stalled` item was raised for it: once a retry fails on a
+            /// host that has been online for `CREDENTIAL_GRACE`.
+            ///
+            /// Field 10: `raised`
+            pub raised: bool,
             pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
         }
         impl<'a> HostOutageView<'a> {
@@ -49959,6 +50218,102 @@ pub mod __buffa {
                                 }
                             }
                         }
+                        5u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 5u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.cause = ::buffa::types::borrow_str(&mut cur)?;
+                        }
+                        6u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 6u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.error = ::buffa::types::borrow_str(&mut cur)?;
+                        }
+                        7u32 => {
+                            if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 7u32,
+                                    expected: 0u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.retries = ::buffa::types::decode_uint32(&mut cur)?;
+                        }
+                        8u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 8u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            if depth == 0 {
+                                return Err(::buffa::DecodeError::RecursionLimitExceeded);
+                            }
+                            let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                            match view.retry_at.as_mut() {
+                                Some(existing) => existing._merge_into_view(sub, depth - 1)?,
+                                None => {
+                                    view.retry_at = ::buffa::MessageFieldView::set(
+                                        ::buffa_types::google::protobuf::__buffa::view::TimestampView::_decode_depth(
+                                            sub,
+                                            depth - 1,
+                                        )?,
+                                    );
+                                }
+                            }
+                        }
+                        9u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 9u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            if depth == 0 {
+                                return Err(::buffa::DecodeError::RecursionLimitExceeded);
+                            }
+                            let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                            match view.host_online_since.as_mut() {
+                                Some(existing) => existing._merge_into_view(sub, depth - 1)?,
+                                None => {
+                                    view.host_online_since = ::buffa::MessageFieldView::set(
+                                        ::buffa_types::google::protobuf::__buffa::view::TimestampView::_decode_depth(
+                                            sub,
+                                            depth - 1,
+                                        )?,
+                                    );
+                                }
+                            }
+                        }
+                        10u32 => {
+                            if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 10u32,
+                                    expected: 0u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.raised = ::buffa::types::decode_bool(&mut cur)?;
+                        }
                         _ => {
                             ::buffa::encoding::skip_field_depth(tag, &mut cur, depth)?;
                             let span_len = before_tag.len() - cur.len();
@@ -50006,6 +50361,26 @@ pub mod __buffa {
                         }
                         None => ::buffa::MessageField::none(),
                     },
+                    cause: self.cause.to_string(),
+                    error: self.error.to_string(),
+                    retries: self.retries,
+                    retry_at: match self.retry_at.as_option() {
+                        Some(v) => {
+                            ::buffa::MessageField::<
+                                ::buffa_types::google::protobuf::Timestamp,
+                            >::some(v.to_owned_from_source(__buffa_src))
+                        }
+                        None => ::buffa::MessageField::none(),
+                    },
+                    host_online_since: match self.host_online_since.as_option() {
+                        Some(v) => {
+                            ::buffa::MessageField::<
+                                ::buffa_types::google::protobuf::Timestamp,
+                            >::some(v.to_owned_from_source(__buffa_src))
+                        }
+                        None => ::buffa::MessageField::none(),
+                    },
+                    raised: self.raised,
                     __buffa_unknown_fields: self
                         .__buffa_unknown_fields
                         .to_owned()
@@ -50042,6 +50417,38 @@ pub mod __buffa {
                     size
                         += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
                             + inner_size;
+                }
+                if !self.cause.is_empty() {
+                    size
+                        += 1u32 + ::buffa::types::string_encoded_len(&self.cause) as u32;
+                }
+                if !self.error.is_empty() {
+                    size
+                        += 1u32 + ::buffa::types::string_encoded_len(&self.error) as u32;
+                }
+                if self.retries != 0u32 {
+                    size
+                        += 1u32
+                            + ::buffa::types::uint32_encoded_len(self.retries) as u32;
+                }
+                if self.retry_at.is_set() {
+                    let __slot = __cache.reserve();
+                    let inner_size = self.retry_at.compute_size(__cache);
+                    __cache.set(__slot, inner_size);
+                    size
+                        += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                            + inner_size;
+                }
+                if self.host_online_since.is_set() {
+                    let __slot = __cache.reserve();
+                    let inner_size = self.host_online_since.compute_size(__cache);
+                    __cache.set(__slot, inner_size);
+                    size
+                        += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                            + inner_size;
+                }
+                if self.raised {
+                    size += 1u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
                 }
                 size += self.__buffa_unknown_fields.encoded_len() as u32;
                 size
@@ -50087,6 +50494,56 @@ pub mod __buffa {
                     ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
                     self.since.write_to(__cache, buf);
                 }
+                if !self.cause.is_empty() {
+                    ::buffa::encoding::Tag::new(
+                            5u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(&self.cause, buf);
+                }
+                if !self.error.is_empty() {
+                    ::buffa::encoding::Tag::new(
+                            6u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(&self.error, buf);
+                }
+                if self.retries != 0u32 {
+                    ::buffa::encoding::Tag::new(
+                            7u32,
+                            ::buffa::encoding::WireType::Varint,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_uint32(self.retries, buf);
+                }
+                if self.retry_at.is_set() {
+                    ::buffa::encoding::Tag::new(
+                            8u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+                    self.retry_at.write_to(__cache, buf);
+                }
+                if self.host_online_since.is_set() {
+                    ::buffa::encoding::Tag::new(
+                            9u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+                    self.host_online_since.write_to(__cache, buf);
+                }
+                if self.raised {
+                    ::buffa::encoding::Tag::new(
+                            10u32,
+                            ::buffa::encoding::WireType::Varint,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_bool(self.raised, buf);
+                }
                 self.__buffa_unknown_fields.write_to(buf);
             }
         }
@@ -50121,6 +50578,41 @@ pub mod __buffa {
                     if let ::core::option::Option::Some(__v) = self.since.as_option() {
                         __map.serialize_entry("since", __v)?;
                     }
+                }
+                if !::buffa::json_helpers::skip_if::is_empty_str(self.cause) {
+                    __map.serialize_entry("cause", self.cause)?;
+                }
+                if !::buffa::json_helpers::skip_if::is_empty_str(self.error) {
+                    __map.serialize_entry("error", self.error)?;
+                }
+                if !::buffa::json_helpers::skip_if::is_zero_u32(&self.retries) {
+                    struct _W(u32);
+                    impl ::serde::Serialize for _W {
+                        fn serialize<__S: ::serde::Serializer>(
+                            &self,
+                            __s: __S,
+                        ) -> ::core::result::Result<__S::Ok, __S::Error> {
+                            ::buffa::json_helpers::uint32::serialize(&self.0, __s)
+                        }
+                    }
+                    __map.serialize_entry("retries", &_W(self.retries))?;
+                }
+                {
+                    if let ::core::option::Option::Some(__v) = self.retry_at.as_option()
+                    {
+                        __map.serialize_entry("retryAt", __v)?;
+                    }
+                }
+                {
+                    if let ::core::option::Option::Some(__v) = self
+                        .host_online_since
+                        .as_option()
+                    {
+                        __map.serialize_entry("hostOnlineSince", __v)?;
+                    }
+                }
+                if self.raised {
+                    __map.serialize_entry("raised", &self.raised)?;
                 }
                 __map.end()
             }
@@ -50255,6 +50747,61 @@ pub mod __buffa {
                 ::buffa_types::google::protobuf::__buffa::view::TimestampView<'_>,
             > {
                 &self.0.reborrow().since
+            }
+            /// What the run waits out: empty (or `runner`) for a runner that's gone,
+            /// `credential` for a turn that failed on the harness's model credential
+            /// (`claude_sdk_auth_failed`, `codex_provider_auth_failed`, …).
+            ///
+            /// Field 5: `cause`
+            #[must_use]
+            pub fn cause(&self) -> &'_ str {
+                self.0.reborrow().cause
+            }
+            /// The failed turn's error, for `credential`.
+            ///
+            /// Field 6: `error`
+            #[must_use]
+            pub fn error(&self) -> &'_ str {
+                self.0.reborrow().error
+            }
+            /// How many times the factory retried the turn, for `credential`.
+            ///
+            /// Field 7: `retries`
+            #[must_use]
+            pub fn retries(&self) -> u32 {
+                self.0.reborrow().retries
+            }
+            /// When the next retry is due while the host stays online, for
+            /// `credential`. A host that reconnects is retried at once.
+            ///
+            /// Field 8: `retry_at`
+            #[must_use]
+            pub fn retry_at(
+                &self,
+            ) -> &::buffa::MessageFieldView<
+                ::buffa_types::google::protobuf::__buffa::view::TimestampView<'_>,
+            > {
+                &self.0.reborrow().retry_at
+            }
+            /// Since when the host has been online, for `credential`; unset while
+            /// it's offline.
+            ///
+            /// Field 9: `host_online_since`
+            #[must_use]
+            pub fn host_online_since(
+                &self,
+            ) -> &::buffa::MessageFieldView<
+                ::buffa_types::google::protobuf::__buffa::view::TimestampView<'_>,
+            > {
+                &self.0.reborrow().host_online_since
+            }
+            /// Whether a `stalled` item was raised for it: once a retry fails on a
+            /// host that has been online for `CREDENTIAL_GRACE`.
+            ///
+            /// Field 10: `raised`
+            #[must_use]
+            pub fn raised(&self) -> bool {
+                self.0.reborrow().raised
             }
         }
         impl ::core::convert::From<::buffa::OwnedView<HostOutageView<'static>>>

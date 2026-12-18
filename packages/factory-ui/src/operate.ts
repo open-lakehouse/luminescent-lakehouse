@@ -360,10 +360,21 @@ export function inboxWait(run: Run): { items: string[]; since?: Date } | undefin
 }
 
 /** A live run's session whose runner is gone, which the run waits for
- * (`Run.offline`): its host is offline, or only its runner is. */
-export function hostOutage(
-  run: Run,
-): { sessionId: string; hostId: string; hostOnline: boolean; since?: Date } | undefined {
+ * (`Run.offline`): its host is offline, or only its runner is. Or its turn
+ * failed on the model's credential (`cause: credential`), which the factory
+ * retries: when the host reconnects, or at `retryAt`. */
+export function hostOutage(run: Run):
+  | {
+      sessionId: string;
+      hostId: string;
+      hostOnline: boolean;
+      since?: Date;
+      credential: boolean;
+      error: string;
+      retryAt?: Date;
+      raised: boolean;
+    }
+  | undefined {
   const o = run.offline;
   if (!o || !isLive(run)) return undefined;
   return {
@@ -371,17 +382,25 @@ export function hostOutage(
     hostId: o.hostId,
     hostOnline: o.hostOnline,
     since: date(o.since),
+    credential: o.cause === "credential",
+    error: o.error,
+    retryAt: date(o.retryAt),
+    raised: o.raised,
   };
 }
 
-/** `the host local is offline`, or `the runner of sess-1 is gone`. */
+/** `the host local is offline`, `the runner of sess-1 is gone`, or `the
+ * model's credential failed on the host local`. */
 export function hostOutageLabel(o: {
   sessionId: string;
   hostId: string;
   hostOnline: boolean;
+  credential?: boolean;
 }): string {
+  const host = o.hostId ? `the host ${o.hostId}` : `the host of ${o.sessionId}`;
+  if (o.credential) return `the model's credential failed on ${host}`;
   if (o.hostOnline) return `the runner of ${o.sessionId} is gone`;
-  return o.hostId ? `the host ${o.hostId} is offline` : `the host of ${o.sessionId} is offline`;
+  return `${host} is offline`;
 }
 
 /** The error driving a run keeps failing with: the message, how often and
