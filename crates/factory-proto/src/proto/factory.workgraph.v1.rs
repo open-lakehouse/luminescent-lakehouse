@@ -921,6 +921,10 @@ pub enum AttentionKind {
     /// paused, and its detail is the `PauseInfo`. Resolved with `resume` or
     /// `cancel`; another intervention while it's open updates it.
     ATTENTION_KIND_INTERVENTION = 8i32,
+    /// An ended run's worktree and branch, kept because nothing shows its
+    /// commits are on the remote (no PR, or one still open), once its plan has
+    /// ended. Accepting it deletes them; dismissing it keeps them.
+    ATTENTION_KIND_CLEANUP = 9i32,
 }
 impl AttentionKind {
     ///Idiomatic alias for [`Self::ATTENTION_KIND_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -950,6 +954,9 @@ impl AttentionKind {
     ///Idiomatic alias for [`Self::ATTENTION_KIND_INTERVENTION`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const Intervention: Self = Self::ATTENTION_KIND_INTERVENTION;
+    ///Idiomatic alias for [`Self::ATTENTION_KIND_CLEANUP`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Cleanup: Self = Self::ATTENTION_KIND_CLEANUP;
 }
 impl ::core::default::Default for AttentionKind {
     fn default() -> Self {
@@ -1054,6 +1061,7 @@ impl ::buffa::Enumeration for AttentionKind {
             6i32 => ::core::option::Option::Some(Self::ATTENTION_KIND_BUDGET),
             7i32 => ::core::option::Option::Some(Self::ATTENTION_KIND_PROPOSAL),
             8i32 => ::core::option::Option::Some(Self::ATTENTION_KIND_INTERVENTION),
+            9i32 => ::core::option::Option::Some(Self::ATTENTION_KIND_CLEANUP),
             _ => ::core::option::Option::None,
         }
     }
@@ -1071,6 +1079,7 @@ impl ::buffa::Enumeration for AttentionKind {
             Self::ATTENTION_KIND_BUDGET => "ATTENTION_KIND_BUDGET",
             Self::ATTENTION_KIND_PROPOSAL => "ATTENTION_KIND_PROPOSAL",
             Self::ATTENTION_KIND_INTERVENTION => "ATTENTION_KIND_INTERVENTION",
+            Self::ATTENTION_KIND_CLEANUP => "ATTENTION_KIND_CLEANUP",
         }
     }
     fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
@@ -1102,6 +1111,9 @@ impl ::buffa::Enumeration for AttentionKind {
             "ATTENTION_KIND_INTERVENTION" => {
                 ::core::option::Option::Some(Self::ATTENTION_KIND_INTERVENTION)
             }
+            "ATTENTION_KIND_CLEANUP" => {
+                ::core::option::Option::Some(Self::ATTENTION_KIND_CLEANUP)
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -1116,6 +1128,7 @@ impl ::buffa::Enumeration for AttentionKind {
             Self::ATTENTION_KIND_BUDGET,
             Self::ATTENTION_KIND_PROPOSAL,
             Self::ATTENTION_KIND_INTERVENTION,
+            Self::ATTENTION_KIND_CLEANUP,
         ]
     }
 }
@@ -8522,7 +8535,8 @@ pub struct Attention {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub resolved_at: ::buffa::MessageField<::buffa_types::google::protobuf::Timestamp>,
-    /// How it was resolved: `accept`, `decline`, `retry` or `dismiss`; for an
+    /// How it was resolved: `accept`, `decline`, `retry`, `drop` (a stalled
+    /// run's node is dropped) or `dismiss`; for an
     /// ASK answered outside the factory, `answered_elsewhere` (with no
     /// `resolved_by`).
     ///
@@ -33207,7 +33221,8 @@ pub mod __buffa {
             pub resolved_at: ::buffa::MessageFieldView<
                 ::buffa_types::google::protobuf::__buffa::view::TimestampView<'a>,
             >,
-            /// How it was resolved: `accept`, `decline`, `retry` or `dismiss`; for an
+            /// How it was resolved: `accept`, `decline`, `retry`, `drop` (a stalled
+            /// run's node is dropped) or `dismiss`; for an
             /// ASK answered outside the factory, `answered_elsewhere` (with no
             /// `resolved_by`).
             ///
@@ -34070,7 +34085,8 @@ pub mod __buffa {
             > {
                 &self.0.reborrow().resolved_at
             }
-            /// How it was resolved: `accept`, `decline`, `retry` or `dismiss`; for an
+            /// How it was resolved: `accept`, `decline`, `retry`, `drop` (a stalled
+            /// run's node is dropped) or `dismiss`; for an
             /// ASK answered outside the factory, `answered_elsewhere` (with no
             /// `resolved_by`).
             ///

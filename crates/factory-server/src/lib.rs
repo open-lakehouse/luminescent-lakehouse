@@ -1171,6 +1171,7 @@ impl FactoryService for FactoryApi {
             Some(v1::Resolution::RESOLUTION_DISMISS) => "dismiss",
             Some(v1::Resolution::RESOLUTION_RESUME) => "resume",
             Some(v1::Resolution::RESOLUTION_CANCEL) => "cancel",
+            Some(v1::Resolution::RESOLUTION_DROP) => "drop",
             _ => return Err(ConnectError::invalid_argument("resolution is required")),
         };
         // Accepting or declining an approval decides a plan: `approve`.
