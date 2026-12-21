@@ -12,7 +12,7 @@ import {
 import { Input, Label, Textarea } from "@open-lakehouse/ui-kit";
 import { useMemo, useState } from "react";
 import { PlanDiffView } from "../diff/PlanDiffView.js";
-import { shortHash, stageLabel, submittedRevision } from "../model.js";
+import { prLabel, pullRequests, shortHash, stageLabel, submittedRevision } from "../model.js";
 import {
   askHolder,
   askShape,
@@ -78,6 +78,8 @@ export function AttentionCard({ entry, links }: { entry: InboxItem; links: ItemL
           links={links}
         />
       );
+    case AttentionKind.MERGE:
+      return <MergeCard entry={entry} links={links} />;
     case AttentionKind.CLEANUP:
       return (
         <ItemCard
@@ -570,6 +572,18 @@ function RunTroubleCard({ entry, links }: { entry: InboxItem; links: ItemLinks }
   const live = run ? isLive(run) : true;
   const actions: ItemAction[] = [
     { label: "Retry", resolution: Resolution.RETRY, variant: "default", disabled: !item.run },
+  ];
+  // An escalated run's PRs can be taken over: no more review rounds, and
+  // the run completes when the person merges.
+  if (
+    item.kind === AttentionKind.REVIEW_ESCALATION &&
+    item.run &&
+    live &&
+    (!run || run.stage === "escalated")
+  ) {
+    actions.push({ label: "Take over", resolution: Resolution.TAKE_OVER });
+  }
+  actions.push(
     live && item.run
       ? {
           label: "Cancel the run",
@@ -578,7 +592,7 @@ function RunTroubleCard({ entry, links }: { entry: InboxItem; links: ItemLinks }
           variant: "destructive",
         }
       : { label: "Dismiss", resolution: Resolution.DISMISS },
-  ];
+  );
   // A stalled run's node can be dropped, so the plan finishes without it.
   if (item.kind === AttentionKind.STALLED && item.node) {
     actions.splice(1, 0, { label: "Drop the task", resolution: Resolution.DROP });
@@ -590,6 +604,42 @@ function RunTroubleCard({ entry, links }: { entry: InboxItem; links: ItemLinks }
           Run {run.attempt}: {runStateLabel(run)}
           {run.stage ? `, ${stageLabel(run.stage)}` : ""}
           {run.error ? <span className="block text-destructive">{run.error}</span> : null}
+        </p>
+      ) : null}
+    </ItemCard>
+  );
+}
+
+// --- merge -------------------------------------------------------------------
+
+/** A reviewed run's PRs waiting on a person's merge: a link to each one not
+ * merged yet. Merging resolves it; dismissing it only hides it. */
+function MergeCard({ entry, links }: { entry: InboxItem; links: ItemLinks }) {
+  const { root, item } = entry;
+  const run = useRun(root, item.run || undefined).data;
+  const prs = pullRequests(run).filter((p) => p.state !== "merged");
+  return (
+    <ItemCard
+      entry={entry}
+      links={links}
+      actions={[{ label: "Dismiss", resolution: Resolution.DISMISS }]}
+    >
+      {prs.length > 0 ? (
+        <p className="flex flex-wrap gap-x-2 text-xs" data-testid="merge-prs">
+          <span className="text-muted-foreground">Ready to merge:</span>
+          {prs.map((pr) => (
+            <a
+              key={pr.url}
+              href={pr.url}
+              target="_blank"
+              rel="noreferrer"
+              className="underline"
+              title={pr.title}
+            >
+              {pr.repo}
+              {prLabel(pr)}
+            </a>
+          ))}
         </p>
       ) : null}
     </ItemCard>

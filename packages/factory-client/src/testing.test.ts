@@ -157,6 +157,32 @@ describe("the fake's inbox, registries and run control", () => {
     ).rejects.toThrow("already resolved");
   });
 
+  test("takes a review escalation over, and nothing else", async () => {
+    const { client, fake, root, seed } = setup();
+    await expect(
+      client.resolveAttention({ ref: seed.merge, resolution: Resolution.TAKE_OVER }),
+    ).rejects.toThrow("only a review escalation");
+    const { item } = await client.resolveAttention({
+      ref: seed.escalation,
+      resolution: Resolution.TAKE_OVER,
+    });
+    expect(item?.resolution).toBe("take_over");
+    const run = fake.graphs.get(root)?.runs.find((r) => r.ref === seed.runs.escalated);
+    expect(run?.stage).toBe("awaiting_merge");
+  });
+
+  test("a run waiting on its merge reads AwaitingMerge, naming the PR", async () => {
+    const { client, fake, root, seed } = setup();
+    const node = fake.graphs.get(root)?.runs.find((r) => r.ref === seed.runs.merging)?.node;
+    const { graph } = await client.getGraph({ root });
+    const conds = graph?.nodes.find((n) => n.ref === node)?.status?.conditions ?? [];
+    const merge = conds.find((c) => c.type === "AwaitingMerge");
+    expect(merge?.message).toBe(
+      "ready to merge: https://github.com/open-lakehouse/luminescent-lakehouse/pull/41",
+    );
+    expect(conds.some((c) => c.type === "AwaitingGate")).toBe(false);
+  });
+
   test("pauses, resumes, retries and cancels runs as the server does", async () => {
     const { client, fake, seed } = setup();
     await expect(client.pauseRun({ run: seed.runs.paused })).resolves.toBeDefined();

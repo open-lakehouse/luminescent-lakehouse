@@ -54,6 +54,7 @@ const CONDITION_TONE: Record<string, string> = {
   Drifted: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
   InReview: "bg-violet-500/15 text-violet-700 dark:text-violet-300",
   AwaitingGate: "bg-slate-500/15 text-slate-700 dark:text-slate-300",
+  AwaitingMerge: "bg-indigo-500/15 text-indigo-700 dark:text-indigo-300",
 };
 
 const PR_TONE: Record<string, string> = {

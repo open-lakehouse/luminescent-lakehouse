@@ -34,6 +34,7 @@ describe("Inbox", () => {
       .getAllByRole("article")
       .map((a) => a.getAttribute("data-testid")?.replace("attention-", ""));
     expect(refs).toEqual([
+      r.seed.merge,
       r.seed.escalation,
       r.seed.stalled,
       r.seed.proposal,
@@ -243,6 +244,48 @@ describe("Inbox", () => {
       resolution: "cancel",
       comment: "out of rounds",
     });
+  });
+
+  test("a merge item links the PRs ready to merge, and can only be dismissed", async () => {
+    const r = setup();
+    const card = await r.card(r.seed.merge);
+    const prs = await waitFor(() => within(card).getByTestId("merge-prs"));
+    expect(prs.textContent).toContain("Ready to merge:");
+    const link = within(prs).getByRole("link");
+    expect(link.getAttribute("href")).toBe(
+      "https://github.com/open-lakehouse/luminescent-lakehouse/pull/41",
+    );
+    expect(link.textContent).toBe("open-lakehouse/luminescent-lakehouse#41");
+    expect(
+      within(card)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Dismiss"]);
+    r.click(card, "Dismiss");
+    await waitFor(() => expect(r.fake.resolutions).toHaveLength(1));
+    expect(r.fake.resolutions[0]).toMatchObject({ ref: r.seed.merge, resolution: "dismiss" });
+  });
+
+  test("a review escalation can be taken over: the run waits on the merge", async () => {
+    const r = setup();
+    const card = await r.card(r.seed.escalation);
+    await waitFor(() => within(card).getByRole("button", { name: "Take over" }));
+    expect(
+      within(card)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Retry", "Take over", "Cancel the run"]);
+    r.click(card, "Take over");
+    await waitFor(() => expect(r.fake.resolutions).toHaveLength(1));
+    expect(r.fake.resolutions[0]).toMatchObject({
+      ref: r.seed.escalation,
+      resolution: "take_over",
+    });
+    expect(r.fake.runCalls).toEqual([]);
+    const run = [...r.fake.graphs.values()]
+      .flatMap((g) => g.runs)
+      .find((x) => x.ref === r.seed.runs.escalated);
+    expect(run?.stage).toBe("awaiting_merge");
   });
 
   test("an intervention says who stepped in, how and where, then resumes", async () => {
