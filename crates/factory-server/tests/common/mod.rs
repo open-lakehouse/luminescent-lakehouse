@@ -70,6 +70,7 @@ impl World {
             clock: Arc::new(move || -> DateTime<Utc> {
                 Utc.timestamp_opt(clock.load(Ordering::SeqCst), 0).unwrap()
             }),
+            stop_settle: STOP_SETTLE,
             ..Default::default()
         };
         tune(&mut config);
@@ -97,6 +98,7 @@ impl World {
             clock: Arc::new(move || -> DateTime<Utc> {
                 Utc.timestamp_opt(clock.load(Ordering::SeqCst), 0).unwrap()
             }),
+            stop_settle: STOP_SETTLE,
             ..Default::default()
         };
         tune(&mut config);
@@ -121,6 +123,7 @@ impl World {
                 clock: Arc::new(move || -> DateTime<Utc> {
                     Utc.timestamp_opt(clock.load(Ordering::SeqCst), 0).unwrap()
                 }),
+                stop_settle: STOP_SETTLE,
                 ..Default::default()
             },
         )
@@ -130,6 +133,10 @@ impl World {
         self.clock.store(seconds, Ordering::SeqCst);
     }
 }
+
+/// How long a test's restart waits for its stop to show: the fake's stops
+/// show at once, unless they're lazy ([`FakeDriver::lazy_stops`]).
+pub const STOP_SETTLE: std::time::Duration = std::time::Duration::from_millis(100);
 
 pub fn who() -> Provenance {
     Provenance::new("operator", "test")
