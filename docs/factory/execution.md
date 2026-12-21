@@ -516,7 +516,8 @@ same ones (`factory_core::executor::report`).
 | `implementing` | a session on `profile`, a new worktree branch from `base_branch`'s remote head | the session and its sub-agents are idle, and it has at least one PR |
 | `in_review` | a session on `review_profile`, given the PRs, in a worktree at the PR's head | it posts a verdict |
 | `fixing` | a message into the implementing session with the findings, up to K rounds | the change moves (a PR's head commit, or `report_change` reports again) once the message's turn has ended, then back to `in_review` |
-| `awaiting_merge` | a wait on the PRs | every PR is merged: the node is `done` |
+| `awaiting_merge` | a wait on the PRs, and one `merge` item naming them | every PR is merged: the node is `done`, and the item resolves itself (`merged`) |
+| `escalated` | K rounds without a pass: a `review_escalation` item | a retry or cancel ends the run; `take_over` stops the implementing session and moves to `awaiting_merge`, with no `merge` item; every PR merged completes it |
 | `merged` | none: the run is completed | |
 
 - The implementing and review prompts end with the task's `Learning`
@@ -713,20 +714,27 @@ Everything a person has to act on is an **`Attention`** item:
 | `approval` | a submitted plan, or a change an amendment policy escalates | for a plan: `ApprovePlan` or accepting it (approved and started), `ReturnPlan` or declining it (returned with the comment as notes), or a write to the plan (`withdrawn`). For an amendment: `ApproveRevision`, or accepting it |
 | `gate` | a `human` gate, or a long wait | confirming the gate |
 | `stalled` | a run that stalled twice, that Omnigent refused for good, or that has failed to drive for ten minutes (it stays live) | retry, or drop the node |
-| `review_escalation` | K review rounds without a pass | take over the PR, or retry |
+| `review_escalation` | K review rounds without a pass | `take_over` (a person has the PRs: the implementing session stops, and the run waits on their merge), retry, or cancel the run. Resolves itself when the run ends |
+| `merge` | a task run's reviewed PRs wait on a person's merge (`awaiting_merge`), once per run, not after a take over; its summary names the PRs | merging them (`merged`, automatic), or dismiss. Resolves itself when the run ends ([operating.md](operating.md#waiting-on-a-merge-and-taking-over)) |
 | `budget` | spend reaching the plan's cap | raise the cap, or stop |
 | `proposal` | an agent's `propose` ([workgraph-mcp](workgraph-mcp.md#tools)) | accepting or declining it, with a comment. Accepting one with a task draft (or with an edited one in `content`) adds the task as an amendment; accepting one without adds nothing, and the item says so. The outcome and the comment go to the plan's planner ([operating.md](operating.md#accepted-proposals)) |
 | `intervention` | a person messaged or interrupted one of a run's sessions, or paused the run | resume, or cancel the run ([operating.md](operating.md#a-person-steps-in-the-paused-run)) |
 
 `ListAttention` and `ResolveAttention` serve the inbox. An item carries its
-node, run and step, so the canvas can badge the node too.
+node, run and step, so the canvas can badge the node too. An item that only
+means something while its run is live (an ask, an intervention, a gate, a
+merge, a review escalation) resolves itself when the run ends: `merged` if it
+completed, `dismiss` otherwise, with nobody named. An executor resolves its
+run's items of a kind with `Action::ResolveAttention` once their cause is
+gone.
 
 ## The live view
 
 - **`WatchGraph`** sends typed changes: the revision and sequence as now, plus
   a changed run (with its steps and artifacts), or a raised or resolved
   attention item. The canvas patches its cache and doesn't refetch the graph.
-- **Conditions** add `AwaitingGate` and `InReview`, derived like the others,
+- **Conditions** add `AwaitingGate`, `AwaitingMerge` (its message: "ready to
+  merge: <PRs>") and `InReview`, derived like the others,
   and a node's live run gives it the run's state: `Queued` (`RunQueued`, or
   `WaitingForPlace` with its environment), `Starting` (`CreatingSession`,
   while its first session is being created, with the last error as its
@@ -972,7 +980,8 @@ as a Databricks App" has the flags; what they mean for execution:
   waiting for an idle planner, no repeats across restarts, a lost send sent
   again, and a gone planner replaced.
 - The core registers `Gate` (under a plan or a task, no children, blocking like
-  any item), derives `InReview` and `AwaitingGate` from a live run's stage, and
+  any item), derives `InReview`, `AwaitingGate` and `AwaitingMerge` from a
+  live run's stage, and
   sends a changed run or attention item along with its graph change.
 - The reference demo plan has a `PrMerged` gate and a run in review with a
   group of two PRs. The control room shows each node's latest run:

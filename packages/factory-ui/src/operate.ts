@@ -229,6 +229,8 @@ const RESOLVED: Record<string, string> = {
   resume: "resumed",
   cancel: "canceled",
   drop: "dropped",
+  take_over: "taken over",
+  merged: "merged",
   withdrawn: "withdrawn (the plan changed)",
 };
 
@@ -252,6 +254,7 @@ export const ATTENTION_KIND_LABEL: Record<AttentionKind, string> = {
   [AttentionKind.PROPOSAL]: "proposal",
   [AttentionKind.INTERVENTION]: "intervention",
   [AttentionKind.CLEANUP]: "cleanup",
+  [AttentionKind.MERGE]: "merge",
 };
 
 const PAUSE_SIGNAL: Record<string, string> = {

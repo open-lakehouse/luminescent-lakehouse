@@ -5,7 +5,7 @@
 //! | `implementing` | a session on the task's `profile` | its session tree is idle with at least one PR |
 //! | `in_review` | a session on `review_profile`, given the PRs | it posts a `ReviewVerdict` |
 //! | `fixing` | the findings sent into the implementing session | the change moves (a PR's head, or `report_change` again) once the message's turn has ended: back to `in_review` |
-//! | `awaiting_merge` | none | every PR is merged: the node is done |
+//! | `awaiting_merge` | none: a `merge` item names the PRs | every PR is merged: the node is done, and the item resolves itself |
 //! | `merged` | none: the run completed (the reconciler sets it) | |
 //!
 //! A session waiting on the inbox (an open ask or proposal of its run, or
@@ -30,8 +30,11 @@
 //! its commit isn't a change, nor a new round (#434).
 //!
 //! After `max_review_rounds` reviews without a pass, the run raises a
-//! `review_escalation` item and waits (`escalated`) instead of failing: a
-//! person takes the PRs over, and the run completes when they merge.
+//! `review_escalation` item and waits (`escalated`) instead of failing. A
+//! person retries it, cancels it, or takes the PRs over (`take_over`: the
+//! reconciler stops the implementing session and sets `awaiting_merge`, with
+//! no `merge` item), and the run completes when they merge. Either way the
+//! escalation resolves itself when the run ends.
 //!
 //! The attempt after one that failed in review carries that attempt's open
 //! PRs (the reconciler copies them) and its last review's findings: its
@@ -43,8 +46,8 @@ use factory_proto::workgraph::v1 as wg;
 
 use super::{
     Action, ExecContext, PR_SYNC_GRACE, executor_state, held, last_step, profile_or_default,
-    pull_requests, role, session_of, stage, stall, step, sub_agents_busy_now, tree_busy,
-    tree_idle_since, turns_before,
+    pull_requests, resolution, role, session_of, stage, stall, step, sub_agents_busy_now,
+    tree_busy, tree_idle_since, turns_before,
 };
 use crate::executor::report::quote;
 use crate::extension::NodeExecutor;
@@ -399,16 +402,52 @@ impl TaskExecutor {
         }
     }
 
+    /// Wait for every PR to merge. A run that waits on a person's merge
+    /// raises one `merge` item naming the PRs (#433); merging resolves it
+    /// and the run's review escalation, and completes the run.
     fn awaiting_merge(&self, cx: &ExecContext<'_>) -> Vec<Action> {
         let prs = pull_requests(cx.run);
         if let Some(closed) = prs.iter().find(|p| p.state == "closed") {
             return self.stall(cx, format!("{} was closed without merging", closed.url));
         }
         if all_merged(cx.run) {
-            vec![Action::Complete { node_done: true }]
-        } else {
-            Vec::new()
+            return vec![
+                Action::ResolveAttention {
+                    kind: wg::AttentionKind::ATTENTION_KIND_MERGE,
+                    resolution: resolution::MERGED.into(),
+                },
+                Action::ResolveAttention {
+                    kind: wg::AttentionKind::ATTENTION_KIND_REVIEW_ESCALATION,
+                    resolution: resolution::MERGED.into(),
+                },
+                Action::Complete { node_done: true },
+            ];
         }
+        let raised = cx.seen.attention.iter().any(|a| {
+            a.run == cx.run.r#ref
+                && match a.kind.as_known() {
+                    // Once: a dismissed one doesn't come back.
+                    Some(wg::AttentionKind::ATTENTION_KIND_MERGE) => true,
+                    // A person who took the PRs over merges them.
+                    Some(wg::AttentionKind::ATTENTION_KIND_REVIEW_ESCALATION) => {
+                        a.resolution == resolution::TAKE_OVER
+                    }
+                    _ => false,
+                }
+        });
+        if cx.run.stage != stage::AWAITING_MERGE || raised {
+            return Vec::new();
+        }
+        let open: Vec<&str> = prs
+            .iter()
+            .filter(|p| p.state != "merged")
+            .map(|p| p.url.as_str())
+            .collect();
+        vec![Action::RaiseAttention {
+            kind: wg::AttentionKind::ATTENTION_KIND_MERGE,
+            summary: format!("ready to merge: {}", open.join(", ")),
+            step: None,
+        }]
     }
 }
 
@@ -775,6 +814,9 @@ mod tests {
                 Action::Wait { observed } => format!("wait {observed}"),
                 Action::SetStage(s) => format!("stage {s}"),
                 Action::RaiseAttention { kind, .. } => format!("attention {kind:?}"),
+                Action::ResolveAttention { kind, resolution } => {
+                    format!("resolve {kind:?} {resolution}")
+                }
                 Action::Complete { node_done } => format!("complete {node_done}"),
                 Action::Fail { reason } => format!("fail {reason}"),
                 Action::Retry { reason } => format!("retry {reason}"),
@@ -1059,7 +1101,7 @@ mod tests {
                 ),
                 sessions: vec![],
                 verdicts: vec![],
-                want: vec![],
+                want: vec!["attention ATTENTION_KIND_MERGE"],
             },
             Case {
                 name: "every PR merged completes",
@@ -1071,7 +1113,11 @@ mod tests {
                 ),
                 sessions: vec![],
                 verdicts: vec![],
-                want: vec!["complete true"],
+                want: vec![
+                    "resolve ATTENTION_KIND_MERGE merged",
+                    "resolve ATTENTION_KIND_REVIEW_ESCALATION merged",
+                    "complete true",
+                ],
             },
             Case {
                 name: "a closed PR stalls",
@@ -1095,7 +1141,11 @@ mod tests {
                 ),
                 sessions: vec![],
                 verdicts: vec![],
-                want: vec!["complete true"],
+                want: vec![
+                    "resolve ATTENTION_KIND_MERGE merged",
+                    "resolve ATTENTION_KIND_REVIEW_ESCALATION merged",
+                    "complete true",
+                ],
             },
             Case {
                 name: "an unknown stage fails",
@@ -1115,6 +1165,107 @@ mod tests {
             &task,
             cases,
         );
+    }
+
+    /// A run waiting on its merge raises one `merge` item naming the PRs
+    /// left to merge, unless it has one already (open or resolved) or a
+    /// person took its PRs over; merging resolves it (#433).
+    #[test]
+    fn a_merge_wait_raises_one_item() {
+        let reg = registry();
+        let task = wg::Task {
+            repo: "o/r".into(),
+            ..Default::default()
+        };
+        let n = node(TASK, &task);
+        let graph = wg::Graph {
+            nodes: vec![n.clone()],
+            ..Default::default()
+        };
+        let now = Utc.timestamp_opt(10_000, 0).unwrap();
+        let item = |run: &str, kind: wg::AttentionKind, resolution: &str| wg::Attention {
+            r#ref: format!("att-{run}"),
+            kind: kind.into(),
+            node: "n".into(),
+            run: run.into(),
+            resolved: !resolution.is_empty(),
+            resolution: resolution.into(),
+            ..Default::default()
+        };
+        let merge = wg::AttentionKind::ATTENTION_KIND_MERGE;
+        let escalation = wg::AttentionKind::ATTENTION_KIND_REVIEW_ESCALATION;
+        let waiting = &[("u1", "merged"), ("u2", "open"), ("u3", "open")];
+        let raised = vec!["attention ATTENTION_KIND_MERGE: ready to merge: u2, u3".to_owned()];
+        let cases: Vec<(&str, &str, Vec<wg::Attention>, Vec<String>)> = vec![
+            (
+                "none yet: raised",
+                stage::AWAITING_MERGE,
+                vec![],
+                raised.clone(),
+            ),
+            (
+                "one open: not again",
+                stage::AWAITING_MERGE,
+                vec![item("run", merge, "")],
+                vec![],
+            ),
+            (
+                "one dismissed: not again",
+                stage::AWAITING_MERGE,
+                vec![item("run", merge, "dismiss")],
+                vec![],
+            ),
+            (
+                "another run's: raised",
+                stage::AWAITING_MERGE,
+                vec![item("other", merge, "")],
+                raised.clone(),
+            ),
+            (
+                "taken over: the person merges",
+                stage::AWAITING_MERGE,
+                vec![item("run", escalation, "take_over")],
+                vec![],
+            ),
+            (
+                "an escalation retried isn't a take over",
+                stage::AWAITING_MERGE,
+                vec![item("run", escalation, "retry")],
+                raised.clone(),
+            ),
+            (
+                "escalated: the escalation item asks",
+                stage::ESCALATED,
+                vec![item("run", escalation, "")],
+                vec![],
+            ),
+        ];
+        for (name, stage_, attention, want) in cases {
+            let r = run(1, stage_, vec![], waiting);
+            let mut seen = Observations::at(now);
+            seen.attention = attention;
+            let runs = [r.clone()];
+            let cx = ExecContext {
+                graph: &graph,
+                runs: &runs,
+                node: &n,
+                run: &r,
+                seen: &seen,
+                extensions: &crate::Extensions::builtin(),
+                registry: &reg,
+            };
+            let got: Vec<String> = TaskExecutor::default()
+                .next(&cx)
+                .iter()
+                .map(|a| match a {
+                    Action::RaiseAttention { kind, summary, .. } => {
+                        format!("attention {kind:?}: {summary}")
+                    }
+                    other => format!("{other:?}"),
+                })
+                .collect();
+            assert_eq!(got, want, "{name}");
+        }
     }
 
     fn ts(secs: i64) -> buffa_types::google::protobuf::Timestamp {
@@ -2094,7 +2245,13 @@ mod tests {
                 run: run(1, stage::AWAITING_MERGE, vec![], &[("u", "merged")]),
                 sessions: vec![],
                 verdicts: vec![],
-                want: vec!["wait the release"],
+                // Merged: nothing is left for a person to merge, though the
+                // hook holds the completion.
+                want: vec![
+                    "resolve ATTENTION_KIND_MERGE merged",
+                    "resolve ATTENTION_KIND_REVIEW_ESCALATION merged",
+                    "wait the release",
+                ],
             }],
         );
     }

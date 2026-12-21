@@ -345,7 +345,10 @@ fn class(node: &wg::Node) -> &'static str {
     let has = |c: &str| holds(node).any(|h| h == c);
     if has(condition::STALLED) {
         "stalled"
-    } else if has(condition::RUNNING) || has(condition::IN_REVIEW) || has(condition::AWAITING_GATE)
+    } else if has(condition::RUNNING)
+        || has(condition::IN_REVIEW)
+        || has(condition::AWAITING_GATE)
+        || has(condition::AWAITING_MERGE)
     {
         "running"
     } else if has(condition::BLOCKED) {
@@ -1151,6 +1154,7 @@ fn attention_kind(a: &wg::Attention) -> &'static str {
         Some(K::ATTENTION_KIND_PROPOSAL) => "proposal",
         Some(K::ATTENTION_KIND_INTERVENTION) => "intervention",
         Some(K::ATTENTION_KIND_CLEANUP) => "cleanup",
+        Some(K::ATTENTION_KIND_MERGE) => "merge",
         _ => "unspecified",
     }
 }

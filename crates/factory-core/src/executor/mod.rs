@@ -8,7 +8,7 @@
 //! The reference executors, which the built-in extension registers:
 //!
 //! - [`task::TaskExecutor`] (`task.v1`): implementing → in_review → fixing
-//!   (up to K rounds) → awaiting_merge.
+//!   (up to K rounds) → awaiting_merge, which raises a `merge` item.
 //! - [`gate::GateExecutor`] (`gate.v1`): no session; asks the condition's
 //!   evaluator until the gate opens.
 //! - [`plan::PlanExecutor`] (`plan.v1`): a planner session that submits the
@@ -205,6 +205,14 @@ pub enum Action {
         kind: wg::AttentionKind,
         summary: String,
         step: Option<u32>,
+    },
+    /// Resolve the run's open attention items of `kind` with `resolution`,
+    /// as applied and with nobody named: the cause is gone (a merge item
+    /// once its PRs are merged). A run that ends resolves the kinds that
+    /// [`closes_with_run`] names anyway.
+    ResolveAttention {
+        kind: wg::AttentionKind,
+        resolution: String,
     },
     /// Submit the run's plan for approval at its current revision, with
     /// `note` for the reviewer ([`Factory::submit_plan`](crate::Factory::submit_plan)).
@@ -434,6 +442,43 @@ pub fn held(seen: &Observations, run: &wg::Run, session: &SessionView) -> bool {
         }
         None => false,
     }
+}
+
+/// Whether an item of `kind` only means something while its run is live,
+/// so it resolves itself when the run ends (`merged` when it completed,
+/// `dismiss` otherwise): an ask or an intervention has nobody left to act
+/// on it, and a gate, merge or review escalation nothing left to wait on.
+pub fn closes_with_run(kind: Option<wg::AttentionKind>) -> bool {
+    use wg::AttentionKind as K;
+    matches!(
+        kind,
+        Some(
+            K::ATTENTION_KIND_ASK
+                | K::ATTENTION_KIND_INTERVENTION
+                | K::ATTENTION_KIND_GATE
+                | K::ATTENTION_KIND_MERGE
+                | K::ATTENTION_KIND_REVIEW_ESCALATION
+        )
+    )
+}
+
+/// The resolution a run's own item gets when the run ends.
+pub fn closing_resolution(run: &wg::Run) -> &'static str {
+    if run.state.as_known() == Some(wg::RunState::RUN_STATE_COMPLETED) {
+        resolution::MERGED
+    } else {
+        resolution::DISMISS
+    }
+}
+
+/// Resolutions the reference executors and the reconciler record
+/// (`Attention.resolution`).
+pub mod resolution {
+    pub const DISMISS: &str = "dismiss";
+    /// The run completed: its PRs are merged.
+    pub const MERGED: &str = "merged";
+    /// A person takes a review escalation's PRs over.
+    pub const TAKE_OVER: &str = "take_over";
 }
 
 /// Whether the run has an unresolved attention item of `kind`.

@@ -1172,6 +1172,7 @@ impl FactoryService for FactoryApi {
             Some(v1::Resolution::RESOLUTION_RESUME) => "resume",
             Some(v1::Resolution::RESOLUTION_CANCEL) => "cancel",
             Some(v1::Resolution::RESOLUTION_DROP) => "drop",
+            Some(v1::Resolution::RESOLUTION_TAKE_OVER) => "take_over",
             _ => return Err(ConnectError::invalid_argument("resolution is required")),
         };
         // Accepting or declining an approval decides a plan: `approve`.
@@ -1181,6 +1182,14 @@ impl FactoryService for FactoryApi {
             .find_attention(required("ref", &req.r#ref)?)
             .await
             .map_err(error)?;
+        // Only a review escalation's PRs can be taken over.
+        if resolution == "take_over"
+            && found.kind.as_known() != Some(wg::AttentionKind::ATTENTION_KIND_REVIEW_ESCALATION)
+        {
+            return Err(ConnectError::invalid_argument(
+                "only a review escalation can be taken over",
+            ));
+        }
         let approval = found.kind.as_known() == Some(wg::AttentionKind::ATTENTION_KIND_APPROVAL)
             && matches!(resolution, "accept" | "decline");
         let action = if approval {

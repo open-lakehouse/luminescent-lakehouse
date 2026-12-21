@@ -512,7 +512,8 @@ JSON.
   table with a row per item (alias, ref, kind, title, phase, conditions,
   `blocked_by`, and the parent when items nest), then the other edges. Tasks
   are drawn as `T12: title` with titles cut to 24 characters, and styled by
-  phase, or by `Stalled`, `Running` (`InReview`, `AwaitingGate`), `Blocked` or
+  phase, or by `Stalled`, `Running` (`InReview`, `AwaitingGate`,
+  `AwaitingMerge`), `Blocked` or
   `Ready` while open. An item with children is a subgraph.
 - **`item_read`**: the item with its conditions' messages, body, payload
   fields, labels, edges both ways, annotations, runs (state, cost, PRs) and

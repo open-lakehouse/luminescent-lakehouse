@@ -167,9 +167,11 @@ pub mod condition {
     pub const DRIFTED: &str = "Drifted";
     /// A live run is in review (its stage is `in_review` or `fixing`).
     pub const IN_REVIEW: &str = "InReview";
-    /// A live run waits on a gate or a merge (its stage is `awaiting_merge`
-    /// or `awaiting_gate`).
+    /// A live run waits on a gate (its stage is `awaiting_gate`).
     pub const AWAITING_GATE: &str = "AwaitingGate";
+    /// A live run's reviewed PRs wait on a person's merge (its stage is
+    /// `awaiting_merge`); the message names the PRs left to merge.
+    pub const AWAITING_MERGE: &str = "AwaitingMerge";
 }
 
 /// How often [`Factory::update_run`] tries a write that keeps losing to
@@ -494,11 +496,27 @@ impl Factory {
                             "RunInReview",
                             "the run's PRs are in review".into(),
                         )),
-                        Some("awaiting_merge" | "awaiting_gate") => cs.push(cond(
+                        Some("awaiting_merge") => {
+                            let open: Vec<&str> = live_runs
+                                .get(node_ref)
+                                .map(|r| crate::executor::pull_requests(r))
+                                .unwrap_or_default()
+                                .into_iter()
+                                .filter(|p| p.state != "merged")
+                                .map(|p| p.url.as_str())
+                                .collect();
+                            cs.push(cond(
+                                condition::AWAITING_MERGE,
+                                true,
+                                "RunAwaitingMerge",
+                                format!("ready to merge: {}", open.join(", ")),
+                            ));
+                        }
+                        Some("awaiting_gate") => cs.push(cond(
                             condition::AWAITING_GATE,
                             true,
                             "RunAwaiting",
-                            "the run waits on a merge or a gate".into(),
+                            "the run waits on a gate".into(),
                         )),
                         _ => {}
                     }

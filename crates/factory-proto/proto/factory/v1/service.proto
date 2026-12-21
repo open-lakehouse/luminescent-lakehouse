@@ -625,6 +625,10 @@ enum Resolution {
   // A stalled run (a canceled one, or a last attempt that failed): drop its
   // node, so the plan can finish without it.
   RESOLUTION_DROP = 7;
+  // A review escalation: a person takes the PRs over. No more review rounds;
+  // the implementing session stops, and the run waits on the merge
+  // (`awaiting_merge`) and completes when the person merges.
+  RESOLUTION_TAKE_OVER = 8;
 }
 
 message ResolveAttentionRequest {

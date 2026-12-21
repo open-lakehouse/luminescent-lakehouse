@@ -540,6 +540,18 @@ impl Reconciler {
             .map(Execution::choice)
             .unwrap_or_default();
         let runs = self.factory.runs(root).await?;
+        // An ended run's own items close, however it ended (a canceled run
+        // waiting on its merge has no session left to end): `close_run_items`.
+        let open = self.factory.attention(Some(root), false).await?;
+        for run in runs.iter().filter(|r| !runs::is_live(r)) {
+            if open
+                .iter()
+                .any(|a| a.run == run.r#ref && executor::closes_with_run(a.kind.as_known()))
+                && let Err(e) = self.close_run_items(root, run).await
+            {
+                tracing::warn!(root, run = %run.r#ref, "closing its items: {e}");
+            }
+        }
         // A node with a completed run: its earlier attempts' kept branches go.
         let completed: HashSet<String> = runs
             .iter()
@@ -2338,25 +2350,8 @@ impl Reconciler {
                 s.payload = payload::pack(&session).into();
             }
             Action::StopSession { step } => {
-                if let Some(s) = run.steps.iter_mut().find(|s| s.index == step)
-                    && let Some(mut session) = executor::session_of(s)
-                    && !session.stopped
-                    && !session.archived
-                {
-                    // Stopping only frees the sandbox: a failure costs
-                    // nothing but the sandbox's idle time.
-                    match self.driver.stop(&session.session_id).await {
-                        Ok(()) | Err(Error::NotFound(_)) => {
-                            session.stopped = true;
-                            for child in &mut session.children {
-                                child.stopped = true;
-                            }
-                            s.payload = payload::pack(&session).into();
-                        }
-                        Err(e) => {
-                            tracing::warn!(session = %session.session_id, "stopping: {e}");
-                        }
-                    }
+                if let Some(s) = run.steps.iter_mut().find(|s| s.index == step) {
+                    self.stop_step(s).await;
                 }
             }
             Action::SetStep { step, state } => {
@@ -2427,6 +2422,10 @@ impl Reconciler {
                 step,
             } => {
                 self.raise(root, run, kind, summary, step).await?;
+            }
+            Action::ResolveAttention { kind, resolution } => {
+                self.resolve_run_items(root, &run.r#ref, &resolution, |k| k == Some(kind))
+                    .await?;
             }
             Action::SubmitPlan { note } => {
                 let mut by = Provenance::new(self.who.actor.clone(), "planning");
@@ -2979,8 +2978,8 @@ impl Reconciler {
     async fn end_sessions(&self, root: &str, run: &mut wg::Run, node_done: bool) -> bool {
         let mut changed = false;
         let mut done = true;
-        if let Err(e) = self.dismiss_asks(root, run).await {
-            tracing::warn!(run = %run.r#ref, "dismissing its asks: {e}");
+        if let Err(e) = self.close_run_items(root, run).await {
+            tracing::warn!(run = %run.r#ref, "closing its items: {e}");
             done = false;
         }
         let settled = prs_settled(run);
@@ -3386,6 +3385,14 @@ impl Reconciler {
                         .await?;
                     if canceled {
                         self.interrupt_canceled(root, run).await?;
+                    }
+                }
+                (Some(wg::AttentionKind::ATTENTION_KIND_REVIEW_ESCALATION), "take_over")
+                    if !item.run.is_empty() =>
+                {
+                    if let Err(e) = self.take_over(root, &item.run).await {
+                        tracing::warn!(item = %item.r#ref, "taking over: {e}");
+                        continue;
                     }
                 }
                 (Some(wg::AttentionKind::ATTENTION_KIND_STALLED), "drop")
@@ -3825,23 +3832,105 @@ impl Reconciler {
         Ok(())
     }
 
-    /// A run has ended: its open asks are dismissed, since nobody is left
-    /// to answer them, and so is its intervention.
-    async fn dismiss_asks(&self, root: &str, run: &wg::Run) -> Result<()> {
+    /// A run has ended: its open items that only mean something while it's
+    /// live ([`executor::closes_with_run`]: asks, its intervention, gates,
+    /// its merge and review escalation) resolve themselves, `merged` if it
+    /// completed and `dismiss` otherwise.
+    async fn close_run_items(&self, root: &str, run: &wg::Run) -> Result<()> {
+        self.resolve_run_items(
+            root,
+            &run.r#ref,
+            executor::closing_resolution(run),
+            executor::closes_with_run,
+        )
+        .await
+    }
+
+    /// Resolve `run_ref`'s open items whose kind `which` picks with
+    /// `resolution`, as applied and with nobody named.
+    async fn resolve_run_items(
+        &self,
+        root: &str,
+        run_ref: &str,
+        resolution: &str,
+        which: impl Fn(Option<wg::AttentionKind>) -> bool,
+    ) -> Result<()> {
         for mut item in self.factory.attention(Some(root), false).await? {
-            let intervention =
-                item.kind.as_known() == Some(wg::AttentionKind::ATTENTION_KIND_INTERVENTION);
-            if item.run != run.r#ref || (ask_detail(&item).is_none() && !intervention) {
+            if item.run != run_ref || !which(item.kind.as_known()) {
                 continue;
             }
             item.resolved = true;
-            item.resolution = "dismiss".into();
+            item.resolution = resolution.into();
             item.resolved_at = Timestamp::now().into();
             item.applied = true;
             self.factory
                 .update_attention(root, &item, &self.who)
                 .await?;
         }
+        Ok(())
+    }
+
+    /// Stop a step's session, if it's running: its runner ends and its
+    /// transcript stays. Stopping only frees the sandbox, so a failure costs
+    /// nothing but the sandbox's idle time. Returns whether it's stopped.
+    async fn stop_step(&self, step: &mut wg::Step) -> bool {
+        let Some(mut session) = executor::session_of(step) else {
+            return false;
+        };
+        if session.stopped || session.archived {
+            return true;
+        }
+        match self.driver.stop(&session.session_id).await {
+            Ok(()) | Err(Error::NotFound(_)) => {
+                session.stopped = true;
+                for child in &mut session.children {
+                    child.stopped = true;
+                }
+                step.payload = payload::pack(&session).into();
+                true
+            }
+            Err(e) => {
+                tracing::warn!(session = %session.session_id, "stopping: {e}");
+                false
+            }
+        }
+    }
+
+    /// A review escalation taken over: a person has the PRs. The
+    /// implementing session stops, so no agent pushes to them, and the run
+    /// waits on the merge (`awaiting_merge`), with no more review rounds;
+    /// it completes when the person merges.
+    async fn take_over(&self, root: &str, run_ref: &str) -> Result<()> {
+        let mut run = self.factory.run(root, run_ref).await?;
+        if !runs::is_live(&run) || run.stage != executor::stage::ESCALATED {
+            return Ok(());
+        }
+        let mut stopped = None;
+        if let Some(step) = run
+            .steps
+            .iter_mut()
+            .rev()
+            .find(|s| s.name == executor::step::IMPLEMENT)
+            && self.stop_step(step).await
+        {
+            stopped = Some((step.index, step.payload.clone()));
+        }
+        self.factory
+            .update_run(root, run_ref, &self.who, |stored| {
+                if !runs::is_live(stored) || stored.stage != executor::stage::ESCALATED {
+                    return Ok(false);
+                }
+                stored.stage = executor::stage::AWAITING_MERGE.into();
+                if let Some((index, payload)) = &stopped
+                    && let Some(s) = stored.steps.iter_mut().find(|s| s.index == *index)
+                {
+                    s.payload = payload.clone();
+                }
+                stored.updated_at = Timestamp::now().into();
+                Ok(true)
+            })
+            .await?;
+        tracing::info!(run = %run_ref, "taken over by a person: awaiting the merge");
         Ok(())
     }
 }
