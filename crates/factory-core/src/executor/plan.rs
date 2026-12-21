@@ -81,7 +81,7 @@ impl NodeExecutor for PlanExecutor {
         if seen.failed() {
             return stall(cx.run, self.max_attempts, "the planning session failed");
         }
-        if !seen.done(super::follow_ups(planning)) {
+        if !seen.done(super::turns_before(planning)) {
             return Vec::new();
         }
         let done = || {

@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use factory_core::driver::fake::{Call, FakeDriver};
-use factory_core::driver::{SessionLabels, Target, label};
+use factory_core::driver::{SessionLabels, SessionStatus, Target, label};
+use factory_core::executor::executor_state;
 use factory_core::payload::{pack, spec};
 use factory_core::schema::{GATE, TASK};
 use factory_core::{Factory, Provenance};
@@ -231,6 +232,84 @@ async fn changes_requested_go_back_to_the_implementing_session() {
     let run = run_of(f, &root, &t).await;
     assert_eq!((run.stage.as_str(), run.steps.len()), ("in_review", 3));
     assert_eq!(session_of(&run, 2).session_id, "sess-3");
+}
+
+/// #434, R2's run: an orchestrating implementer, a code host slower than
+/// the PR, and a sub-agent whose listing lags its session. No review starts
+/// before the PR's head is known, the orchestrator's wake turn isn't the
+/// fix, a running sub-agent holds the round however it's listed, and only a
+/// moved head is a second round.
+#[tokio::test]
+async fn a_fix_round_waits_for_the_orchestrators_change() {
+    let w = World::new().await;
+    let f = &w.factory;
+    let start = Utc::now().timestamp();
+    w.at(start);
+    let root = plan(f).await;
+    let t = add_task(f, &root, "Build it", REPO).await;
+    execute(f, &root).await;
+    let r = w.reconciler("r1");
+    let url = "https://github.com/o/r/pull/1";
+    r.pass().await.unwrap();
+    // Its implementer opens the PR; the orchestrator wakes when it's done.
+    w.driver.turn("sess-1");
+    let sub = w.driver.spawn_child("sess-1", "implementer");
+    w.driver.open_pr("sess-1", url);
+    w.driver.idle("sess-1");
+    r.pass().await.unwrap();
+    w.driver.idle(&sub);
+    w.driver.turn("sess-1");
+    w.driver.idle("sess-1");
+
+    // The code host has the PR, not its head yet: no review.
+    w.host.update(url, |_| {});
+    r.pass().await.unwrap();
+    assert_eq!(run_of(f, &root, &t).await.steps.len(), 1, "no review yet");
+    w.host.update(url, |p| p.head_sha = "e4bd964".into());
+    r.pass().await.unwrap();
+    let run = run_of(f, &root, &t).await;
+    assert_eq!((run.stage.as_str(), run.steps.len()), ("in_review", 2));
+    let reviews: wg::TaskReviews = executor_state(&run);
+    assert_eq!(reviews.heads[0].sha, "e4bd964");
+
+    // Changes requested: the findings go to the orchestrator, which has
+    // had two turns, its first and its wake.
+    verdict(f, &t, &run.r#ref, 1, false).await;
+    r.pass().await.unwrap();
+    let run = run_of(f, &root, &t).await;
+    assert_eq!(run.stage, "fixing");
+    assert_eq!(session_of(&run, 0).turns_at_follow_up, 2);
+    // Idle before it picks the message up: not the fix.
+    r.pass().await.unwrap();
+    assert_eq!(run_of(f, &root, &t).await.stage, "fixing");
+
+    // Its fix turn hands the findings to its implementer, whose listing
+    // says idle while it runs.
+    w.driver.turn("sess-1");
+    w.driver.turn(&sub);
+    w.driver.list_as(&sub, Some(SessionStatus::Idle));
+    w.driver.idle("sess-1");
+    r.pass().await.unwrap();
+    // Past the grace on the unchanged head, the running sub-agent holds it.
+    w.at(start + 601);
+    r.pass().await.unwrap();
+    let run = run_of(f, &root, &t).await;
+    assert_eq!(
+        (run.attempt, run.stage.as_str(), run.steps.len()),
+        (1, "fixing", 2)
+    );
+    assert_eq!(session_of(&run, 0).children[0].status, "running");
+
+    // The fix lands: the second round, on the new head.
+    w.driver.idle(&sub);
+    w.driver.list_as(&sub, None);
+    w.host.update(url, |p| p.head_sha = "5c0c9fe".into());
+    r.pass().await.unwrap();
+    let run = run_of(f, &root, &t).await;
+    assert_eq!((run.stage.as_str(), run.steps.len()), ("in_review", 3));
+    let reviews: wg::TaskReviews = executor_state(&run);
+    assert_eq!(reviews.rounds, vec![1, 2]);
+    assert_eq!(reviews.heads[0].sha, "5c0c9fe");
 }
 
 #[tokio::test]

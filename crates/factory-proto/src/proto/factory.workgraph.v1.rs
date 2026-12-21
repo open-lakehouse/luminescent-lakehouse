@@ -5757,6 +5757,19 @@ pub struct OmnigentSession {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
     )]
     pub mcp_raised: bool,
+    /// The turns the session had started when the factory sent its last
+    /// follow-up: that follow-up is done once a later turn has ended. An
+    /// orchestrator's own turns (a sub-agent's "finished" notice wakes it)
+    /// aren't the follow-up's (#434).
+    ///
+    /// Field 19: `turns_at_follow_up`
+    #[serde(
+        rename = "turnsAtFollowUp",
+        alias = "turns_at_follow_up",
+        with = "::buffa::json_helpers::uint32",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
+    )]
+    pub turns_at_follow_up: u32,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -5782,6 +5795,7 @@ impl ::core::fmt::Debug for OmnigentSession {
             .field("mcp_restarts", &self.mcp_restarts)
             .field("mcp_restarted_at", &self.mcp_restarted_at)
             .field("mcp_raised", &self.mcp_raised)
+            .field("turns_at_follow_up", &self.turns_at_follow_up)
             .finish()
     }
 }
@@ -5893,6 +5907,11 @@ impl ::buffa::Message for OmnigentSession {
         }
         if self.mcp_raised {
             size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+        }
+        if self.turns_at_follow_up != 0u32 {
+            size
+                += 2u32
+                    + ::buffa::types::uint32_encoded_len(self.turns_at_follow_up) as u32;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
@@ -6030,6 +6049,11 @@ impl ::buffa::Message for OmnigentSession {
             ::buffa::encoding::Tag::new(18u32, ::buffa::encoding::WireType::Varint)
                 .encode(buf);
             ::buffa::types::encode_bool(self.mcp_raised, buf);
+        }
+        if self.turns_at_follow_up != 0u32 {
+            ::buffa::encoding::Tag::new(19u32, ::buffa::encoding::WireType::Varint)
+                .encode(buf);
+            ::buffa::types::encode_uint32(self.turns_at_follow_up, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -6240,6 +6264,16 @@ impl ::buffa::Message for OmnigentSession {
                 }
                 self.mcp_raised = ::buffa::types::decode_bool(buf)?;
             }
+            19u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 19u32,
+                        expected: 0u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                self.turns_at_follow_up = ::buffa::types::decode_uint32(buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, depth)?);
@@ -6266,6 +6300,7 @@ impl ::buffa::Message for OmnigentSession {
         self.mcp_restarts = 0u32;
         self.mcp_restarted_at = ::buffa::MessageField::none();
         self.mcp_raised = false;
+        self.turns_at_follow_up = 0u32;
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -28723,6 +28758,13 @@ pub mod __buffa {
             ///
             /// Field 18: `mcp_raised`
             pub mcp_raised: bool,
+            /// The turns the session had started when the factory sent its last
+            /// follow-up: that follow-up is done once a later turn has ended. An
+            /// orchestrator's own turns (a sub-agent's "finished" notice wakes it)
+            /// aren't the follow-up's (#434).
+            ///
+            /// Field 19: `turns_at_follow_up`
+            pub turns_at_follow_up: u32,
             pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
         }
         impl<'a> OmnigentSessionView<'a> {
@@ -28999,6 +29041,18 @@ pub mod __buffa {
                             }
                             view.mcp_raised = ::buffa::types::decode_bool(&mut cur)?;
                         }
+                        19u32 => {
+                            if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 19u32,
+                                    expected: 0u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.turns_at_follow_up = ::buffa::types::decode_uint32(
+                                &mut cur,
+                            )?;
+                        }
                         9u32 => {
                             if tag.wire_type()
                                 != ::buffa::encoding::WireType::LengthDelimited
@@ -29100,6 +29154,7 @@ pub mod __buffa {
                         None => ::buffa::MessageField::none(),
                     },
                     mcp_raised: self.mcp_raised,
+                    turns_at_follow_up: self.turns_at_follow_up,
                     __buffa_unknown_fields: self
                         .__buffa_unknown_fields
                         .to_owned()
@@ -29212,6 +29267,12 @@ pub mod __buffa {
                 }
                 if self.mcp_raised {
                     size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+                }
+                if self.turns_at_follow_up != 0u32 {
+                    size
+                        += 2u32
+                            + ::buffa::types::uint32_encoded_len(self.turns_at_follow_up)
+                                as u32;
                 }
                 size += self.__buffa_unknown_fields.encoded_len() as u32;
                 size
@@ -29375,6 +29436,14 @@ pub mod __buffa {
                         .encode(buf);
                     ::buffa::types::encode_bool(self.mcp_raised, buf);
                 }
+                if self.turns_at_follow_up != 0u32 {
+                    ::buffa::encoding::Tag::new(
+                            19u32,
+                            ::buffa::encoding::WireType::Varint,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_uint32(self.turns_at_follow_up, buf);
+                }
                 self.__buffa_unknown_fields.write_to(buf);
             }
         }
@@ -29496,6 +29565,24 @@ pub mod __buffa {
                 }
                 if self.mcp_raised {
                     __map.serialize_entry("mcpRaised", &self.mcp_raised)?;
+                }
+                if !::buffa::json_helpers::skip_if::is_zero_u32(
+                    &self.turns_at_follow_up,
+                ) {
+                    struct _W(u32);
+                    impl ::serde::Serialize for _W {
+                        fn serialize<__S: ::serde::Serializer>(
+                            &self,
+                            __s: __S,
+                        ) -> ::core::result::Result<__S::Ok, __S::Error> {
+                            ::buffa::json_helpers::uint32::serialize(&self.0, __s)
+                        }
+                    }
+                    __map
+                        .serialize_entry(
+                            "turnsAtFollowUp",
+                            &_W(self.turns_at_follow_up),
+                        )?;
                 }
                 __map.end()
             }
@@ -29741,6 +29828,16 @@ pub mod __buffa {
             #[must_use]
             pub fn mcp_raised(&self) -> bool {
                 self.0.reborrow().mcp_raised
+            }
+            /// The turns the session had started when the factory sent its last
+            /// follow-up: that follow-up is done once a later turn has ended. An
+            /// orchestrator's own turns (a sub-agent's "finished" notice wakes it)
+            /// aren't the follow-up's (#434).
+            ///
+            /// Field 19: `turns_at_follow_up`
+            #[must_use]
+            pub fn turns_at_follow_up(&self) -> u32 {
+                self.0.reborrow().turns_at_follow_up
             }
         }
         impl ::core::convert::From<::buffa::OwnedView<OmnigentSessionView<'static>>>

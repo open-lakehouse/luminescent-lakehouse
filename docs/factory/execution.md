@@ -515,7 +515,7 @@ same ones (`factory_core::executor::report`).
 |---|---|---|
 | `implementing` | a session on `profile`, a new worktree branch from `base_branch`'s remote head | the session and its sub-agents are idle, and it has at least one PR |
 | `in_review` | a session on `review_profile`, given the PRs, in a worktree at the PR's head | it posts a verdict |
-| `fixing` | a message into the implementing session with the findings, up to K rounds | the change moves (a PR's head commit, or `report_change` reports again) once the session's turn has ended, then back to `in_review` |
+| `fixing` | a message into the implementing session with the findings, up to K rounds | the change moves (a PR's head commit, or `report_change` reports again) once the message's turn has ended, then back to `in_review` |
 | `awaiting_merge` | a wait on the PRs | every PR is merged: the node is `done` |
 | `merged` | none: the run is completed | |
 
@@ -552,8 +552,27 @@ same ones (`factory_core::executor::report`).
   `PR_SYNC_GRACE` it stalls: "the implementing session went idle without
   changing the PR(s)". Without a code host no head is known, and the tree
   going idle ends the round.
-- A review of the heads the last one reviewed doesn't count as a round
-  (`TaskReviews.rounds`), so K counts reviews of new changes.
+- The follow-up's turn is the one after the message, not any turn past a
+  count of the factory's messages: an orchestrator also takes turns of its
+  own, as a sub-agent's "finished" notice wakes it (#434). The step records
+  the turns its session had started when the message went
+  (`OmnigentSession.turns_at_follow_up`), and the round waits for a later
+  one to end.
+- While the implementing session is idle, each pass reads its unarchived
+  sub-agents' own status from Omnigent (`SessionView.sub_agents`), which
+  wins over the child listing's: that one can say idle while the sub-agent
+  runs (#434). A sub-agent whose status can't be read counts as running
+  for that pass.
+- A review doesn't start while the code host handles one of the run's open
+  PRs and hasn't reported its head commit yet (`Observations.heads_pending`),
+  so every review records the heads it saw. A PR the code host says it
+  doesn't have isn't waited on, nor one it hasn't reported once the
+  session tree has been quiet for `PR_SYNC_GRACE`. A head recorded without
+  its commit can't be compared, so it doesn't end a fix round either: the
+  round waits for `report_change`, or stalls by the idle rule.
+- A review of the heads the last one reviewed, or of heads it recorded
+  without a commit, doesn't count as a round (`TaskReviews.rounds`), so K
+  counts reviews of new changes.
 - The fix-round message names the PRs' head branches, which an agent may
   have renamed from the branch Omnigent created.
 - The attempt after one that failed in review (a stall's retry, `RetryRun`)

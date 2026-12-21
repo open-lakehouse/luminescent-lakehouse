@@ -91,12 +91,17 @@ pub struct SessionView {
     pub prs_synced: bool,
     /// When it was first seen idle after its last turn.
     pub idle_since: Option<DateTime<Utc>>,
+    /// Its sub-agents' statuses as read from Omnigent this pass, by session
+    /// id: they win over the step's recorded ones ([`sub_agents_busy_now`]).
+    /// Empty when they weren't read.
+    pub sub_agents: BTreeMap<String, SessionStatus>,
 }
 
 impl SessionView {
-    /// Whether the session finished its first turn and `follow_ups` more.
-    pub fn done(&self, follow_ups: u32) -> bool {
-        self.status == SessionStatus::Idle && self.turns > follow_ups
+    /// Whether the session is idle after a turn that started after its
+    /// first `before` ([`turns_before`]).
+    pub fn done(&self, before: u32) -> bool {
+        self.status == SessionStatus::Idle && self.turns > before
     }
 
     pub fn failed(&self) -> bool {
@@ -125,6 +130,9 @@ pub struct Observations {
     /// The lifecycle of the run's plan ([`crate::lifecycle`]): what a
     /// planning run submits, waits on and is returned with.
     pub plan: wg::PlanState,
+    /// The run's open PRs a code host handles whose head commit it hasn't
+    /// reported yet: a review started now would record no head (#434).
+    pub heads_pending: Vec<String>,
 }
 
 impl Observations {
@@ -137,6 +145,7 @@ impl Observations {
             inbox: Vec::new(),
             annotations: Vec::new(),
             plan: wg::PlanState::default(),
+            heads_pending: Vec::new(),
         }
     }
 }
@@ -281,18 +290,49 @@ pub fn follow_ups(step: &wg::Step) -> u32 {
     session_of(step).map_or(0, |s| s.follow_ups)
 }
 
+/// The turns before the one the step's session has to finish: those it had
+/// when its last follow-up was sent, so the follow-up's is a later one. An
+/// orchestrator also takes turns of its own (a sub-agent's "finished" notice
+/// wakes it), which a count of the follow-ups doesn't see (#434). A step
+/// recorded before the factory kept that count counts its follow-ups.
+pub fn turns_before(step: &wg::Step) -> u32 {
+    session_of(step).map_or(0, |s| s.follow_ups.max(s.turns_at_follow_up))
+}
+
+fn busy(status: &SessionStatus) -> bool {
+    matches!(
+        status,
+        SessionStatus::Launching | SessionStatus::Running | SessionStatus::Waiting
+    )
+}
+
 /// Whether one of the step's sub-agents is busy (launching, running or
 /// waiting), as last recorded. An archived one isn't, whatever it last said.
 pub fn sub_agents_busy(step: &wg::Step) -> bool {
     session_of(step).is_some_and(|s| {
-        s.children.iter().any(|c| {
-            !c.archived
-                && matches!(
-                    SessionStatus::parse(&c.status),
-                    SessionStatus::Launching | SessionStatus::Running | SessionStatus::Waiting
-                )
-        })
+        s.children
+            .iter()
+            .any(|c| !c.archived && busy(&SessionStatus::parse(&c.status)))
     })
+}
+
+/// [`sub_agents_busy`], with the statuses `holder` read this pass winning
+/// over the recorded ones: the recording can lag Omnigent (#434). A
+/// sub-agent read but not recorded yet counts too; an archived one never.
+pub fn sub_agents_busy_now(step: &wg::Step, holder: &SessionView) -> bool {
+    let children = session_of(step).map(|s| s.children).unwrap_or_default();
+    let recorded = children.iter().filter(|c| !c.archived).any(|c| {
+        holder
+            .sub_agents
+            .get(&c.session_id)
+            .map_or_else(|| busy(&SessionStatus::parse(&c.status)), busy)
+    });
+    let new = holder
+        .sub_agents
+        .iter()
+        .filter(|(id, _)| !children.iter().any(|c| &c.session_id == *id))
+        .any(|(_, status)| busy(status));
+    recorded || new
 }
 
 /// Whether the step's session tree is busy: its own session runs or waits,
@@ -303,7 +343,7 @@ pub fn tree_busy(step: &wg::Step, holder: &SessionView) -> bool {
     matches!(
         holder.status,
         SessionStatus::Running | SessionStatus::Waiting
-    ) || sub_agents_busy(step)
+    ) || sub_agents_busy_now(step, holder)
 }
 
 /// When the step's session tree went quiet: the latest of its own session's
@@ -424,6 +464,14 @@ pub(crate) mod testkit {
             .into(),
             ..Default::default()
         }
+    }
+
+    /// `step` whose last follow-up was sent when its session had `turns`.
+    pub fn with_turns_at(mut step: wg::Step, turns: u32) -> wg::Step {
+        let mut s = session_of(&step).unwrap_or_default();
+        s.turns_at_follow_up = turns;
+        step.payload = pack(&s).into();
+        step
     }
 
     /// `step` with a sub-agent `id` last seen `status`.

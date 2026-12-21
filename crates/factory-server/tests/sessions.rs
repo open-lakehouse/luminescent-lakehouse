@@ -167,7 +167,10 @@ async fn a_fix_round_names_the_branch_to_check_out() {
     let w = World::new().await;
     let f = &w.factory;
     let (root, t, r) = started(&w).await;
-    w.host.update(PR, |p| p.head = "feat/renamed".into());
+    w.host.update(PR, |p| {
+        p.head = "feat/renamed".into();
+        p.head_sha = "a1".into();
+    });
     to_review(&w, &r).await;
     let run = run_of(f, &root, &t).await;
     verdict(f, &t, &run.r#ref, 1, false).await;

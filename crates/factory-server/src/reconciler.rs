@@ -255,6 +255,9 @@ pub struct Reconciler {
     /// Ended runs (root, run) whose sessions aren't all archived yet: tried
     /// again every pass.
     cleanup: Mutex<HashSet<(String, String)>>,
+    /// The PRs the code host said it doesn't have, as last polled: a review
+    /// doesn't wait for their heads.
+    unknown_prs: Mutex<HashSet<String>>,
     /// When [`spawn`](Self::spawn)'s loop last finished a pass.
     heartbeat: Arc<Heartbeat>,
 }
@@ -399,6 +402,7 @@ impl Reconciler {
             passes: std::sync::atomic::AtomicU64::new(0),
             who,
             cleanup: Mutex::new(HashSet::new()),
+            unknown_prs: Mutex::new(HashSet::new()),
             heartbeat: Arc::new(Heartbeat::new()),
         }
     }
@@ -1100,8 +1104,9 @@ impl Reconciler {
                 cancelled,
                 resolved,
             } = self.follow(&session).await;
+            let mut view = view;
             let pending = snapshot.as_ref().map(|s| s.asks.clone());
-            let children = if view.missing {
+            let mut children = if view.missing {
                 None
             } else {
                 match self.driver.children(&session).await {
@@ -1112,6 +1117,17 @@ impl Reconciler {
                     }
                 }
             };
+            if !view.missing && view.status == SessionStatus::Idle {
+                let recorded = run
+                    .steps
+                    .iter()
+                    .find(|s| s.index == index)
+                    .and_then(executor::session_of)
+                    .map(|p| p.children)
+                    .unwrap_or_default();
+                self.read_sub_agents(&mut view, &mut children, &recorded)
+                    .await;
+            }
             if let Some(step) = run.steps.iter_mut().find(|s| s.index == index)
                 && let Some(mut payload) = executor::session_of(step)
             {
@@ -1221,15 +1237,32 @@ impl Reconciler {
                 .collect();
             for url in open {
                 match host.pull_request(&url).await {
-                    Ok(status) => artifact::merge_prs(
-                        run,
-                        &[artifact::from_status(&status)],
-                        wg::ArtifactSource::ARTIFACT_SOURCE_CODE_HOST,
-                        0,
-                    ),
+                    Ok(status) => {
+                        self.unknown_prs.lock().await.remove(&url);
+                        artifact::merge_prs(
+                            run,
+                            &[artifact::from_status(&status)],
+                            wg::ArtifactSource::ARTIFACT_SOURCE_CODE_HOST,
+                            0,
+                        );
+                    }
+                    Err(Error::NotFound(e)) => {
+                        tracing::warn!(url, "code host: {e}");
+                        self.unknown_prs.lock().await.insert(url);
+                    }
                     Err(e) => tracing::warn!(url, "code host: {e}"),
                 }
             }
+        }
+        // A review waits for the heads the code host will report (#434).
+        if let Some(host) = &self.code_host {
+            let unknown = self.unknown_prs.lock().await;
+            seen.heads_pending = executor::pull_requests(run)
+                .iter()
+                .filter(|p| p.state != "merged" && p.state != "closed" && host.handles(&p.url))
+                .filter(|p| p.head_sha.is_empty() && !unknown.contains(&p.url))
+                .map(|p| p.url.clone())
+                .collect();
         }
         self.group(node, run);
         let annotations = self.factory.annotations(&node.r#ref).await?;
@@ -1629,9 +1662,9 @@ impl Reconciler {
                     Ok(()) | Err(Error::NotFound(_)) => {}
                     Err(e) => tracing::warn!(session = %holder, "stopping: {e}"),
                 }
+                let turns = self.turns_of(&holder).await;
                 self.driver.send(&holder, MCP_LOST).await?;
-                payload.follow_ups += 1;
-                payload.stopped = false;
+                followed_up(&mut payload, turns);
                 payload.last_turn_cancelled = false;
                 payload.mcp_restarts += 1;
                 // Omnigent's clock stamps the failure: a restart is never
@@ -1712,9 +1745,9 @@ impl Reconciler {
             Ok(()) | Err(Error::NotFound(_)) => {}
             Err(e) => tracing::warn!(session = %outage.session_id, "stopping: {e}"),
         }
+        let turns = self.turns_of(&outage.session_id).await;
         self.driver.send(&outage.session_id, RUNNER_GONE).await?;
-        payload.follow_ups += 1;
-        payload.stopped = false;
+        followed_up(&mut payload, turns);
         step.payload = payload::pack(&payload).into();
         run.offline = Default::default();
         Ok(())
@@ -1807,11 +1840,11 @@ impl Reconciler {
         };
         let mut payload = executor::session_of(step).expect("found by its session");
         tracing::info!(run = %run.r#ref, session = %outage.session_id, retry = outage.retries + 1, woke, "retrying the turn that failed on the model's credential");
+        let turns = self.turns_of(&outage.session_id).await;
         self.driver
             .send(&outage.session_id, CREDENTIAL_RETRY)
             .await?;
-        payload.follow_ups += 1;
-        payload.stopped = false;
+        followed_up(&mut payload, turns);
         step.payload = payload::pack(&payload).into();
         outage.retries += 1;
         outage.retry_at = timestamp(now + credential_backoff(outage.retries)).into();
@@ -2129,10 +2162,10 @@ impl Reconciler {
                     .ok_or_else(|| Error::internal(format!("no step {step}")))?;
                 let mut session = executor::session_of(s)
                     .ok_or_else(|| Error::internal(format!("step {step} has no session")))?;
+                let turns = self.turns_of(&session.session_id).await;
                 self.driver.send(&session.session_id, &text).await?;
-                session.follow_ups += 1;
                 // The message starts a new runner.
-                session.stopped = false;
+                followed_up(&mut session, turns);
                 s.payload = payload::pack(&session).into();
             }
             Action::StopSession { step } => {
@@ -2896,6 +2929,67 @@ impl Reconciler {
         format!("origin/{branch}")
     }
 
+    /// While the step's session is idle, read each of its unarchived
+    /// sub-agents' own status (into `view.sub_agents`, and over the listing
+    /// in `children`): the listing's can lag the session's, and an idle
+    /// holder is when the executors decide whether its tree is done (#434).
+    /// One that can't be read counts as running for this pass.
+    async fn read_sub_agents(
+        &self,
+        view: &mut SessionView,
+        children: &mut Option<Vec<ChildSession>>,
+        recorded: &[wg::SubSession],
+    ) {
+        let mut ids: Vec<String> = recorded
+            .iter()
+            .filter(|c| !c.archived && !c.deleted)
+            .map(|c| c.session_id.clone())
+            .collect();
+        for c in children.iter().flatten() {
+            let archived = recorded
+                .iter()
+                .any(|r| r.session_id == c.id && (r.archived || r.deleted));
+            if !archived && !ids.contains(&c.id) {
+                ids.push(c.id.clone());
+            }
+        }
+        for id in ids {
+            let status = match self.driver.snapshot(&id).await {
+                Ok(snap) if snap.archived => continue,
+                Ok(snap) => snap.status,
+                Err(Error::NotFound(_)) => continue,
+                Err(e) => {
+                    tracing::debug!(session = %id, "a sub-agent's status: {e}");
+                    SessionStatus::Running
+                }
+            };
+            if let Some(c) = children.iter_mut().flatten().find(|c| c.id == id) {
+                c.status = status.clone();
+            }
+            view.sub_agents.insert(id, status);
+        }
+    }
+
+    /// The turns `session` has started: what a follow-up's turn comes
+    /// after. Read from Omnigent too, as the step may not have been followed
+    /// lately (an implementer's while its change was reviewed, when a
+    /// sub-agent finishing can wake it, #434).
+    async fn turns_of(&self, session: &str) -> u32 {
+        let followed = self
+            .sessions
+            .lock()
+            .await
+            .get(session)
+            .map_or(0, |f| f.view.turns);
+        match self.driver.snapshot(session).await {
+            Ok(snap) => followed.max(snap.turns),
+            Err(e) => {
+                tracing::debug!(session, "turns: {e}");
+                followed
+            }
+        }
+    }
+
     /// Re-read `s`'s children into its payload. False if they can't be
     /// read (a gone session has none).
     async fn refresh_children(&self, s: &mut wg::OmnigentSession) -> bool {
@@ -3456,6 +3550,7 @@ impl Reconciler {
                 Err(e) => tracing::warn!(session, "stopping: {e}"),
             }
         }
+        let turns = self.turns_of(session).await;
         self.driver.send(session, text).await?;
         self.factory
             .update_run(root, run_ref, &self.who, |run| {
@@ -3468,8 +3563,7 @@ impl Reconciler {
                 if payload.session_id != session {
                     return Ok(false);
                 }
-                payload.follow_ups += 1;
-                payload.stopped = false;
+                followed_up(&mut payload, turns);
                 payload.last_turn_cancelled = false;
                 s.payload = payload::pack(&payload).into();
                 run.updated_at = Timestamp::now().into();
@@ -3912,6 +4006,15 @@ fn unarchived(s: &wg::OmnigentSession) -> Vec<(String, String)> {
 /// Record `children` in `s`: their statuses, and when each was first seen
 /// idle since it was last busy (`idle_since`, which a fix round's idle rule
 /// counts from).
+/// Count a message the factory sent into `s` as a follow-up: it starts a
+/// new runner, and the follow-up's turn is one after the `turns` the session
+/// had started when it was sent ([`executor::turns_before`]).
+fn followed_up(s: &mut wg::OmnigentSession, turns: u32) {
+    s.follow_ups += 1;
+    s.turns_at_follow_up = turns;
+    s.stopped = false;
+}
+
 fn record_children(s: &mut wg::OmnigentSession, children: &[ChildSession], now: DateTime<Utc>) {
     for c in children {
         let status = c.status.as_str().to_owned();
