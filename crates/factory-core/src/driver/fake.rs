@@ -131,6 +131,9 @@ pub struct FakeSession {
     pub broken: bool,
     /// The turns that started on a broken runner.
     pub dead_turns: u32,
+    /// For a sub-agent's session: the status its parent's listing reports
+    /// instead of its own ([`FakeDriver::list_as`]).
+    pub listed: Option<SessionStatus>,
 }
 
 #[derive(Default)]
@@ -679,6 +682,12 @@ impl FakeDriver {
     /// A sub-agent's session spawned from `parent` (a step's session or
     /// another child), running: `child-1`, `child-2`, … It runs in its
     /// root's runner, so stopping the root stops it.
+    /// Make the listing of sub-agent `id` report `status` instead of its
+    /// session's own, as Omnigent's can lag it (#434); `None` stops it.
+    pub fn list_as(&self, id: &str, status: Option<SessionStatus>) {
+        self.update(id, |s| s.listed = status);
+    }
+
     pub fn spawn_child(&self, parent: &str, name: &str) -> String {
         self.with(|s| {
             assert!(s.sessions.contains_key(parent), "no such fake session");
@@ -1082,7 +1091,10 @@ impl OmnigentDriver for FakeDriver {
                         id: id.clone(),
                         parent: x.parent.clone().unwrap_or_default(),
                         name: x.name.clone(),
-                        status: x.snapshot.status.clone(),
+                        status: x
+                            .listed
+                            .clone()
+                            .unwrap_or_else(|| x.snapshot.status.clone()),
                     })
                 })
                 .collect())

@@ -290,6 +290,11 @@ message OmnigentSession {
   google.protobuf.Timestamp mcp_restarted_at = 17;
   // Whether a `stalled` item was raised once the restarts ran out.
   bool mcp_raised = 18;
+  // The turns the session had started when the factory sent its last
+  // follow-up: that follow-up is done once a later turn has ended. An
+  // orchestrator's own turns (a sub-agent's "finished" notice wakes it)
+  // aren't the follow-up's (#434).
+  uint32 turns_at_follow_up = 19;
 }
 
 // What a run's end does with a session (docs/factory/operating.md,

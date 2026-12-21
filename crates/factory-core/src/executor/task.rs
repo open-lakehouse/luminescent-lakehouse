@@ -4,7 +4,7 @@
 //! |---|---|---|
 //! | `implementing` | a session on the task's `profile` | its session tree is idle with at least one PR |
 //! | `in_review` | a session on `review_profile`, given the PRs | it posts a `ReviewVerdict` |
-//! | `fixing` | the findings sent into the implementing session | the change moves (a PR's head, or `report_change` again) once its turn has ended: back to `in_review` |
+//! | `fixing` | the findings sent into the implementing session | the change moves (a PR's head, or `report_change` again) once the message's turn has ended: back to `in_review` |
 //! | `awaiting_merge` | none | every PR is merged: the node is done |
 //! | `merged` | none: the run completed (the reconciler sets it) | |
 //!
@@ -22,6 +22,13 @@
 //! each review started on ([`wg::TaskReviews`]); a review of the same heads
 //! doesn't count as a round.
 //!
+//! The round's turn is the one after the findings' message
+//! ([`super::turns_before`]): an orchestrator's wake turns aren't it. The
+//! sub-agents' statuses Omnigent reports this pass win over the recorded
+//! ones, and no review starts before the code host has reported the PRs'
+//! heads ([`super::Observations::heads_pending`]). A head recorded without
+//! its commit isn't a change, nor a new round (#434).
+//!
 //! After `max_review_rounds` reviews without a pass, the run raises a
 //! `review_escalation` item and waits (`escalated`) instead of failing: a
 //! person takes the PRs over, and the run completes when they merge.
@@ -35,9 +42,9 @@ use buffa_types::google::protobuf::Any;
 use factory_proto::workgraph::v1 as wg;
 
 use super::{
-    Action, ExecContext, PR_SYNC_GRACE, executor_state, follow_ups, held, last_step,
-    profile_or_default, pull_requests, role, session_of, stage, stall, step, sub_agents_busy,
-    tree_busy, tree_idle_since,
+    Action, ExecContext, PR_SYNC_GRACE, executor_state, held, last_step, profile_or_default,
+    pull_requests, role, session_of, stage, stall, step, sub_agents_busy_now, tree_busy,
+    tree_idle_since, turns_before,
 };
 use crate::executor::report::quote;
 use crate::extension::NodeExecutor;
@@ -154,7 +161,9 @@ impl TaskExecutor {
     fn review(&self, cx: &ExecContext<'_>, task: &wg::Task) -> Vec<Action> {
         let mut state: wg::TaskReviews = executor_state(cx.run);
         let index = u32::try_from(cx.run.steps.len()).unwrap_or(u32::MAX);
-        let counts = state.rounds.is_empty() || changed(cx.run, &state) != Some(false);
+        // A review of the heads the last one saw, or of heads it can't be
+        // compared with, isn't a round.
+        let counts = state.rounds.is_empty() || changed(cx.run, &state) != Change::Same;
         if counts && !state.rounds.contains(&index) {
             state.rounds.push(index);
         }
@@ -183,11 +192,11 @@ impl TaskExecutor {
         if seen.failed() {
             return self.stall(cx, session_failure("implementing", seen));
         }
-        if !seen.done(follow_ups(implement)) {
+        if !seen.done(turns_before(implement)) {
             return Vec::new();
         }
         // Its sub-agents still work: the turn ended, the work didn't.
-        if sub_agents_busy(implement) {
+        if sub_agents_busy_now(implement, seen) {
             return Vec::new();
         }
         if pull_requests(cx.run).is_empty() {
@@ -207,19 +216,24 @@ impl TaskExecutor {
         // An attempt continuing an earlier one's PRs: its change has to move
         // them, as a fix round's does.
         let state: wg::TaskReviews = executor_state(cx.run);
-        if !state.heads.is_empty() && changed(cx.run, &state) == Some(false) {
+        if !state.heads.is_empty() && changed(cx.run, &state) == Change::Same {
             return self.unchanged(cx, implement, seen, &state);
         }
-        self.reviewed_again(cx, task, implement)
+        self.reviewed_again(cx, task, implement, seen)
     }
 
-    /// The implementing step is done: review its change.
+    /// The implementing step is done: review its change, once the code host
+    /// has reported the heads it would review.
     fn reviewed_again(
         &self,
         cx: &ExecContext<'_>,
         task: &wg::Task,
         implement: &wg::Step,
+        seen: &super::SessionView,
     ) -> Vec<Action> {
+        if heads_pending(cx, tree_idle_since(implement, seen)) {
+            return Vec::new();
+        }
         let mut out = vec![Action::SetStep {
             step: implement.index,
             state: wg::StepState::STEP_STATE_SUCCEEDED,
@@ -263,6 +277,13 @@ impl TaskExecutor {
             return vec![Action::Complete { node_done: true }];
         }
         let Some(review) = last_step(cx.run, step::REVIEW) else {
+            let quiet = last_step(cx.run, step::IMPLEMENT).and_then(|i| {
+                let seen = cx.seen.sessions.get(&i.index)?;
+                tree_idle_since(i, seen)
+            });
+            if heads_pending(cx, quiet) {
+                return Vec::new();
+            }
             return self.review(cx, task);
         };
         let verdict = cx
@@ -342,7 +363,7 @@ impl TaskExecutor {
                 };
                 if seen.failed() {
                     self.stall(cx, session_failure("review", seen))
-                } else if seen.done(follow_ups(review)) && !held(cx.seen, cx.run, seen) {
+                } else if seen.done(turns_before(review)) && !held(cx.seen, cx.run, seen) {
                     self.stall(cx, "the review session ended without a verdict")
                 } else {
                     Vec::new()
@@ -362,17 +383,19 @@ impl TaskExecutor {
             return self.stall(cx, session_failure("implementing", seen));
         }
         // The fix is a turn of its own first.
-        if !seen.done(follow_ups(implement)) {
+        if !seen.done(turns_before(implement)) {
             return Vec::new();
         }
         let state: wg::TaskReviews = executor_state(cx.run);
         match changed(cx.run, &state) {
-            Some(true) => self.reviewed_again(cx, task, implement),
-            Some(false) => self.unchanged(cx, implement, seen, &state),
+            Change::Moved => self.reviewed_again(cx, task, implement, seen),
+            Change::Same => self.unchanged(cx, implement, seen, &state),
             // No head known (no code host): the tree going quiet is all
             // there is to go on.
-            None if tree_busy(implement, seen) || held(cx.seen, cx.run, seen) => Vec::new(),
-            None => self.reviewed_again(cx, task, implement),
+            Change::Unknown if tree_busy(implement, seen) || held(cx.seen, cx.run, seen) => {
+                Vec::new()
+            }
+            Change::Unknown => self.reviewed_again(cx, task, implement, seen),
         }
     }
 
@@ -406,11 +429,29 @@ fn current_heads(run: &wg::Run) -> Vec<wg::PrHead> {
         .collect()
 }
 
-/// Whether the run's change moved since its last review: `Some(true)` when
-/// `report_change` reported after the findings went out, a PR's head commit
-/// differs from the recorded one or a PR is new; `Some(false)` when the
-/// heads are known and the same; `None` when no head is known to compare.
-fn changed(run: &wg::Run, state: &wg::TaskReviews) -> Option<bool> {
+/// Whether a review started now has to wait for the code host: it handles
+/// one of the run's open PRs and hasn't reported its head yet, so the review
+/// would record none (#434). A code host that doesn't report one once the
+/// session tree has been `quiet` for [`PR_SYNC_GRACE`] isn't waited on.
+fn heads_pending(cx: &ExecContext<'_>, quiet: Option<chrono::DateTime<chrono::Utc>>) -> bool {
+    !cx.seen.heads_pending.is_empty() && quiet.is_none_or(|t| cx.seen.now - t < PR_SYNC_GRACE)
+}
+
+/// How the run's change compares with what its last review saw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Change {
+    /// `report_change` reported after the findings went out, a PR's head
+    /// commit differs from the recorded one, or a PR is new.
+    Moved,
+    /// The heads are the same, or one was recorded without a commit (a
+    /// review that started before the code host reported it) and can't be
+    /// compared: either way not a change (#434).
+    Same,
+    /// No head is known to compare: there's no code host.
+    Unknown,
+}
+
+fn changed(run: &wg::Run, state: &wg::TaskReviews) -> Change {
     let sent = state.fix_sent_at.as_option().map(|t| (t.seconds, t.nanos));
     let reported = run.artifacts.iter().any(|a| {
         matches!(a.artifact, Some(wg::artifact::Artifact::PullRequest(_)))
@@ -419,21 +460,20 @@ fn changed(run: &wg::Run, state: &wg::TaskReviews) -> Option<bool> {
                 .is_some_and(|t| sent.is_some_and(|s| (t.seconds, t.nanos) > s))
     });
     if reported {
-        return Some(true);
+        return Change::Moved;
     }
-    let mut compared = false;
+    let mut known = false;
     for pr in pull_requests(run) {
         if pr.head_sha.is_empty() || pr.state == "closed" {
             continue;
         }
         match state.heads.iter().find(|h| h.url == pr.url) {
-            None => return Some(true),
-            Some(h) if h.sha.is_empty() => {}
-            Some(h) if h.sha != pr.head_sha => return Some(true),
-            Some(_) => compared = true,
+            None => return Change::Moved,
+            Some(h) if !h.sha.is_empty() && h.sha != pr.head_sha => return Change::Moved,
+            Some(_) => known = true,
         }
     }
-    compared.then_some(false)
+    if known { Change::Same } else { Change::Unknown }
 }
 
 /// The branches a fix goes on: the PRs' heads, which an agent may have
@@ -696,8 +736,10 @@ fn fix_message(findings: &str, round: u32, branches: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::driver::SessionStatus::{Failed, Idle, Running};
-    use crate::executor::testkit::{node, pr_at, run, session_step, view, with_child};
+    use crate::driver::SessionStatus::{self, Failed, Idle, Running};
+    use crate::executor::testkit::{
+        node, pr_at, run, session_step, view, with_child, with_turns_at,
+    };
     use crate::executor::{Observations, SessionView};
     use crate::extension::{Extension, FactoryBuilder, TaskHook};
     use crate::registry::Registry;
@@ -1325,6 +1367,238 @@ mod tests {
             &task,
             cases,
         );
+    }
+
+    /// #434: a review of an unchanged head is never a round. The fix is the
+    /// turn after the message, not any turn past a count of them; a
+    /// sub-agent's status as Omnigent reads it now wins over the recorded
+    /// one; and a review waits for the code host's heads.
+    #[test]
+    fn a_fix_round_waits_for_the_change() {
+        struct Case {
+            name: &'static str,
+            run: wg::Run,
+            session: SessionView,
+            pending: Vec<&'static str>,
+            want: Vec<&'static str>,
+        }
+        let imp = |f| session_step(0, step::IMPLEMENT, f);
+        let rev = |i| session_step(i, step::REVIEW, 0);
+        let idle_for = |secs: i64, turns: u32| SessionView {
+            idle_since: Some(Utc.timestamp_opt(10_000 - secs, 0).unwrap()),
+            ..view(Idle, turns)
+        };
+        let live = |secs: i64, sub: SessionStatus| SessionView {
+            sub_agents: [("sub".to_owned(), sub)].into_iter().collect(),
+            ..idle_for(secs, 2)
+        };
+        let at = |sha: &str| vec![pr_at("u1", "open", sha)];
+        let fixing = |steps, prs| with(run(1, stage::FIXING, steps, &[]), prs, &reviewed_a1());
+        let implementing = |prs| {
+            with(
+                run(1, stage::IMPLEMENTING, vec![imp(0)], &[]),
+                prs,
+                &wg::TaskReviews::default(),
+            )
+        };
+        let unknown_head = wg::TaskReviews {
+            heads: vec![wg::PrHead {
+                url: "u1".into(),
+                sha: String::new(),
+                ..Default::default()
+            }],
+            ..reviewed_a1()
+        };
+        let review_again = vec![
+            "step 0 STEP_STATE_SUCCEEDED",
+            "state TaskReviews",
+            "start review rev",
+            "stage in_review",
+        ];
+        let stall = vec!["retry the implementing session went idle without changing the PR(s)"];
+        let cases = vec![
+            Case {
+                name: "a wake turn before the fix isn't the fix",
+                // Two turns when the findings went: the first, and the
+                // orchestrator's wake on its sub-agent finishing.
+                run: fixing(vec![with_turns_at(imp(1), 2), rev(1)], at("b2")),
+                session: idle_for(5, 2),
+                pending: vec![],
+                want: vec![],
+            },
+            Case {
+                name: "the turn after the message is",
+                run: fixing(vec![with_turns_at(imp(1), 2), rev(1)], at("b2")),
+                session: idle_for(5, 3),
+                pending: vec![],
+                want: review_again.clone(),
+            },
+            Case {
+                name: "no code host: a wake turn doesn't end the round either",
+                run: fixing(vec![with_turns_at(imp(1), 2), rev(1)], at("")),
+                session: idle_for(5, 2),
+                pending: vec![],
+                want: vec![],
+            },
+            Case {
+                name: "a sub-agent recorded idle but running in Omnigent holds",
+                run: fixing(
+                    vec![with_child(imp(1), "sub", "idle", false), rev(1)],
+                    at("a1"),
+                ),
+                session: live(601, Running),
+                pending: vec![],
+                want: vec![],
+            },
+            Case {
+                name: "the same, without a code host: no review",
+                run: fixing(
+                    vec![with_child(imp(1), "sub", "idle", false), rev(1)],
+                    at(""),
+                ),
+                session: live(601, Running),
+                pending: vec![],
+                want: vec![],
+            },
+            Case {
+                name: "a sub-agent recorded running but idle in Omnigent doesn't",
+                run: fixing(
+                    vec![with_child(imp(1), "sub", "running", false), rev(1)],
+                    at("a1"),
+                ),
+                session: live(601, Idle),
+                pending: vec![],
+                want: stall.clone(),
+            },
+            Case {
+                name: "a sub-agent Omnigent lists before it's recorded holds",
+                run: fixing(vec![imp(1), rev(1)], at("a1")),
+                session: live(601, Running),
+                pending: vec![],
+                want: vec![],
+            },
+            Case {
+                name: "implementing: no review before the code host has the head",
+                run: implementing(at("")),
+                session: idle_for(30, 1),
+                pending: vec!["u1"],
+                want: vec![],
+            },
+            Case {
+                name: "implementing: the head known, review",
+                run: implementing(at("a1")),
+                session: idle_for(30, 1),
+                pending: vec![],
+                want: review_again.clone(),
+            },
+            Case {
+                name: "implementing: a code host that never reports isn't waited on",
+                run: implementing(at("")),
+                session: idle_for(601, 1),
+                pending: vec!["u1"],
+                want: review_again.clone(),
+            },
+            Case {
+                name: "in review without a review step: waits for the head",
+                run: with(
+                    run(1, stage::IN_REVIEW, vec![imp(0)], &[]),
+                    at(""),
+                    &wg::TaskReviews::default(),
+                ),
+                session: idle_for(30, 1),
+                pending: vec!["u1"],
+                want: vec![],
+            },
+            Case {
+                name: "fixing: a moved head waits for the other PR's head",
+                run: fixing(
+                    vec![imp(1), rev(1)],
+                    vec![pr_at("u1", "open", "b2"), pr_at("u2", "open", "")],
+                ),
+                session: idle_for(5, 2),
+                pending: vec!["u2"],
+                want: vec![],
+            },
+            Case {
+                name: "a head recorded without its commit isn't a change",
+                run: with(
+                    run(1, stage::FIXING, vec![imp(1), rev(1)], &[]),
+                    at("a1"),
+                    &unknown_head,
+                ),
+                session: idle_for(60, 2),
+                pending: vec![],
+                want: vec![],
+            },
+            Case {
+                name: "nor once the tree's been quiet: it stalls",
+                run: with(
+                    run(1, stage::FIXING, vec![imp(1), rev(1)], &[]),
+                    at("a1"),
+                    &unknown_head,
+                ),
+                session: idle_for(601, 2),
+                pending: vec![],
+                want: stall.clone(),
+            },
+        ];
+        let reg = registry();
+        let task = wg::Task {
+            repo: "o/r".into(),
+            ..Default::default()
+        };
+        let n = node(TASK, &task);
+        let graph = wg::Graph {
+            nodes: vec![n.clone()],
+            ..Default::default()
+        };
+        let ext = crate::Extensions::builtin();
+        for c in cases {
+            let mut seen = Observations::at(Utc.timestamp_opt(10_000, 0).unwrap());
+            seen.sessions = [(0, c.session)].into_iter().collect();
+            seen.heads_pending = c.pending.iter().map(|u| (*u).to_owned()).collect();
+            let runs = [c.run.clone()];
+            let cx = ExecContext {
+                graph: &graph,
+                runs: &runs,
+                node: &n,
+                run: &c.run,
+                seen: &seen,
+                extensions: &ext,
+                registry: &reg,
+            };
+            assert_eq!(
+                shape(&TaskExecutor::default().next(&cx)),
+                c.want,
+                "{}",
+                c.name
+            );
+        }
+
+        // A review of the head the last one saw, or of one it saw without a
+        // commit, doesn't count as a round.
+        for (name, state) in [("same head", reviewed_a1()), ("no commit", unknown_head)] {
+            let r = with(
+                run(1, stage::IN_REVIEW, vec![imp(1)], &[]),
+                at("a1"),
+                &state,
+            );
+            let mut seen = Observations::at(Utc.timestamp_opt(10_000, 0).unwrap());
+            seen.sessions = [(0, idle_for(5, 2))].into_iter().collect();
+            let runs = [r.clone()];
+            let cx = ExecContext {
+                graph: &graph,
+                runs: &runs,
+                node: &n,
+                run: &r,
+                seen: &seen,
+                extensions: &ext,
+                registry: &reg,
+            };
+            let next = state_of(&TaskExecutor::default().next(&cx));
+            assert_eq!(next.rounds, vec![1], "{name}");
+            assert_eq!(next.heads[0].sha, "a1", "{name}");
+        }
     }
 
     fn state_of(actions: &[Action]) -> wg::TaskReviews {
