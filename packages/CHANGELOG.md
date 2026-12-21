@@ -10,6 +10,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.8](https://github.com/open-lakehouse/luminescent-lakehouse/compare/factory-v0.0.7...factory-v0.0.8) - 2026-12-21
+
+### Added
+
+- *(factory)* the control room shows merge waits and offers take over ([#442](https://github.com/open-lakehouse/luminescent-lakehouse/pull/442))
+
+### Fixed
+
+- *(factory)* a PR waiting on its merge raises a merge item ([#441](https://github.com/open-lakehouse/luminescent-lakehouse/pull/441))
+- *(factory-server)* clean worktrees go unasked, gone hosts resolve ([#445](https://github.com/open-lakehouse/luminescent-lakehouse/pull/445))
+- *(factory-server)* a restart's late stop doesn't cancel its turn ([#444](https://github.com/open-lakehouse/luminescent-lakehouse/pull/444))
+- *(factory-core)* a fix round waits for the change ([#439](https://github.com/open-lakehouse/luminescent-lakehouse/pull/439))
+
 ## [0.0.7](https://github.com/open-lakehouse/luminescent-lakehouse/compare/factory-v0.0.6...factory-v0.0.7) - 2026-12-19
 
 ### Fixed
