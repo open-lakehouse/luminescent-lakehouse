@@ -158,7 +158,8 @@ the worktree and its branch once that can't lose work.**
 | When | The factory |
 |---|---|
 | a reviewer posts its verdict | stops the reviewer's session (its sub-agents run in its runner, so they stop with it) |
-| the run reaches `awaiting_merge`, and gives its place back | stops the implementing session |
+| the run reaches `awaiting_merge`, and gives its place back | stops the implementing session (and raises its `merge` item, [above](#waiting-on-a-merge-and-taking-over)) |
+| a person takes a review escalation over | stops the implementing session, and the run waits on the merge |
 | a fix round or retry messages a stopped session | nothing more: the message relaunches it on a new sandbox |
 | the run is completed, failed or canceled | interrupts whatever still runs, then ends every step's session and every descendant, as [below](#worktrees-and-branches-on-a-connected-host) |
 | `RetryRun` on a live run | the reconciler interrupts and ends the old attempt's sessions (archived, worktrees and branches kept), then queues the next attempt. While a sub-agent of the run is busy (a fix in flight), the retry waits for it, for at most `RETRY_DRAIN_GRACE` (10 minutes) from the request (`Run.retry_requested_at`). A busy step session alone doesn't hold it. The next attempt starts with the failed one's open PRs. |
@@ -255,6 +256,40 @@ live one:
 too; a run of the node that's still live is canceled first. A retry of a
 dropped node's run (`RetryRun`, or `retry` on an item) approves the node
 again while its plan executes, and is refused once the plan has ended.
+
+## Waiting on a merge, and taking over
+
+After a passing review the run waits on its PRs' merge (`awaiting_merge`), and
+the merge is a person's step. In R2 such a run sat with nothing in the inbox,
+and the canvas called it a gate, so the operator couldn't tell a stuck plan
+from one waiting on them (#433). Now:
+
+- **One `merge` item per run** says "ready to merge: <PR>, …", naming the PRs
+  not merged yet. `task.v1` raises it while the stage is `awaiting_merge` and
+  the run has no `merge` item, open or resolved, so a dismissed one doesn't
+  come back, and a run already waiting when this shipped gets one too. The
+  node's condition is `AwaitingMerge`, with the same message, not
+  `AwaitingGate`.
+- **Merging resolves it.** When every PR is merged, the executor resolves the
+  run's `merge` and `review_escalation` items (`merged`, with nobody named:
+  `Action::ResolveAttention`, which an extension's task hook can emit for
+  the items it raises too) and completes the run.
+- **A review escalation can be taken over.** After K rounds without a pass the
+  run is `escalated` and its `review_escalation` item offers retry, cancel,
+  or `take_over`: a person takes the PRs over. The reconciler stops the
+  implementing session, so no agent pushes to them, and sets the stage to
+  `awaiting_merge`. No review round follows, no `merge` item is raised (the
+  person is the one merging), and the run completes when they merge, or
+  stalls if a PR is closed. `ResolveAttention` refuses `take_over` on any
+  other kind.
+- **A run's own items close when it ends.** An item that only means something
+  while its run is live (an ask, its intervention, a gate, its merge or its
+  review escalation) resolves itself when the run ends, however it ended:
+  `merged` if it completed, `dismiss` otherwise, applied and with nobody
+  named. The reconciler does it when it ends the run's sessions, and once per
+  pass for any ended run that still has one open, which covers a canceled
+  run waiting on its merge (no session left to end) and items left open
+  before this. `stalled`, `cleanup`, `approval` and `proposal` items stay.
 
 ## Waiting on the inbox
 

@@ -1052,8 +1052,22 @@ async fn keeps_run_steps_and_artifacts(f: &Factory) {
     waiting.stage = "awaiting_merge".into();
     f.put_run(&waiting, &p).await.unwrap();
     let g = f.graph(&root).await.unwrap().graph;
-    assert!(condition(&g, &a, condition::AWAITING_GATE).is_some_and(|c| c.status));
+    let merge = condition(&g, &a, condition::AWAITING_MERGE).expect("AwaitingMerge");
+    assert!(merge.status);
+    assert!(
+        merge
+            .message
+            .starts_with("ready to merge: https://github.com/o/r/pull/1"),
+        "{}",
+        merge.message
+    );
+    assert!(condition(&g, &a, condition::AWAITING_GATE).is_none());
     assert!(condition(&g, &a, condition::IN_REVIEW).is_none());
+    waiting.stage = "awaiting_gate".into();
+    f.put_run(&waiting, &p).await.unwrap();
+    let g = f.graph(&root).await.unwrap().graph;
+    assert!(condition(&g, &a, condition::AWAITING_GATE).is_some_and(|c| c.status));
+    assert!(condition(&g, &a, condition::AWAITING_MERGE).is_none());
 }
 
 async fn gates_block_like_items(f: &Factory) {

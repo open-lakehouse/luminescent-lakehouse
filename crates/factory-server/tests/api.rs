@@ -796,6 +796,16 @@ async fn run_rpcs_record_what_the_reconciler_acts_on() {
         .await
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::InvalidArgument);
+    // Only a review escalation's PRs can be taken over.
+    let err = c
+        .resolve_attention(v1::ResolveAttentionRequest {
+            r#ref: item.r#ref.clone(),
+            resolution: v1::Resolution::RESOLUTION_TAKE_OVER.into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidArgument);
     let resolved = c
         .resolve_attention(v1::ResolveAttentionRequest {
             r#ref: item.r#ref.clone(),

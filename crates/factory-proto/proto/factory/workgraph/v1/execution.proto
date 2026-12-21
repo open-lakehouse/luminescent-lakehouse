@@ -462,6 +462,11 @@ enum AttentionKind {
   // commits are on the remote (no PR, or one still open), once its plan has
   // ended. Accepting it deletes them; dismissing it keeps them.
   ATTENTION_KIND_CLEANUP = 9;
+  // A task run's PRs passed review and wait on a person's merge
+  // (`awaiting_merge`); its summary names them. Raised once per run, not
+  // for a run a person took over. It resolves itself (`merged`) when the
+  // run completes, and is dismissed when the run otherwise ends.
+  ATTENTION_KIND_MERGE = 10;
 }
 
 // One item of the operator's inbox.
@@ -479,9 +484,13 @@ message Attention {
   google.protobuf.Timestamp created_at = 9;
   google.protobuf.Timestamp resolved_at = 10;
   // How it was resolved: `accept`, `decline`, `retry`, `drop` (a stalled
-  // run's node is dropped) or `dismiss`; for an
+  // run's node is dropped), `take_over` (a person takes a review
+  // escalation's PRs over) or `dismiss`; for an
   // ASK answered outside the factory, `answered_elsewhere` (with no
-  // `resolved_by`).
+  // `resolved_by`). An item that only means something while its run is live
+  // (an ask, an intervention, a gate, a merge, a review escalation) resolves
+  // itself, with no `resolved_by`, when the run ends: `merged` when it
+  // completed, `dismiss` otherwise.
   string resolution = 11;
   // Text sent along with the resolution (an ASK's reply).
   string comment = 12;

@@ -82,7 +82,8 @@ Every node has the same envelope:
     `dropped`.
   - `conditions` are derived by the core and never written by a client:
     `Ready`, `Blocked`, `Running`, `Stalled`, `Drifted`, `InReview`,
-    `AwaitingGate`, each with a reason and the time it last changed.
+    `AwaitingGate`, `AwaitingMerge`, each with a reason and the time it last
+    changed.
   - "Ready" is computed, not stored.
 
 ### Kinds
@@ -187,7 +188,8 @@ descriptors and shown as a property list. No extension needs code in the UI.
   [operating.md](operating.md#the-paused-state)). Steps carry the Omnigent sessions, and artifacts the
   PRs (with their place in a PR group) and releases. The dispatch idempotency key
   is the node ref plus the attempt. The graph sees runs only through the
-  `Running`, `Stalled`, `InReview` and `AwaitingGate` conditions.
+  `Running`, `Stalled`, `InReview`, `AwaitingGate` and `AwaitingMerge`
+  conditions.
   [execution.md](execution.md) has the details.
 - **Revisions** are Merkle trees over the `spec`s and hashed edges
   (`plan-tree`), each with
