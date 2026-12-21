@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.14](https://github.com/open-lakehouse/luminescent-lakehouse/compare/v0.0.13...v0.0.14) - 2026-12-21
+
+### Fixed
+
+- just factory-branch stops on a failed Neon call ([#447](https://github.com/open-lakehouse/luminescent-lakehouse/pull/447))
+
 ## [0.0.13](https://github.com/open-lakehouse/luminescent-lakehouse/compare/v0.0.12...v0.0.13) - 2026-12-19
 
 ### Fixed
