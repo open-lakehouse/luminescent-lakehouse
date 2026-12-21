@@ -21,7 +21,7 @@ use url::Url;
 use super::{
     AgentRef, Ask, AskAction, AskQuestion, ChildSession, Created, DetectedPr, DetectedPrs,
     DriverEvent, HarnessState, HostInfo, INTERRUPTED, McpFailure, OmnigentDriver, SLICE_KEY_HEADER,
-    SessionItem, SessionRequest, SessionSnapshot, SessionStatus, SliceKeys, Target,
+    SessionItem, SessionRequest, SessionSnapshot, SessionStatus, SliceKeys, Target, WorktreeState,
 };
 use crate::token::{StaticToken, TokenSource};
 use crate::{Error, Result};
@@ -825,6 +825,62 @@ impl OmnigentDriver for OmnigentAdapter {
             .map(drop)
     }
 
+    /// Two reads of Omnigent's workspace API, which the server answers on the
+    /// session's host: the working copy against HEAD, and the commits HEAD
+    /// has past `base`. A server without it (404, the
+    /// `workspace_api_server_access` feature off) or a comparison the host
+    /// can't make (`base` missing there) tells nothing.
+    async fn worktree_state(&self, session: &str, base: &str) -> Result<Option<WorktreeState>> {
+        let changes = match self
+            .on_session(
+                session,
+                |c| async move { c.working_copy_changes(session).await },
+            )
+            .await
+        {
+            Ok(changes) => changes,
+            Err(Error::NotFound(e)) => {
+                tracing::debug!(session, "no workspace API: {e}");
+                return Ok(None);
+            }
+            Err(e) => return Err(e),
+        };
+        if let Some(why) = changes.base.unavailable.as_option() {
+            tracing::debug!(session, problem = %why.problem, detail = %why.detail, "the working copy can't be read");
+            return Ok(None);
+        }
+        let commits = match self
+            .on_session(session, |c| async move {
+                c.branch_commits(session, base, "HEAD").await
+            })
+            .await
+        {
+            Ok(commits) => commits,
+            Err(Error::NotFound(_)) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        if let Some(why) = commits.base.unavailable.as_option() {
+            tracing::debug!(session, base, problem = %why.problem, detail = %why.detail, "the branch can't be compared");
+            return Ok(None);
+        }
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        let unpushed = if commits.truncated {
+            u32::MAX
+        } else {
+            count(commits.commits.len())
+        };
+        let head = if changes.base.head.is_empty() {
+            commits.base.head.clone()
+        } else {
+            changes.base.head.clone()
+        };
+        Ok(Some(WorktreeState {
+            head,
+            changed: count(changes.files.len()),
+            unpushed,
+        }))
+    }
+
     async fn delete(&self, session: &str, delete_branch: bool) -> Result<()> {
         self.on_session(session, |c| async move {
             c.delete_session(session, delete_branch).await
@@ -1265,6 +1321,85 @@ mod tests {
             env: Default::default(),
             prompt: "go".into(),
         }
+    }
+
+    /// An Omnigent whose workspace API answers each session as named: `off`
+    /// without the API (404), `dirty` with a changed file, `ahead` with a commit
+    /// past the base, `nobase` with a base the host lacks; anything else clean.
+    async fn workspace_omnigent() -> Url {
+        use axum::extract::{Json, Path};
+        use axum::http::StatusCode;
+        use axum::routing::{get, post};
+        use serde_json::json;
+
+        let app = axum::Router::new()
+            .route(
+                "/v1/sessions/{id}",
+                get(|Path(id): Path<String>| async move {
+                    Json(json!({"id": id, "agent_id": "agent_1", "status": "idle",
+                                "created_at": 1, "host_id": "host_1"}))
+                }),
+            )
+            .route(
+            "/v1/sessions/{id}/workspace/{service}/{method}",
+            post(
+                |Path((id, service, method)): Path<(String, String, String)>,
+                 Json(body): Json<Value>| async move {
+                    assert_eq!(service, omnigent_client::WORKSPACE_SERVICE);
+                    if id == "off" {
+                        let detail = json!({"detail": "The workspace API is disabled"});
+                        return (StatusCode::NOT_FOUND, Json(detail));
+                    }
+                    let base = json!({"head": "abc123", "base": "def456"});
+                    let answer = match method.as_str() {
+                        "ListWorkingCopyChanges" => {
+                            assert_eq!(body["comparison"]["kind"], "COMPARISON_KIND_LAST_COMMIT");
+                            let files: Vec<Value> = if id == "dirty" {
+                                vec![json!({"path": "notes.md", "status": "CHANGE_STATUS_ADDED"})]
+                            } else {
+                                Vec::new()
+                            };
+                            json!({"base": base, "files": files})
+                        }
+                        "ListBranchCommits" => {
+                            assert_eq!(body["base_revision"], "def456");
+                            match id.as_str() {
+                                "ahead" => json!({"base": base, "commits": [
+                                    {"object": "abc123", "subject": "wip"}]}),
+                                "nobase" => json!({"base": {"unavailable": {
+                                    "problem": "COMPARISON_PROBLEM_INVALID_REVISION"}}}),
+                                _ => json!({"base": base}),
+                            }
+                        }
+                        other => panic!("{other}"),
+                    };
+                    (StatusCode::OK, Json(answer))
+                },
+            ),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        url.parse().unwrap()
+    }
+
+    #[tokio::test]
+    async fn worktree_state_reads_the_workspace_api() {
+        let adapter = OmnigentAdapter::new(workspace_omnigent().await);
+        let state = |session: &'static str| {
+            let adapter = &adapter;
+            async move { adapter.worktree_state(session, "def456").await.unwrap() }
+        };
+        let clean = state("clean").await.unwrap();
+        assert_eq!(clean.head, "abc123");
+        assert!(clean.clean_on_base());
+        let dirty = state("dirty").await.unwrap();
+        assert_eq!((dirty.changed, dirty.unpushed), (1, 0));
+        let ahead = state("ahead").await.unwrap();
+        assert_eq!((ahead.changed, ahead.unpushed), (0, 1));
+        assert!(!ahead.clean_on_base());
+        assert_eq!(state("nobase").await, None, "a base the host lacks");
+        assert_eq!(state("off").await, None, "no workspace API");
     }
 
     #[tokio::test]

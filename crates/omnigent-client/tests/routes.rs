@@ -554,3 +554,68 @@ async fn factory_sessions() {
     assert_eq!(idle.total_cost_usd, None, "unpriced");
     assert!(idle.last_task_error.is_empty());
 }
+
+/// The workspace API's two reads: Connect's unary JSON `POST`, the service and method in
+/// the path, answered with Connect's lowerCamelCase JSON.
+#[tokio::test]
+async fn workspace_reads() {
+    let base_json = json!({"kind": "COMPARISON_KIND_LAST_COMMIT", "head": "abc123",
+                           "headIsWorkingCopy": true});
+    let (base, mut seen) = serve(vec![
+        json_answer(json!({"base": base_json, "files": [{"path": "src/lib.rs",
+                           "status": "CHANGE_STATUS_MODIFIED", "linesAdded": 2}],
+                           "unrepresentableNames": 0})),
+        json_answer(json!({"base": {"head": "abc123", "base": "def456",
+                           "unavailable": {"problem": "COMPARISON_PROBLEM_INVALID_REVISION",
+                                           "detail": "no such revision"}}})),
+        json_answer(json!({"base": {"head": "abc123", "base": "def456"},
+                           "commits": [{"object": "abc123", "subject": "Fix it",
+                                        "authorTimeUnix": 1}], "truncated": false})),
+        (
+            404,
+            "application/json",
+            json!({"detail": "The workspace API is disabled"}).to_string(),
+        ),
+    ])
+    .await;
+    let client = OmnigentClient::new(reqwest::Client::new(), base);
+    let prefix = "/omnigent/v1/sessions/conv_1/workspace/\
+                  omnigent.api.workspace.v1alpha1.WorkspaceService";
+
+    let changes = client.working_copy_changes("conv_1").await.unwrap();
+    assert_eq!(changes.files[0].path, "src/lib.rs");
+    assert_eq!(changes.base.head, "abc123");
+    let request = seen.recv().await.unwrap();
+    assert_eq!(
+        (request.method.as_str(), request.target.as_str()),
+        ("POST", format!("{prefix}/ListWorkingCopyChanges").as_str())
+    );
+    assert_eq!(
+        request.body,
+        json!({"comparison": {"kind": "COMPARISON_KIND_LAST_COMMIT"}})
+    );
+
+    let unavailable = client
+        .branch_commits("conv_1", "def456", "HEAD")
+        .await
+        .unwrap();
+    let why = unavailable.base.unavailable.as_option().unwrap();
+    assert_eq!(why.problem, "COMPARISON_PROBLEM_INVALID_REVISION");
+    let request = seen.recv().await.unwrap();
+    assert_eq!(request.target, format!("{prefix}/ListBranchCommits"));
+    assert_eq!(
+        request.body,
+        json!({"base_revision": "def456", "head_revision": "HEAD"})
+    );
+
+    let commits = client
+        .branch_commits("conv_1", "def456", "HEAD")
+        .await
+        .unwrap();
+    assert!(commits.base.unavailable.as_option().is_none());
+    assert_eq!(commits.commits[0].object, "abc123");
+    seen.recv().await.unwrap();
+
+    let off = client.working_copy_changes("conv_1").await.unwrap_err();
+    assert!(off.to_string().contains("disabled"), "{off}");
+}

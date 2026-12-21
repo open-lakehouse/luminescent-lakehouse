@@ -910,7 +910,10 @@ commands.
   `google.api.http` routes, for the subset of the API the desktop and the factory call:
   sessions (create, list, get, update), events (`message`, `interrupt`,
   `function_call_output`), elicitations, a session's pull requests, agents and
-  hosts. Loose payloads are
+  hosts, and two reads of the workspace API (`workspace.proto`: a session's
+  uncommitted changes, and its branch's commits past a base, as Connect's
+  unary JSON through the server, for the factory's worktree cleanup). Loose
+  payloads are
   `google.protobuf.Struct`. trestle generates the client from them, client only
   (`trestle.yaml`): snake_case field names on the wire, int64 as JSON numbers,
   unknown fields and enum values ignored. Its plain reqwest transport doesn't

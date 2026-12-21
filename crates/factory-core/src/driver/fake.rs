@@ -41,7 +41,7 @@ use serde_json::{Map, Value};
 use super::{
     AgentRef, Ask, AskAction, ChildSession, Created, DetectedPr, DetectedPrs, DriverEvent,
     HarnessState, HostInfo, INTERRUPTED, McpFailure, OmnigentDriver, SessionItem, SessionLabels,
-    SessionRequest, SessionSnapshot, SessionStatus, SliceKeys,
+    SessionRequest, SessionSnapshot, SessionStatus, SliceKeys, WorktreeState,
 };
 use crate::{Error, Result};
 
@@ -87,6 +87,11 @@ pub enum Call {
         session: String,
         delete_branch: bool,
     },
+    /// A read of the session's worktree against `base`.
+    WorktreeState {
+        session: String,
+        base: String,
+    },
 }
 
 /// A session's worktree on its host, and its branch.
@@ -102,6 +107,9 @@ pub struct FakeWorktree {
     pub present: bool,
     /// Whether the branch is there.
     pub branch_present: bool,
+    /// What its host tells of it, against any base: unknown (a server
+    /// without the workspace API) until [`FakeDriver::worktree_is`] says.
+    pub state: Option<WorktreeState>,
 }
 
 /// A session call, with the slice key it carried ([`super::SLICE_KEY_HEADER`]).
@@ -736,6 +744,26 @@ impl FakeDriver {
         self.with(|s| s.worktrees.get(id).cloned())
     }
 
+    /// The session's worktree reads as `changed` uncommitted files and
+    /// `unpushed` commits past any base, at HEAD `head`.
+    pub fn worktree_is(&self, id: &str, head: &str, changed: u32, unpushed: u32) {
+        self.with(|s| {
+            s.worktrees
+                .get_mut(id)
+                .expect("no worktree for the session")
+                .state = Some(WorktreeState {
+                head: head.into(),
+                changed,
+                unpushed,
+            });
+        });
+    }
+
+    /// Omnigent forgets a host: it's no longer listed.
+    pub fn forget_host(&self, host: &str) {
+        self.with(|s| s.hosts.retain(|h| h.id != host));
+    }
+
     /// The session's agent checks out `branch` in its worktree.
     pub fn switch_branch(&self, id: &str, branch: &str) {
         self.with(|s| {
@@ -841,6 +869,7 @@ impl FakeDriver {
                         checked_out: branch.clone(),
                         present: true,
                         branch_present: true,
+                        state: None,
                     },
                 );
             }
@@ -1121,6 +1150,26 @@ impl OmnigentDriver for FakeDriver {
             self.disconnect(&id);
         }
         Ok(())
+    }
+
+    async fn worktree_state(&self, session: &str, base: &str) -> Result<Option<WorktreeState>> {
+        self.route("worktree_state", session);
+        self.with(|s| {
+            s.sessions.get(session).ok_or_else(|| not_found(session))?;
+            s.calls.push(Call::WorktreeState {
+                session: session.into(),
+                base: base.into(),
+            });
+            let Some(w) = s.worktrees.get(session).filter(|w| w.present) else {
+                return Ok(None);
+            };
+            if !s.host_online(&w.host) {
+                return Err(Error::internal(
+                    "omnigent: HTTP 409: the session's host is offline",
+                ));
+            }
+            Ok(w.state.clone())
+        })
     }
 
     async fn children(&self, session: &str) -> Result<Vec<ChildSession>> {

@@ -1,0 +1,100 @@
+syntax = "proto3";
+
+package omnigent.v1;
+
+import "google/api/annotations.proto";
+
+// Two reads of Omnigent's workspace API (`omnigent.api.workspace.v1alpha1.WorkspaceService`,
+// `omnigent/server/workspace_api.py`), which the server answers for a session through its
+// host's tunnel, so they need no runner. It speaks Connect: a unary call is a JSON `POST` to
+// `/v1/sessions/{session_id}/workspace/{service}/{method}`, with `service` the full service
+// name. The server serves it only with the `workspace_api_server_access` feature on, and
+// answers 404 otherwise. Its messages mirror v1alpha1's, which aren't in the document: only
+// the fields read here. Connect's JSON names are lowerCamelCase, so every field the client
+// reads is one word; the server parses snake_case too.
+service WorkspaceService {
+  // The working copy's changes against a comparison: `COMPARISON_KIND_LAST_COMMIT`, HEAD,
+  // lists the tracked changes and the untracked files Git doesn't ignore.
+  rpc ListWorkingCopyChanges(ListWorkingCopyChangesRequest) returns (ListWorkingCopyChangesResponse) {
+    option (google.api.http) = {
+      post: "/v1/sessions/{session_id}/workspace/{service}/{method}"
+      body: "*"
+    };
+  }
+
+  // The commits `head_revision` (HEAD when empty) has past its merge base with
+  // `base_revision`, newest first: none when the head is in the base.
+  rpc ListBranchCommits(ListBranchCommitsRequest) returns (ListBranchCommitsResponse) {
+    option (google.api.http) = {
+      post: "/v1/sessions/{session_id}/workspace/{service}/{method}"
+      body: "*"
+    };
+  }
+}
+
+// What a comparison is against.
+enum ComparisonKind {
+  COMPARISON_KIND_UNSPECIFIED = 0;
+  // HEAD: the uncommitted changes.
+  COMPARISON_KIND_LAST_COMMIT = 1;
+  COMPARISON_KIND_BRANCH_POINT = 2;
+  COMPARISON_KIND_REVISIONS = 3;
+}
+
+message Comparison {
+  ComparisonKind kind = 1;
+}
+
+message ListWorkingCopyChangesRequest {
+  string session_id = 1;
+  // `omnigent.api.workspace.v1alpha1.WorkspaceService`.
+  string service = 2;
+  // `ListWorkingCopyChanges`.
+  string method = 3;
+  Comparison comparison = 4;
+}
+
+message ListWorkingCopyChangesResponse {
+  WorkingCopyBase base = 1;
+  repeated ChangedFile files = 2;
+}
+
+message ListBranchCommitsRequest {
+  string session_id = 1;
+  // `omnigent.api.workspace.v1alpha1.WorkspaceService`.
+  string service = 2;
+  // `ListBranchCommits`.
+  string method = 3;
+  string base_revision = 4;
+  string head_revision = 5;
+}
+
+message ListBranchCommitsResponse {
+  WorkingCopyBase base = 1;
+  repeated BranchCommit commits = 2;
+  bool truncated = 3;
+}
+
+// What a comparison resolved to, or why it couldn't (`unavailable`, set only then).
+message WorkingCopyBase {
+  // The head commit.
+  string head = 1;
+  string base = 2;
+  ComparisonUnavailable unavailable = 3;
+}
+
+message ComparisonUnavailable {
+  // `COMPARISON_PROBLEM_*`, as Connect's JSON names it.
+  string problem = 1;
+  string detail = 2;
+}
+
+message ChangedFile {
+  string path = 1;
+}
+
+message BranchCommit {
+  // The commit's SHA.
+  string object = 1;
+  string subject = 2;
+}

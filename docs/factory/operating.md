@@ -197,24 +197,41 @@ Archiving keeps both. So a run's end treats each session by where it worked
 |---|---|
 | on a managed sandbox, or with no branch (it worked in the repo's checkout) | archives it and its sub-agents (`ARCHIVED`) |
 | in its own worktree, every PR of the run merged or closed, or a review's on its scratch branch | deletes its sub-agents, then it with its worktree and branch (`DELETED`) |
-| in its own worktree, a PR still open, or no PR | archives it and keeps the worktree and branch (`KEPT`): the branch may hold commits that aren't on the remote |
+| in its own worktree, a PR still open, or no PR, its tree clean and its HEAD on the remote | deletes it as above: removing it can't lose work (#437) |
+| in its own worktree, a PR still open, or no PR, otherwise | archives it and keeps the worktree and branch (`KEPT`): it has uncommitted changes or commits that aren't on the remote, or the factory can't tell |
 | `KEPT`, once a run of the same node completes | deletes it as above: every PR the node had is merged by then, a failed attempt's carried ones too |
 | `KEPT`, once every PR of its run is merged or closed | deletes it as above. The reconciler keeps polling a kept run's open PRs on the code host after the run ended (every `poll_every` passes), so a canceled or failed attempt's branch goes once its PR does |
-| `KEPT` when the plan is done or abandoned | raises one `cleanup` item for the run, naming its branches and hosts. Accepting it deletes them as above (an offline host's wait, the item applied once all are gone); dismissing it keeps them, and it isn't raised again |
+| `KEPT` when the plan is done or abandoned | checks the worktree again, and deletes it as above if it's clean and on the remote now. Otherwise it raises one `cleanup` item for the run, naming its branches and hosts. Accepting it deletes them as above (an offline host's wait, the item applied once all are gone); dismissing it keeps them, and it isn't raised again |
+| `KEPT` or `PENDING`, its host gone | leaves it (`HOST_GONE`), and resolves the run's open `cleanup` item, with the reason as its comment (#438) |
 
 - The sub-agents go first because Omnigent keeps a worktree that any other
   session works in, an archived one too, and a sub-agent works in its root's.
-- Nothing shows the factory whether a worktree holds commits that aren't on
-  the remote: Omnigent reports no such thing, and its delete runs
-  `git branch -D`. So a branch goes unasked only on evidence (its run's PRs
-  merged or closed, or a run of the node completed), and otherwise a person
-  decides, once the plan has ended.
+- Omnigent's delete runs `git branch -D`, so a branch goes unasked only on
+  evidence: its run's PRs merged or closed, a run of the node completed, or
+  its host's word that the worktree is clean and its HEAD on the remote.
+  Otherwise a person decides, once the plan has ended.
+- That word comes from Omnigent's workspace API, which the server answers
+  on the session's host, with no runner (`OmnigentDriver::worktree_state`):
+  `ListWorkingCopyChanges` against HEAD (tracked changes, and untracked files
+  Git doesn't ignore), and `ListBranchCommits` from a base to HEAD. The bases
+  are the head commits of the run's PRs, then `origin/<branch>`: HEAD is on
+  the remote when one of them contains it. The server serves the API only
+  with its `workspace_api_server_access` feature on. Without it, or when the
+  host can't compare (it lacks the base, it's offline), the factory can't
+  tell, and keeps the worktree as before.
+- A host Omnigent no longer lists (registered again under another id, say),
+  or one offline for `HOST_GONE_AFTER` (7 days, counted from when the
+  cleanup first found it offline, `host_offline_since`), is gone: its
+  worktree can't be reached, so nothing waits on it or asks about it again.
+- The plan's end raises no second `cleanup` item for a run that has one,
+  open or resolved, so a restart doesn't ask again. It checks a worktree
+  only before it asks: once asked, a person decides.
 - Only the session's own branch is deleted. The implementing prompt says to
   commit on it and push it under any name (`git push -u origin HEAD:<name>`),
   without creating or switching branches: Omnigent also keeps a worktree
   that's on another branch than the session's.
 - A host that's offline can't remove anything, so the cleanup waits for it
-  (`PENDING`), as one whose call failed does. Each pass retries the ended runs
+  (`PENDING`), as one whose call failed does, until it's gone. Each pass retries the ended runs
   with a pending session, after a restart too.
 - Runs that ended before cleanups were recorded keep their sessions as they
   were.

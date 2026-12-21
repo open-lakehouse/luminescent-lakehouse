@@ -316,3 +316,182 @@ async fn retrying_a_dropped_node_of_an_ended_plan_is_refused() {
         .unwrap_err();
     assert!(err.to_string().contains("isn't executing"), "{err}");
 }
+
+/// A task canceled while its PR is open (`sha` its head on the code host),
+/// with its implementer's worktree read as `changed` uncommitted files and
+/// `unpushed` commits past the PR's head: the plan is done.
+async fn canceled_with_open_pr(
+    w: &World,
+    changed: u32,
+    unpushed: u32,
+) -> (String, String, Reconciler) {
+    let f = &w.factory;
+    let (root, tasks, r) = started(w, &["Build it"], false).await;
+    w.host.update(PR, |p| p.head_sha = "abc123".into());
+    w.driver.open_pr("sess-1", PR);
+    r.pass().await.unwrap();
+    w.driver.worktree_is("sess-1", "abc123", changed, unpushed);
+    cancel(f, &root, &tasks[0]).await;
+    r.pass().await.unwrap();
+    assert_eq!(plan_phase(f, &root).await, wg::PlanPhase::PLAN_PHASE_DONE);
+    (root, tasks[0].clone(), r)
+}
+
+/// #437: a canceled task's worktree, clean at its open PR's head, holds
+/// nothing the remote lacks: it goes with its branch, and nobody is asked.
+#[tokio::test]
+async fn a_clean_worktree_at_its_open_prs_head_goes_unasked() {
+    let w = World::new().await;
+    let f = &w.factory;
+    let (root, task, r) = canceled_with_open_pr(&w, 0, 0).await;
+    let run = run_of(f, &root, &task).await;
+    assert_eq!(
+        session_of(&run, 0).cleanup.as_known(),
+        Some(wg::SessionCleanup::SESSION_CLEANUP_DELETED)
+    );
+    assert_eq!(branch_deletes(&w), ["sess-1"]);
+    let worktree = w.driver.worktree("sess-1").unwrap();
+    assert!(!worktree.present && !worktree.branch_present);
+    // Compared against the PR's head.
+    assert!(w.driver.calls().contains(&Call::WorktreeState {
+        session: "sess-1".into(),
+        base: "abc123".into(),
+    }));
+    r.pass().await.unwrap();
+    assert!(attention(f, &root, CLEANUP).await.is_empty());
+}
+
+/// A worktree with a commit the remote lacks, or uncommitted changes, is
+/// kept, and the plan's end asks about it, once.
+#[tokio::test]
+async fn unpushed_work_keeps_the_worktree_and_asks() {
+    for (changed, unpushed) in [(0, 1), (2, 0)] {
+        let w = World::new().await;
+        let f = &w.factory;
+        let (root, task, r) = canceled_with_open_pr(&w, changed, unpushed).await;
+        let run = run_of(f, &root, &task).await;
+        assert_eq!(
+            session_of(&run, 0).cleanup.as_known(),
+            Some(wg::SessionCleanup::SESSION_CLEANUP_KEPT),
+            "{changed} changed, {unpushed} unpushed"
+        );
+        assert!(branch_deletes(&w).is_empty());
+        r.pass().await.unwrap();
+        r.pass().await.unwrap();
+        let items = attention(f, &root, CLEANUP).await;
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert!(w.driver.worktree("sess-1").unwrap().branch_present);
+    }
+}
+
+/// #438: a cleanup left on a host Omnigent no longer knows can never be
+/// acted on: it's recorded as such, and no item is raised for it, at this
+/// start or the next.
+#[tokio::test]
+async fn a_cleanup_on_a_gone_host_raises_nothing() {
+    let w = World::new().await;
+    let f = &w.factory;
+    let (root, tasks, r) = started(&w, &["Build it"], false).await;
+    // The host is registered again under another id (R1's old `local`).
+    w.driver.forget_host("host-local");
+    cancel(f, &root, &tasks[0]).await;
+    r.pass().await.unwrap();
+    assert_eq!(plan_phase(f, &root).await, wg::PlanPhase::PLAN_PHASE_DONE);
+    for start in ["r2", "r3"] {
+        let r = w.reconciler(start);
+        r.pass().await.unwrap();
+        r.pass().await.unwrap();
+        assert!(attention(f, &root, CLEANUP).await.is_empty(), "{start}");
+    }
+    let run = run_of(f, &root, &tasks[0]).await;
+    assert_eq!(
+        session_of(&run, 0).cleanup.as_known(),
+        Some(wg::SessionCleanup::SESSION_CLEANUP_HOST_GONE)
+    );
+    assert!(branch_deletes(&w).is_empty());
+}
+
+/// An open cleanup item whose host goes away is resolved with the reason;
+/// the sweep raises no second item for a run that has one, and none after
+/// it's resolved, across server starts.
+#[tokio::test]
+async fn a_cleanup_item_is_raised_once_and_resolved_when_its_host_goes() {
+    let w = World::new().await;
+    let f = &w.factory;
+    let (root, tasks, r) = started(&w, &["Build it"], false).await;
+    cancel(f, &root, &tasks[0]).await;
+    r.pass().await.unwrap();
+    r.pass().await.unwrap();
+    for start in ["r2", "r3"] {
+        w.reconciler(start).pass().await.unwrap();
+    }
+    let items = attention(f, &root, CLEANUP).await;
+    assert_eq!(items.len(), 1, "one item: {items:?}");
+    assert!(!items[0].resolved);
+
+    // Offline, for less than the cutoff: still waiting on a person.
+    let t0 = 1_800_000_000;
+    w.at(t0);
+    w.driver.host_offline("host-local");
+    r.pass().await.unwrap();
+    assert!(!attention(f, &root, CLEANUP).await[0].resolved);
+    // Offline past it: the host is taken as gone.
+    w.at(t0 + factory_server::reconciler::HOST_GONE_AFTER.num_seconds());
+    r.pass().await.unwrap();
+    let items = attention(f, &root, CLEANUP).await;
+    assert_eq!(items.len(), 1);
+    assert!(items[0].resolved && items[0].applied, "{items:?}");
+    assert!(items[0].comment.contains("is gone"), "{}", items[0].comment);
+    let run = run_of(f, &root, &tasks[0]).await;
+    assert_eq!(
+        session_of(&run, 0).cleanup.as_known(),
+        Some(wg::SessionCleanup::SESSION_CLEANUP_HOST_GONE)
+    );
+
+    // Back, and two more starts: nothing new.
+    w.driver.host_online("host-local");
+    for start in ["r4", "r5"] {
+        w.reconciler(start).pass().await.unwrap();
+    }
+    assert_eq!(attention(f, &root, CLEANUP).await.len(), 1);
+    assert!(branch_deletes(&w).is_empty());
+}
+
+/// A deletion pending on an offline host (its PR merged meanwhile) whose
+/// host Omnigent then forgets stops waiting: recorded as gone, never asked
+/// about, and not tried again.
+#[tokio::test]
+async fn a_pending_cleanup_stops_waiting_once_its_host_is_gone() {
+    let w = World::new().await;
+    let f = &w.factory;
+    let (root, tasks, r) = started(&w, &["Build it"], false).await;
+    w.driver.open_pr("sess-1", PR);
+    r.pass().await.unwrap();
+    cancel(f, &root, &tasks[0]).await;
+    r.pass().await.unwrap();
+    w.driver.host_offline("host-local");
+    w.host.merge(PR);
+    r.pass().await.unwrap();
+    let run = run_of(f, &root, &tasks[0]).await;
+    assert_eq!(
+        session_of(&run, 0).cleanup.as_known(),
+        Some(wg::SessionCleanup::SESSION_CLEANUP_PENDING)
+    );
+
+    w.driver.forget_host("host-local");
+    for start in ["r2", "r3"] {
+        let r = w.reconciler(start);
+        r.pass().await.unwrap();
+        r.pass().await.unwrap();
+    }
+    let run = run_of(f, &root, &tasks[0]).await;
+    assert_eq!(
+        session_of(&run, 0).cleanup.as_known(),
+        Some(wg::SessionCleanup::SESSION_CLEANUP_HOST_GONE)
+    );
+    // The item raised while it was kept is resolved, with the reason.
+    let items = attention(f, &root, CLEANUP).await;
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert!(items[0].resolved && items[0].comment.contains("is gone"));
+    assert!(branch_deletes(&w).is_empty());
+}

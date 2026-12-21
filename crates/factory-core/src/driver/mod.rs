@@ -590,6 +590,27 @@ pub struct Created {
     pub created: bool,
 }
 
+/// A session's worktree as its host reads it: whether removing it, with its
+/// branch, can lose work ([`OmnigentDriver::worktree_state`]).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct WorktreeState {
+    /// HEAD's commit.
+    pub head: String,
+    /// The uncommitted changes: tracked files changed, and untracked files
+    /// Git doesn't ignore.
+    pub changed: u32,
+    /// The commits HEAD has that the base it was read against doesn't.
+    pub unpushed: u32,
+}
+
+impl WorktreeState {
+    /// Whether everything in it is on the base: nothing uncommitted, and no
+    /// commit of its own.
+    pub fn clean_on_base(&self) -> bool {
+        self.changed == 0 && self.unpushed == 0
+    }
+}
+
 /// The factory's view of Omnigent.
 #[async_trait]
 pub trait OmnigentDriver: Send + Sync + 'static {
@@ -623,6 +644,16 @@ pub trait OmnigentDriver: Send + Sync + 'static {
     /// the directory, and once the worktree is on another branch than the
     /// session's. An offline host fails the delete and keeps the session.
     async fn delete(&self, session: &str, delete_branch: bool) -> Result<()>;
+    /// The session's worktree against `base`, a commit or a ref the host
+    /// has (the PR's head, `origin/<branch>`), read on its host with no
+    /// runner. `None` when it can't be told: the server doesn't serve
+    /// Omnigent's workspace API, the host doesn't have `base`, or a driver
+    /// that can't read worktrees (the default). A deletion goes ahead on
+    /// [`WorktreeState::clean_on_base`] only.
+    async fn worktree_state(&self, session: &str, base: &str) -> Result<Option<WorktreeState>> {
+        let _ = (session, base);
+        Ok(None)
+    }
     /// The session's unarchived descendants, parents before their children.
     async fn children(&self, session: &str) -> Result<Vec<ChildSession>>;
     async fn resolve_ask(

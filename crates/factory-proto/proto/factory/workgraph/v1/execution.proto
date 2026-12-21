@@ -302,6 +302,10 @@ message OmnigentSession {
   string relaunch_message = 20;
   // Whether the restart's message was sent again, once.
   bool relaunch_resent = 21;
+  // Since when its host has been seen offline while its worktree waits to
+  // be cleaned up; unset while it's online. A host offline for long enough
+  // is taken as gone (`SESSION_CLEANUP_HOST_GONE`).
+  google.protobuf.Timestamp host_offline_since = 22;
 }
 
 // What a run's end does with a session (docs/factory/operating.md,
@@ -322,6 +326,10 @@ enum SessionCleanup {
   SESSION_CLEANUP_KEPT = 3;
   // Deleted, with its worktree and branch, and its sub-agents' sessions.
   SESSION_CLEANUP_DELETED = 4;
+  // Never cleaned up: its host is gone (Omnigent no longer lists it, or it
+  // has been offline for long), so its worktree can't be reached. Nothing
+  // asks about it again.
+  SESSION_CLEANUP_HOST_GONE = 5;
 }
 
 // A sub-agent's session under a step's session.
