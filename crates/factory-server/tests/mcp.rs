@@ -196,3 +196,87 @@ async fn a_paused_run_isnt_restarted() {
     assert_eq!(run.state.as_known(), Some(wg::RunState::RUN_STATE_PAUSED));
     assert!(restarts(&w).is_empty());
 }
+
+/// #435: Omnigent applies a stop after it answers, so a restart's stop can
+/// land after its message has started the new turn, and cancel it. On a
+/// review step that turn's verdict is the whole step: the cancelled turn is
+/// sent the message again, and the review isn't taken as ended without a
+/// verdict, so no attempt is spent.
+#[tokio::test]
+async fn a_restarts_late_stop_doesnt_cost_the_review() {
+    let w = World::new().await;
+    let t0 = 1_800_000_000;
+    let (root, t, r) = started(&w, t0).await;
+    w.driver.open_pr("sess-1", PR);
+    w.driver.idle("sess-1");
+    r.pass().await.unwrap();
+    let run = run_of(&w.factory, &root, &t).await;
+    assert_eq!(run.stage, "in_review");
+    w.driver.turn("sess-2");
+    r.pass().await.unwrap();
+
+    // factory-server restarted: the reviewer can't post its verdict.
+    w.driver.lazy_stops();
+    at(&w, t0 + 60);
+    w.driver
+        .tool_failed("sess-2", "workgraph__annotate", NO_SESSION);
+    r.pass().await.unwrap();
+    assert_eq!(restarts(&w), relaunched("sess-2"));
+    // The stop landed after the message, and cancelled its turn.
+    let s = w.driver.session("sess-2").unwrap().snapshot;
+    assert!(s.last_turn_cancelled);
+
+    at(&w, t0 + 70);
+    r.pass().await.unwrap();
+    let mut want = relaunched("sess-2").to_vec();
+    want.push(Call::Send {
+        session: "sess-2".into(),
+        text: MCP_LOST.into(),
+    });
+    assert_eq!(restarts(&w), want, "the message again, without a stop");
+    let run = run_of(&w.factory, &root, &t).await;
+    assert_eq!(
+        (run.attempt, run.stage.as_str(), run.state.as_known()),
+        (1, "in_review", Some(wg::RunState::RUN_STATE_WORKING))
+    );
+    let s = session_of(&run, 1);
+    assert_eq!((s.follow_ups, s.relaunch_resent), (2, true));
+
+    // That turn runs, and its verdict lands.
+    w.driver.turn("sess-2");
+    verdict(&w.factory, &t, &run.r#ref, 1, true).await;
+    w.driver.idle("sess-2");
+    at(&w, t0 + 80);
+    r.pass().await.unwrap();
+    let run = run_of(&w.factory, &root, &t).await;
+    assert_eq!((run.attempt, run.stage.as_str()), (1, "awaiting_merge"));
+    assert!(stalled(&w, &root).await.is_empty());
+    let sends = restarts(&w)
+        .into_iter()
+        .filter(|c| matches!(c, Call::Send { .. }))
+        .count();
+    assert_eq!(sends, 2, "nothing sent since");
+}
+
+/// A restart whose stop shows (the runner gone) sends its message once,
+/// and its turn ending uncancelled ends the restart.
+#[tokio::test]
+async fn a_restart_whose_turn_runs_isnt_sent_again() {
+    let w = World::new().await;
+    let t0 = 1_800_000_000;
+    let (root, t, r) = started(&w, t0).await;
+    at(&w, t0 + 60);
+    w.driver
+        .tool_failed("sess-1", "workgraph__item_read", NO_SESSION);
+    r.pass().await.unwrap();
+    let s = session_of(&run_of(&w.factory, &root, &t).await, 0);
+    assert_eq!(s.relaunch_message, MCP_LOST);
+    w.driver.turn("sess-1");
+    w.driver.open_pr("sess-1", PR);
+    w.driver.idle("sess-1");
+    at(&w, t0 + 120);
+    r.pass().await.unwrap();
+    assert_eq!(restarts(&w), relaunched("sess-1"));
+    let s = session_of(&run_of(&w.factory, &root, &t).await, 0);
+    assert!(s.relaunch_message.is_empty() && !s.relaunch_resent);
+}

@@ -29,7 +29,7 @@
 //! [`FakeDriver::hold_polls`] makes session polls wait until the test lets
 //! them go: a slow Omnigent, for interleaving another write with a pass.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -157,6 +157,10 @@ struct State {
     refuse_create: Option<(u16, String)>,
     /// Each session's worktree, by session; kept after the session goes.
     worktrees: BTreeMap<String, FakeWorktree>,
+    /// Apply a stop only after the next message ([`FakeDriver::lazy_stops`]).
+    lazy_stops: bool,
+    /// The stops not applied yet, by session.
+    pending_stops: BTreeSet<String>,
 }
 
 /// See the [module docs](self).
@@ -248,6 +252,13 @@ impl FakeDriver {
     pub fn with_hosts(self, hosts: Vec<HostInfo>) -> Self {
         self.with(|s| s.hosts = hosts);
         self
+    }
+
+    /// Apply each stop late, as Omnigent can: only after the next message
+    /// to the session, whose turn starts and is then cancelled by it (#435).
+    /// Until then the session runs on as it was.
+    pub fn lazy_stops(&self) {
+        self.with(|s| s.lazy_stops = true);
     }
 
     /// Make the next create fail after creating the session.
@@ -737,6 +748,30 @@ impl FakeDriver {
 }
 
 impl State {
+    /// End `session`'s runner: it and its sub-agents go idle, their asks
+    /// with them. A child has no runner of its own.
+    fn apply_stop(&mut self, session: &str) {
+        if self
+            .sessions
+            .get(session)
+            .is_none_or(|x| x.parent.is_some())
+        {
+            return;
+        }
+        let mut ended = descendants(&self.sessions, session);
+        ended.push(session.into());
+        for id in ended {
+            let x = self.sessions.get_mut(&id).expect("listed");
+            if x.snapshot.status != SessionStatus::Failed {
+                x.snapshot.status = SessionStatus::Idle;
+            }
+            x.snapshot.asks.clear();
+        }
+        let x = self.sessions.get_mut(session).expect("checked");
+        x.snapshot.runner_online = false;
+        x.broken = false;
+    }
+
     fn host_online(&self, host: &str) -> bool {
         self.hosts.iter().any(|h| h.id == host && h.online)
     }
@@ -970,9 +1005,29 @@ impl OmnigentDriver for FakeDriver {
                 text: text.into(),
             });
             let root = root_of(&s.sessions, session);
-            Ok(s.sessions[&root].broken)
+            // A stop applied late lands after the message has started its
+            // turn, and cancels it; the message's new runner stays.
+            if s.pending_stops.remove(session) {
+                s.apply_stop(session);
+                let x = s.sessions.get_mut(session).expect("checked");
+                x.snapshot.turns += 1;
+                x.snapshot.last_turn_cancelled = true;
+                x.snapshot.runner_online = true;
+                return Ok((false, true));
+            }
+            Ok((s.sessions[&root].broken, false))
         })
-        .map(|broken| {
+        .map(|(broken, cancelled)| {
+            if cancelled {
+                self.emit(
+                    session,
+                    vec![
+                        DriverEvent::TurnStarted,
+                        DriverEvent::TurnCancelled,
+                        DriverEvent::Status(SessionStatus::Idle),
+                    ],
+                );
+            }
             // A broken runner's turn fails at its first tool call: it
             // starts and ends at once, having done nothing.
             if broken {
@@ -1006,26 +1061,15 @@ impl OmnigentDriver for FakeDriver {
     async fn stop(&self, session: &str) -> Result<()> {
         self.route("stop", session);
         self.with(|s| {
-            let x = s.sessions.get(session).ok_or_else(|| not_found(session))?;
+            s.sessions.get(session).ok_or_else(|| not_found(session))?;
             s.calls.push(Call::Stop {
                 session: session.into(),
             });
-            // A child has no runner of its own.
-            if x.parent.is_some() {
-                return Ok(());
+            if s.lazy_stops {
+                s.pending_stops.insert(session.into());
+            } else {
+                s.apply_stop(session);
             }
-            let mut ended = descendants(&s.sessions, session);
-            ended.push(session.into());
-            for id in ended {
-                let x = s.sessions.get_mut(&id).expect("listed");
-                if x.snapshot.status != SessionStatus::Failed {
-                    x.snapshot.status = SessionStatus::Idle;
-                }
-                x.snapshot.asks.clear();
-            }
-            let x = s.sessions.get_mut(session).expect("checked");
-            x.snapshot.runner_online = false;
-            x.broken = false;
             Ok(())
         })
     }

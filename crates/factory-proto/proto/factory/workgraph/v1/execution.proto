@@ -295,6 +295,13 @@ message OmnigentSession {
   // orchestrator's own turns (a sub-agent's "finished" notice wakes it)
   // aren't the follow-up's (#434).
   uint32 turns_at_follow_up = 19;
+  // The message of a restart (the session was stopped and sent it) whose
+  // turn hasn't ended yet; empty otherwise. Omnigent applies a stop after
+  // it answers, so the stop can cancel the turn the message starts (#435):
+  // that turn is sent the message again.
+  string relaunch_message = 20;
+  // Whether the restart's message was sent again, once.
+  bool relaunch_resent = 21;
 }
 
 // What a run's end does with a session (docs/factory/operating.md,

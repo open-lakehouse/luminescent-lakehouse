@@ -420,6 +420,16 @@ is #425. Until it lands:
   workgraph tools that failed again, then carry on with the task`, counted as
   a follow-up. The message starts a new runner with a new client. No attempt
   is spent.
+- Omnigent applies a stop after it answers, so its interrupt can reach the
+  new runner after the message has started its turn, and cancel it (#435).
+  So the reconciler waits, for a few seconds (`stop_settle`), until the
+  session's runner is gone before it sends the message. It records the
+  restart's message on the session (`relaunch_message`) until the turn it
+  starts has ended. If that turn ended cancelled, the reconciler sends the
+  message again, once (`relaunch_resent`) and without a stop, since the new
+  runner is up. It does this before the step's executor looks, so a review
+  whose restarted turn was cancelled isn't taken as ended without a verdict.
+  A runner that died is restarted the same way.
 - Each restart records `mcp_restarts` and `mcp_restarted_at` on the session.
   Only a call that failed after that time counts, so a failure still in the
   history doesn't restart the session again.

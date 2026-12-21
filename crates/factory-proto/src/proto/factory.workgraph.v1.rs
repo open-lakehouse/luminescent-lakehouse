@@ -5770,6 +5770,29 @@ pub struct OmnigentSession {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
     )]
     pub turns_at_follow_up: u32,
+    /// The message of a restart (the session was stopped and sent it) whose
+    /// turn hasn't ended yet; empty otherwise. Omnigent applies a stop after
+    /// it answers, so the stop can cancel the turn the message starts (#435):
+    /// that turn is sent the message again.
+    ///
+    /// Field 20: `relaunch_message`
+    #[serde(
+        rename = "relaunchMessage",
+        alias = "relaunch_message",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub relaunch_message: ::buffa::alloc::string::String,
+    /// Whether the restart's message was sent again, once.
+    ///
+    /// Field 21: `relaunch_resent`
+    #[serde(
+        rename = "relaunchResent",
+        alias = "relaunch_resent",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub relaunch_resent: bool,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -5796,6 +5819,8 @@ impl ::core::fmt::Debug for OmnigentSession {
             .field("mcp_restarted_at", &self.mcp_restarted_at)
             .field("mcp_raised", &self.mcp_raised)
             .field("turns_at_follow_up", &self.turns_at_follow_up)
+            .field("relaunch_message", &self.relaunch_message)
+            .field("relaunch_resent", &self.relaunch_resent)
             .finish()
     }
 }
@@ -5912,6 +5937,14 @@ impl ::buffa::Message for OmnigentSession {
             size
                 += 2u32
                     + ::buffa::types::uint32_encoded_len(self.turns_at_follow_up) as u32;
+        }
+        if !self.relaunch_message.is_empty() {
+            size
+                += 2u32
+                    + ::buffa::types::string_encoded_len(&self.relaunch_message) as u32;
+        }
+        if self.relaunch_resent {
+            size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
@@ -6054,6 +6087,19 @@ impl ::buffa::Message for OmnigentSession {
             ::buffa::encoding::Tag::new(19u32, ::buffa::encoding::WireType::Varint)
                 .encode(buf);
             ::buffa::types::encode_uint32(self.turns_at_follow_up, buf);
+        }
+        if !self.relaunch_message.is_empty() {
+            ::buffa::encoding::Tag::new(
+                    20u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(&self.relaunch_message, buf);
+        }
+        if self.relaunch_resent {
+            ::buffa::encoding::Tag::new(21u32, ::buffa::encoding::WireType::Varint)
+                .encode(buf);
+            ::buffa::types::encode_bool(self.relaunch_resent, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -6274,6 +6320,26 @@ impl ::buffa::Message for OmnigentSession {
                 }
                 self.turns_at_follow_up = ::buffa::types::decode_uint32(buf)?;
             }
+            20u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 20u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::types::merge_string(&mut self.relaunch_message, buf)?;
+            }
+            21u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 21u32,
+                        expected: 0u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                self.relaunch_resent = ::buffa::types::decode_bool(buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, depth)?);
@@ -6301,6 +6367,8 @@ impl ::buffa::Message for OmnigentSession {
         self.mcp_restarted_at = ::buffa::MessageField::none();
         self.mcp_raised = false;
         self.turns_at_follow_up = 0u32;
+        self.relaunch_message.clear();
+        self.relaunch_resent = false;
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -28765,6 +28833,17 @@ pub mod __buffa {
             ///
             /// Field 19: `turns_at_follow_up`
             pub turns_at_follow_up: u32,
+            /// The message of a restart (the session was stopped and sent it) whose
+            /// turn hasn't ended yet; empty otherwise. Omnigent applies a stop after
+            /// it answers, so the stop can cancel the turn the message starts (#435):
+            /// that turn is sent the message again.
+            ///
+            /// Field 20: `relaunch_message`
+            pub relaunch_message: &'a str,
+            /// Whether the restart's message was sent again, once.
+            ///
+            /// Field 21: `relaunch_resent`
+            pub relaunch_resent: bool,
             pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
         }
         impl<'a> OmnigentSessionView<'a> {
@@ -29053,6 +29132,32 @@ pub mod __buffa {
                                 &mut cur,
                             )?;
                         }
+                        20u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 20u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.relaunch_message = ::buffa::types::borrow_str(
+                                &mut cur,
+                            )?;
+                        }
+                        21u32 => {
+                            if tag.wire_type() != ::buffa::encoding::WireType::Varint {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 21u32,
+                                    expected: 0u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            view.relaunch_resent = ::buffa::types::decode_bool(
+                                &mut cur,
+                            )?;
+                        }
                         9u32 => {
                             if tag.wire_type()
                                 != ::buffa::encoding::WireType::LengthDelimited
@@ -29155,6 +29260,8 @@ pub mod __buffa {
                     },
                     mcp_raised: self.mcp_raised,
                     turns_at_follow_up: self.turns_at_follow_up,
+                    relaunch_message: self.relaunch_message.to_string(),
+                    relaunch_resent: self.relaunch_resent,
                     __buffa_unknown_fields: self
                         .__buffa_unknown_fields
                         .to_owned()
@@ -29273,6 +29380,15 @@ pub mod __buffa {
                         += 2u32
                             + ::buffa::types::uint32_encoded_len(self.turns_at_follow_up)
                                 as u32;
+                }
+                if !self.relaunch_message.is_empty() {
+                    size
+                        += 2u32
+                            + ::buffa::types::string_encoded_len(&self.relaunch_message)
+                                as u32;
+                }
+                if self.relaunch_resent {
+                    size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
                 }
                 size += self.__buffa_unknown_fields.encoded_len() as u32;
                 size
@@ -29444,6 +29560,22 @@ pub mod __buffa {
                         .encode(buf);
                     ::buffa::types::encode_uint32(self.turns_at_follow_up, buf);
                 }
+                if !self.relaunch_message.is_empty() {
+                    ::buffa::encoding::Tag::new(
+                            20u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_string(&self.relaunch_message, buf);
+                }
+                if self.relaunch_resent {
+                    ::buffa::encoding::Tag::new(
+                            21u32,
+                            ::buffa::encoding::WireType::Varint,
+                        )
+                        .encode(buf);
+                    ::buffa::types::encode_bool(self.relaunch_resent, buf);
+                }
                 self.__buffa_unknown_fields.write_to(buf);
             }
         }
@@ -29583,6 +29715,12 @@ pub mod __buffa {
                             "turnsAtFollowUp",
                             &_W(self.turns_at_follow_up),
                         )?;
+                }
+                if !::buffa::json_helpers::skip_if::is_empty_str(self.relaunch_message) {
+                    __map.serialize_entry("relaunchMessage", self.relaunch_message)?;
+                }
+                if self.relaunch_resent {
+                    __map.serialize_entry("relaunchResent", &self.relaunch_resent)?;
                 }
                 __map.end()
             }
@@ -29838,6 +29976,23 @@ pub mod __buffa {
             #[must_use]
             pub fn turns_at_follow_up(&self) -> u32 {
                 self.0.reborrow().turns_at_follow_up
+            }
+            /// The message of a restart (the session was stopped and sent it) whose
+            /// turn hasn't ended yet; empty otherwise. Omnigent applies a stop after
+            /// it answers, so the stop can cancel the turn the message starts (#435):
+            /// that turn is sent the message again.
+            ///
+            /// Field 20: `relaunch_message`
+            #[must_use]
+            pub fn relaunch_message(&self) -> &'_ str {
+                self.0.reborrow().relaunch_message
+            }
+            /// Whether the restart's message was sent again, once.
+            ///
+            /// Field 21: `relaunch_resent`
+            #[must_use]
+            pub fn relaunch_resent(&self) -> bool {
+                self.0.reborrow().relaunch_resent
             }
         }
         impl ::core::convert::From<::buffa::OwnedView<OmnigentSessionView<'static>>>

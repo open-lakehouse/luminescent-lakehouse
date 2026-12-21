@@ -147,6 +147,9 @@ pub struct Config {
     pub clock: Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>,
     /// What the first pass does with the sessions of runs that have ended.
     pub session_sweep: SessionSweep,
+    /// How long a restart waits for its stop to show (the session's runner
+    /// gone) before it sends its message anyway (#435).
+    pub stop_settle: Duration,
 }
 
 /// The start-up sweep: what the first pass does with the unarchived
@@ -199,6 +202,7 @@ impl Default for Config {
             holder: format!("reconciler-{}", factory_core::olai::new_ref()),
             clock: Arc::new(Utc::now),
             session_sweep: SessionSweep::Off,
+            stop_settle: Duration::from_secs(5),
         }
     }
 }
@@ -956,6 +960,7 @@ impl Reconciler {
             && run.offline.as_option().is_none()
         {
             self.relaunch_dead_mcp(root, &mut run, dead).await?;
+            self.resend_cancelled(&mut run, &seen).await?;
         }
         // A retry ends the attempt, unless a sub-agent is mid-fix: then it
         // waits for that to finish (and push), for a while. Its executor
@@ -1658,14 +1663,7 @@ impl Reconciler {
                 }
             } else {
                 tracing::info!(run = %run.r#ref, session = %holder, tool = %failure.tool, output = %failure.output, "the session's workgraph MCP is gone: restarting it");
-                match self.driver.stop(&holder).await {
-                    Ok(()) | Err(Error::NotFound(_)) => {}
-                    Err(e) => tracing::warn!(session = %holder, "stopping: {e}"),
-                }
-                let turns = self.turns_of(&holder).await;
-                self.driver.send(&holder, MCP_LOST).await?;
-                followed_up(&mut payload, turns);
-                payload.last_turn_cancelled = false;
+                self.restart_with(&holder, MCP_LOST, &mut payload).await?;
                 payload.mcp_restarts += 1;
                 // Omnigent's clock stamps the failure: a restart is never
                 // before it, so a clock ahead of ours doesn't count it again.
@@ -1683,6 +1681,91 @@ impl Reconciler {
             {
                 step.payload = payload::pack(&payload).into();
             }
+        }
+        Ok(())
+    }
+
+    /// Restart `session`: stop it and send it `text`, which starts a new
+    /// runner, and count the message as a follow-up. Omnigent applies a
+    /// stop after it answers, so the message waits up to
+    /// [`Config::stop_settle`] for the runner to be gone. Should the stop
+    /// still land after the message started its turn, and cancel it,
+    /// [`Self::resend_cancelled`] sends the message again (#435).
+    async fn restart_with(
+        &self,
+        session: &str,
+        text: &str,
+        payload: &mut wg::OmnigentSession,
+    ) -> Result<()> {
+        match self.driver.stop(session).await {
+            Ok(()) | Err(Error::NotFound(_)) => {}
+            Err(e) => tracing::warn!(session, "stopping: {e}"),
+        }
+        self.settle(session).await;
+        let turns = self.turns_of(session).await;
+        self.driver.send(session, text).await?;
+        followed_up(payload, turns);
+        payload.last_turn_cancelled = false;
+        // The stop's interrupt is the factory's, not a person's.
+        payload.factory_interrupt_at = timestamp(self.now()).into();
+        text.clone_into(&mut payload.relaunch_message);
+        payload.relaunch_resent = false;
+        Ok(())
+    }
+
+    /// Wait, up to [`Config::stop_settle`], until `session`'s runner is
+    /// gone after a stop.
+    async fn settle(&self, session: &str) {
+        let deadline = tokio::time::Instant::now() + self.config.stop_settle;
+        loop {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if left.is_zero() {
+                tracing::debug!(session, "the stop hasn't shown yet: sending anyway");
+                return;
+            }
+            match tokio::time::timeout(left, self.driver.snapshot(session)).await {
+                Ok(Ok(snap)) if snap.runner_online => {}
+                // Stopped, gone, or unreadable: nothing to wait for.
+                Ok(_) => return,
+                Err(_) => continue,
+            }
+            tokio::time::sleep(STOP_POLL.min(left)).await;
+        }
+    }
+
+    /// A restarted session whose restart's turn has ended: if the stop
+    /// cancelled it (it landed after the message, #435), send the message
+    /// again, once, before the executor takes the session for done; the new
+    /// runner is up, so without another stop. Otherwise the restart is over.
+    async fn resend_cancelled(&self, run: &mut wg::Run, seen: &Observations) -> Result<()> {
+        for step in &mut run.steps {
+            if step.state.as_known() != Some(wg::StepState::STEP_STATE_ACTIVE) {
+                continue;
+            }
+            let Some(mut payload) = executor::session_of(step) else {
+                continue;
+            };
+            if payload.relaunch_message.is_empty() {
+                continue;
+            }
+            let Some(view) = seen.sessions.get(&step.index) else {
+                continue;
+            };
+            if !view.done(executor::turns_before(step)) {
+                continue;
+            }
+            if payload.last_turn_cancelled && !payload.relaunch_resent {
+                tracing::info!(run = %run.r#ref, session = %payload.session_id, "the restart's stop cancelled its turn: sending its message again");
+                let text = payload.relaunch_message.clone();
+                self.driver.send(&payload.session_id, &text).await?;
+                followed_up(&mut payload, view.turns);
+                payload.last_turn_cancelled = false;
+                payload.relaunch_resent = true;
+            } else {
+                payload.relaunch_message.clear();
+                payload.relaunch_resent = false;
+            }
+            step.payload = payload::pack(&payload).into();
         }
         Ok(())
     }
@@ -1741,13 +1824,8 @@ impl Reconciler {
         };
         let mut payload = executor::session_of(step).expect("found by its session");
         tracing::info!(run = %run.r#ref, session = %outage.session_id, "the session's runner died: restarting it");
-        match self.driver.stop(&outage.session_id).await {
-            Ok(()) | Err(Error::NotFound(_)) => {}
-            Err(e) => tracing::warn!(session = %outage.session_id, "stopping: {e}"),
-        }
-        let turns = self.turns_of(&outage.session_id).await;
-        self.driver.send(&outage.session_id, RUNNER_GONE).await?;
-        followed_up(&mut payload, turns);
+        self.restart_with(&outage.session_id, RUNNER_GONE, &mut payload)
+            .await?;
         step.payload = payload::pack(&payload).into();
         run.offline = Default::default();
         Ok(())
@@ -3549,6 +3627,7 @@ impl Reconciler {
                 Ok(()) | Err(Error::NotFound(_)) => {}
                 Err(e) => tracing::warn!(session, "stopping: {e}"),
             }
+            self.settle(session).await;
         }
         let turns = self.turns_of(session).await;
         self.driver.send(session, text).await?;
@@ -3694,6 +3773,9 @@ fn pause_info(
         ..Default::default()
     }
 }
+
+/// How often a restart polls for its stop to show ([`Config::stop_settle`]).
+const STOP_POLL: Duration = Duration::from_millis(250);
 
 /// What a resumed run's restarted session is told.
 const RESUMED: &str = "An operator resumed the run; carry on with the task";
