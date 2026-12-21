@@ -58,12 +58,16 @@ pub use codegen::error::{ApiError, Error, Result};
 pub use codegen::hosts::HostClient;
 pub use codegen::sessions::SessionClient;
 pub use codegen::transport::HttpClient;
+pub use codegen::workspace::WorkspaceClient;
 pub use events::{
     ElicitationRequest, Event, OutputItem, Question, QuestionOption, ResponseStatus, Role,
 };
 pub use fold::{Approval, Conversation, Message, Part, ToolCall, ToolName, ToolState};
 pub use models::omnigent::v1 as api;
 pub use stream::EventStream;
+
+/// The workspace API's service, as its Connect path names it.
+pub const WORKSPACE_SERVICE: &str = "omnigent.api.workspace.v1alpha1.WorkspaceService";
 
 /// An Omnigent server: the generated per-service clients, plus the session stream and
 /// helpers that build the untyped event bodies.
@@ -74,6 +78,7 @@ pub struct OmnigentClient {
     sessions: SessionClient,
     agents: AgentClient,
     hosts: HostClient,
+    workspace: WorkspaceClient,
 }
 
 impl std::fmt::Debug for SessionClient {
@@ -87,6 +92,14 @@ impl std::fmt::Debug for SessionClient {
 impl std::fmt::Debug for AgentClient {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AgentClient")
+            .field("base_url", &self.base_url)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for WorkspaceClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WorkspaceClient")
             .field("base_url", &self.base_url)
             .finish()
     }
@@ -192,6 +205,7 @@ impl OmnigentClient {
             sessions: SessionClient::new(http.clone(), base_url.clone()),
             agents: AgentClient::new(http.clone(), base_url.clone()),
             hosts: HostClient::new(http.clone(), base_url.clone()),
+            workspace: WorkspaceClient::new(http.clone(), base_url.clone()),
             http,
             base_url,
         }
@@ -215,6 +229,53 @@ impl OmnigentClient {
     /// `/v1/hosts`.
     pub fn hosts(&self) -> &HostClient {
         &self.hosts
+    }
+
+    /// `/v1/sessions/{id}/workspace/…`: the workspace API's reads.
+    pub fn workspace(&self) -> &WorkspaceClient {
+        &self.workspace
+    }
+
+    /// The session's uncommitted changes: the working copy against HEAD, tracked changes
+    /// and the untracked files Git doesn't ignore. Read on the session's host, with no
+    /// runner; 404 unless the server serves the workspace API.
+    pub async fn working_copy_changes(
+        &self,
+        session_id: &str,
+    ) -> Result<api::ListWorkingCopyChangesResponse> {
+        self.workspace
+            .list_working_copy_changes(&api::ListWorkingCopyChangesRequest {
+                session_id: session_id.to_owned(),
+                service: WORKSPACE_SERVICE.into(),
+                method: "ListWorkingCopyChanges".into(),
+                comparison: api::Comparison {
+                    kind: api::ComparisonKind::COMPARISON_KIND_LAST_COMMIT.into(),
+                    ..Default::default()
+                }
+                .into(),
+                ..Default::default()
+            })
+            .await
+    }
+
+    /// The commits of the session's worktree that `head` (HEAD when empty) has past its
+    /// merge base with `base`: none when `base` contains it.
+    pub async fn branch_commits(
+        &self,
+        session_id: &str,
+        base: &str,
+        head: &str,
+    ) -> Result<api::ListBranchCommitsResponse> {
+        self.workspace
+            .list_branch_commits(&api::ListBranchCommitsRequest {
+                session_id: session_id.to_owned(),
+                service: WORKSPACE_SERVICE.into(),
+                method: "ListBranchCommits".into(),
+                base_revision: base.to_owned(),
+                head_revision: head.to_owned(),
+                ..Default::default()
+            })
+            .await
     }
 
     /// Create a session of the agent `agent_id`; `configure` sets the other fields (title,

@@ -35,6 +35,10 @@ const PROTOS: &[(&str, &str)] = &[
         "hosts.proto",
         include_str!("../proto/omnigent/v1/hosts.proto"),
     ),
+    (
+        "workspace.proto",
+        include_str!("../proto/omnigent/v1/workspace.proto"),
+    ),
 ];
 
 /// Each proto message and the schema it mirrors in the document.
@@ -89,7 +93,20 @@ const UNDOCUMENTED: &[(&str, &str)] = &[
         "ListChildSessionsRequest",
         "query parameters, checked as such",
     ),
+    ("Comparison", WORKSPACE),
+    ("ListWorkingCopyChangesRequest", WORKSPACE),
+    ("ListWorkingCopyChangesResponse", WORKSPACE),
+    ("ListBranchCommitsRequest", WORKSPACE),
+    ("ListBranchCommitsResponse", WORKSPACE),
+    ("WorkingCopyBase", WORKSPACE),
+    ("ComparisonUnavailable", WORKSPACE),
+    ("ChangedFile", WORKSPACE),
+    ("BranchCommit", WORKSPACE),
 ];
+
+/// Why the workspace API's messages have neither: the route is one for every method.
+const WORKSPACE: &str =
+    "a workspace API (v1alpha1, Connect) message: its own protos have it, not the document";
 
 #[derive(Debug)]
 struct Field {
@@ -301,7 +318,7 @@ fn routes_exist_with_their_parameters() {
     let spec = spec();
     let source = source();
     let protos = parse();
-    assert_eq!(protos.rpcs.len(), 12);
+    assert_eq!(protos.rpcs.len(), 14);
     // The routes the server hides from its document (`include_in_schema=False`), from its
     // source.
     let hidden: Vec<(&str, &str)> = source["hidden_routes"]

@@ -15,7 +15,7 @@ use async_trait::async_trait;
 use factory_core::codehost::{CodeHost, PrStatus};
 use factory_core::driver::{
     AgentRef, AskAction, ChildSession, Created, DetectedPrs, DriverEvent, HostInfo, OmnigentDriver,
-    SessionRequest, SessionSnapshot,
+    SessionRequest, SessionSnapshot, WorktreeState,
 };
 use factory_core::{Error, Result};
 use futures::stream::BoxStream;
@@ -110,6 +110,15 @@ impl OmnigentDriver for BoundedDriver {
             self.timeout,
             "omnigent: interrupting the session",
             self.inner.interrupt(session),
+        )
+        .await
+    }
+
+    async fn worktree_state(&self, session: &str, base: &str) -> Result<Option<WorktreeState>> {
+        within(
+            self.timeout,
+            "omnigent: reading the session's worktree",
+            self.inner.worktree_state(session, base),
         )
         .await
     }

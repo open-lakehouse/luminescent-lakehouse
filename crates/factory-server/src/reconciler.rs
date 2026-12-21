@@ -658,44 +658,135 @@ impl Reconciler {
         Ok(())
     }
 
-    /// The plan has ended: each run whose worktree is still kept, with
-    /// nothing to show its commits are on the remote, gets one `cleanup`
-    /// item. Omnigent deletes a branch with `git branch -D`, so only a
-    /// person decides to lose what may be only there.
+    /// The plan has ended: each run whose worktree is still kept gets one
+    /// `cleanup` item, unless the worktree turns out clean and on the
+    /// remote, which is deleted instead (#437), or its host is gone, which
+    /// leaves it for good (`HOST_GONE`, #438). Omnigent deletes a branch
+    /// with `git branch -D`, so only a person decides to lose what may be
+    /// only there. A run whose item a person resolved is theirs, and one
+    /// with an open item gets no second: the sweep is the same at every
+    /// start. An open item whose worktrees are all gone, or whose hosts
+    /// are, is resolved with the reason.
     async fn ask_cleanup(&self, root: &str) -> Result<()> {
+        let items: Vec<wg::Attention> = self
+            .factory
+            .attention(Some(root), true)
+            .await?
+            .into_iter()
+            .filter(|a| a.kind.as_known() == Some(wg::AttentionKind::ATTENTION_KIND_CLEANUP))
+            .collect();
+        let mut hosts: Option<Option<Vec<HostInfo>>> = None;
+        let now = self.now();
         for run in self.factory.runs(root).await? {
             if runs::is_live(&run) {
                 continue;
             }
-            let kept: Vec<String> = run
-                .steps
-                .iter()
-                .filter_map(executor::session_of)
-                .filter(|s| s.cleanup.as_known() == Some(wg::SessionCleanup::SESSION_CLEANUP_KEPT))
-                .filter_map(|s| {
-                    s.spec
-                        .as_option()
-                        .map(|x| format!("`{}` on host `{}`", x.branch, x.host_id))
-                })
-                .collect();
-            if kept.is_empty() {
+            let mine: Vec<&wg::Attention> = items.iter().filter(|a| a.run == run.r#ref).collect();
+            if mine.iter().any(|a| a.resolved) {
                 continue;
             }
-            let summary = format!(
-                "the plan has ended, and the worktree of {} is kept: it may hold commits that \
-                 aren't on the remote (the run had no PR, or one is still open). Accept to delete \
-                 the worktree and its branch, or dismiss to keep them",
-                kept.join(", ")
-            );
-            self.raise_once(
-                root,
-                &run,
-                wg::AttentionKind::ATTENTION_KIND_CLEANUP,
-                summary,
-                |_| true,
-            )
-            .await?;
+            let open = mine.first().map(|a| (*a).clone());
+            let before = run.clone();
+            let mut run = run;
+            let heads = pr_heads(&run);
+            let (mut kept, mut gone) = (Vec::new(), Vec::new());
+            // A deletion waiting on its host: the item stays as it is.
+            let mut pending = false;
+            let mut changed = false;
+            for step in &mut run.steps {
+                let Some(mut s) = executor::session_of(step) else {
+                    continue;
+                };
+                match s.cleanup.as_known() {
+                    Some(wg::SessionCleanup::SESSION_CLEANUP_HOST_GONE) => gone.push(describe(&s)),
+                    Some(wg::SessionCleanup::SESSION_CLEANUP_PENDING) => pending = true,
+                    _ => {}
+                }
+                if s.cleanup.as_known() != Some(wg::SessionCleanup::SESSION_CLEANUP_KEPT) {
+                    continue;
+                }
+                if hosts.is_none() {
+                    hosts = Some(self.host_list().await);
+                }
+                let listed = hosts.as_ref().and_then(Option::as_deref);
+                let was = s.clone();
+                match host_seen(listed, &mut s, now) {
+                    HostSeen::Gone => {
+                        tracing::info!(session = %s.session_id, host = %host_of(&s), "the worktree's host is gone: leaving it");
+                        s.cleanup = wg::SessionCleanup::SESSION_CLEANUP_HOST_GONE.into();
+                        gone.push(describe(&s));
+                    }
+                    // Checked once, before asking: an asked person decides.
+                    HostSeen::Online
+                        if open.is_none()
+                            && self.clean_on_remote(&s, &heads).await
+                            && self.delete_session(&mut s).await =>
+                    {
+                        s.cleanup = wg::SessionCleanup::SESSION_CLEANUP_DELETED.into();
+                    }
+                    HostSeen::Online | HostSeen::Away => kept.push(describe(&s)),
+                }
+                if s != was {
+                    step.payload = payload::pack(&s).into();
+                    changed = true;
+                }
+            }
+            if changed {
+                self.write_back(root, &before, run.clone()).await?;
+            }
+            match (kept.is_empty(), open) {
+                (true, Some(_)) if pending => {}
+                (true, Some(item)) => {
+                    let comment = if gone.is_empty() {
+                        "nothing is kept any more: the worktrees were deleted".to_owned()
+                    } else {
+                        format!(
+                            "the host of {} is gone, so its worktree can't be reached or removed",
+                            gone.join(", ")
+                        )
+                    };
+                    tracing::info!(root, run = %run.r#ref, item = %item.r#ref, "{comment}: resolving the cleanup item");
+                    self.resolve_item(root, item, comment).await?;
+                }
+                (false, None) => {
+                    let summary = format!(
+                        "the plan has ended, and the worktree of {} is kept: it has uncommitted \
+                         changes or commits that aren't on the remote, or the factory couldn't \
+                         tell. Accept to delete the worktree and its branch, or dismiss to keep \
+                         them",
+                        kept.join(", ")
+                    );
+                    self.raise_once(
+                        root,
+                        &run,
+                        wg::AttentionKind::ATTENTION_KIND_CLEANUP,
+                        summary,
+                        |_| true,
+                    )
+                    .await?;
+                }
+                _ => {}
+            }
         }
+        Ok(())
+    }
+
+    /// Resolve `item` on the factory's behalf, with `comment` for why: it
+    /// can't be acted on any more.
+    async fn resolve_item(
+        &self,
+        root: &str,
+        mut item: wg::Attention,
+        comment: String,
+    ) -> Result<()> {
+        item.resolved = true;
+        item.resolution = "dismiss".into();
+        item.comment = comment;
+        item.resolved_at = Timestamp::now().into();
+        item.applied = true;
+        self.factory
+            .update_attention(root, &item, &self.who)
+            .await?;
         Ok(())
     }
 
@@ -2730,11 +2821,13 @@ impl Reconciler {
 
     /// A `cleanup` item accepted: delete the run's kept sessions with their
     /// worktrees and branches. Returns whether all are gone; an offline
-    /// host's wait for a later pass.
+    /// host's wait for a later pass, and a gone host's are left
+    /// (`HOST_GONE`).
     async fn delete_kept(&self, root: &str, run_ref: &str) -> Result<bool> {
         let mut run = self.factory.run(root, run_ref).await?;
         let before = run.clone();
-        let online = self.online_hosts().await;
+        let hosts = self.host_list().await;
+        let now = self.now();
         let mut done = true;
         let mut changed = false;
         for step in &mut run.steps {
@@ -2744,20 +2837,22 @@ impl Reconciler {
             if s.cleanup.as_known() != Some(wg::SessionCleanup::SESSION_CLEANUP_KEPT) {
                 continue;
             }
-            let host = s
-                .spec
-                .as_option()
-                .map(|x| x.host_id.clone())
-                .unwrap_or_default();
-            if !online.contains(&host) {
-                tracing::info!(session = %s.session_id, host, "cleanup waits for the host to come back online");
-                done = false;
-                continue;
-            }
-            if self.delete_session(&mut s).await {
-                s.cleanup = wg::SessionCleanup::SESSION_CLEANUP_DELETED.into();
-            } else {
-                done = false;
+            match host_seen(hosts.as_deref(), &mut s, now) {
+                HostSeen::Online => {
+                    if self.delete_session(&mut s).await {
+                        s.cleanup = wg::SessionCleanup::SESSION_CLEANUP_DELETED.into();
+                    } else {
+                        done = false;
+                    }
+                }
+                HostSeen::Gone => {
+                    tracing::info!(session = %s.session_id, host = %host_of(&s), "the worktree's host is gone: leaving it");
+                    s.cleanup = wg::SessionCleanup::SESSION_CLEANUP_HOST_GONE.into();
+                }
+                HostSeen::Away => {
+                    tracing::info!(session = %s.session_id, host = %host_of(&s), "cleanup waits for the host to come back online");
+                    done = false;
+                }
             }
             step.payload = payload::pack(&s).into();
             changed = true;
@@ -2768,19 +2863,50 @@ impl Reconciler {
         Ok(done)
     }
 
-    /// The hosts that are online now; none when they can't be listed.
-    async fn online_hosts(&self) -> HashSet<String> {
+    /// The hosts Omnigent lists; `None` when they can't be listed, which
+    /// tells nothing about any host.
+    async fn host_list(&self) -> Option<Vec<HostInfo>> {
         match self.driver.hosts().await {
-            Ok(hosts) => hosts
-                .into_iter()
-                .filter(|h| h.online)
-                .map(|h| h.id)
-                .collect(),
+            Ok(hosts) => Some(hosts),
             Err(e) => {
                 tracing::warn!("listing hosts: {e}");
-                HashSet::new()
+                None
             }
         }
+    }
+
+    /// Whether `s`'s worktree holds nothing the remote lacks (#437): its tree
+    /// clean, and HEAD in one of `heads` (the run's PRs' head commits) or in
+    /// `origin/<branch>`. Omnigent deletes a branch with `git branch -D`, so
+    /// anything it can't tell (no workspace API, a base the host lacks, its
+    /// host away) is a no.
+    async fn clean_on_remote(&self, s: &wg::OmnigentSession, heads: &[String]) -> bool {
+        let Some(spec) = s.spec.as_option() else {
+            return false;
+        };
+        let bases = heads
+            .iter()
+            .cloned()
+            .chain(std::iter::once(format!("origin/{}", spec.branch)));
+        for base in bases {
+            match self.driver.worktree_state(&s.session_id, &base).await {
+                Ok(Some(state)) if state.clean_on_base() => {
+                    tracing::info!(session = %s.session_id, base, head = %state.head, "the worktree is clean and on the remote: deleting it");
+                    return true;
+                }
+                // Uncommitted changes: no base has them.
+                Ok(Some(state)) if state.changed > 0 => {
+                    tracing::info!(session = %s.session_id, changed = state.changed, "the worktree has uncommitted changes: keeping it");
+                    return false;
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    tracing::debug!(session = %s.session_id, "reading the worktree: {e}");
+                    return false;
+                }
+            }
+        }
+        false
     }
 
     /// Write `run` back after this pass's slow work, on top of the run as
@@ -2858,7 +2984,9 @@ impl Reconciler {
             done = false;
         }
         let settled = prs_settled(run);
-        let mut online: Option<HashSet<String>> = None;
+        let heads = pr_heads(run);
+        let mut hosts: Option<Option<Vec<HostInfo>>> = None;
+        let now = self.now();
         for step in &mut run.steps {
             let Some(mut s) = executor::session_of(step) else {
                 continue;
@@ -2866,11 +2994,12 @@ impl Reconciler {
             if s.session_id.is_empty() {
                 continue;
             }
-            let how = cleanup_for(&s, settled || node_done);
+            let mut how = cleanup_for(&s, settled || node_done);
             let finished = match s.cleanup.as_known() {
                 Some(wg::SessionCleanup::SESSION_CLEANUP_DELETED) => true,
                 Some(wg::SessionCleanup::SESSION_CLEANUP_KEPT) => how != Cleanup::Delete,
                 Some(wg::SessionCleanup::SESSION_CLEANUP_ARCHIVED) => true,
+                Some(wg::SessionCleanup::SESSION_CLEANUP_HOST_GONE) => true,
                 // From before cleanups were recorded: archived is done.
                 Some(wg::SessionCleanup::SESSION_CLEANUP_UNSPECIFIED) | None => s.archived,
                 Some(wg::SessionCleanup::SESSION_CLEANUP_PENDING) => false,
@@ -2879,6 +3008,10 @@ impl Reconciler {
                 continue;
             }
             let before = s.clone();
+            // A worktree with nothing the remote lacks goes, open PR or not.
+            if how == Cleanup::Keep && self.clean_on_remote(&s, &heads).await {
+                how = Cleanup::Delete;
+            }
             let cleaned = match how {
                 Cleanup::Archive => self
                     .archive_session(&mut s)
@@ -2889,17 +3022,23 @@ impl Reconciler {
                     .await
                     .then_some(wg::SessionCleanup::SESSION_CLEANUP_KEPT),
                 Cleanup::Delete => {
-                    if online.is_none() {
-                        online = Some(self.online_hosts().await);
+                    if hosts.is_none() {
+                        hosts = Some(self.host_list().await);
                     }
-                    let host = s.spec.as_option().map(|x| x.host_id.as_str()).unwrap_or("");
-                    if online.as_ref().is_some_and(|o| o.contains(host)) {
-                        self.delete_session(&mut s)
+                    let listed = hosts.as_ref().and_then(Option::as_deref);
+                    match host_seen(listed, &mut s, now) {
+                        HostSeen::Online => self
+                            .delete_session(&mut s)
                             .await
-                            .then_some(wg::SessionCleanup::SESSION_CLEANUP_DELETED)
-                    } else {
-                        tracing::info!(session = %s.session_id, host, "cleanup waits for the host to come back online");
-                        None
+                            .then_some(wg::SessionCleanup::SESSION_CLEANUP_DELETED),
+                        HostSeen::Gone => {
+                            tracing::info!(session = %s.session_id, host = %host_of(&s), "the worktree's host is gone: leaving it");
+                            Some(wg::SessionCleanup::SESSION_CLEANUP_HOST_GONE)
+                        }
+                        HostSeen::Away => {
+                            tracing::info!(session = %s.session_id, host = %host_of(&s), "cleanup waits for the host to come back online");
+                            None
+                        }
                     }
                 }
             };
@@ -4038,6 +4177,79 @@ fn cleanup_for(s: &wg::OmnigentSession, settled: bool) -> Cleanup {
     } else {
         Cleanup::Keep
     }
+}
+
+/// How long a worktree's host may be offline before its cleanup takes it
+/// as gone (#438): a laptop away over a long weekend is still coming back.
+pub const HOST_GONE_AFTER: chrono::Duration = chrono::Duration::days(7);
+
+/// What the factory knows of a worktree's host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HostSeen {
+    Online,
+    /// Offline, or not known to be either (the hosts couldn't be listed).
+    Away,
+    /// Omnigent no longer lists it, or it has been offline for
+    /// [`HOST_GONE_AFTER`].
+    Gone,
+}
+
+/// `s`'s host as `hosts` (Omnigent's list, `None` when it couldn't be read)
+/// has it, at `now`. Records when it was first seen offline
+/// (`host_offline_since`), and clears that once it's back.
+fn host_seen(
+    hosts: Option<&[HostInfo]>,
+    s: &mut wg::OmnigentSession,
+    now: DateTime<Utc>,
+) -> HostSeen {
+    let Some(hosts) = hosts else {
+        return HostSeen::Away;
+    };
+    let host = host_of(s).to_owned();
+    match hosts.iter().find(|h| h.id == host) {
+        None => HostSeen::Gone,
+        Some(h) if h.online => {
+            s.host_offline_since = Default::default();
+            HostSeen::Online
+        }
+        Some(_) => {
+            let since = match s.host_offline_since.as_option() {
+                Some(t) => t.seconds,
+                None => {
+                    s.host_offline_since = timestamp(now).into();
+                    now.timestamp()
+                }
+            };
+            if now.timestamp() - since >= HOST_GONE_AFTER.num_seconds() {
+                HostSeen::Gone
+            } else {
+                HostSeen::Away
+            }
+        }
+    }
+}
+
+/// The host `s` worked on; empty for none.
+fn host_of(s: &wg::OmnigentSession) -> &str {
+    s.spec.as_option().map_or("", |x| x.host_id.as_str())
+}
+
+/// `s`'s worktree, as a person reads it.
+fn describe(s: &wg::OmnigentSession) -> String {
+    let branch = s.spec.as_option().map_or("", |x| x.branch.as_str());
+    format!("`{branch}` on host `{}`", host_of(s))
+}
+
+/// The head commits of the run's PRs, each once: what a kept worktree is
+/// compared against.
+fn pr_heads(run: &wg::Run) -> Vec<String> {
+    let mut heads: Vec<String> = Vec::new();
+    for pr in executor::pull_requests(run) {
+        if !pr.head_sha.is_empty() && !heads.contains(&pr.head_sha) {
+            heads.push(pr.head_sha.clone());
+        }
+    }
+    heads
 }
 
 /// Whether the run had PRs and every one is merged or closed: its branches'

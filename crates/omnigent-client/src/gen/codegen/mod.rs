@@ -4,6 +4,7 @@ pub mod error;
 pub mod hosts;
 pub mod sessions;
 pub mod transport;
+pub mod workspace;
 /// Percent-encode a URL path value. `keep_slash` keeps `/` (for a multi-segment value)
 /// and drops a leading one.
 fn encode_path_value(value: &impl ::std::fmt::Display, keep_slash: bool) -> String {

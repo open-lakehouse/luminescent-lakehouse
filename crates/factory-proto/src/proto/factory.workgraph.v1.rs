@@ -566,6 +566,10 @@ pub enum SessionCleanup {
     SESSION_CLEANUP_KEPT = 3i32,
     /// Deleted, with its worktree and branch, and its sub-agents' sessions.
     SESSION_CLEANUP_DELETED = 4i32,
+    /// Never cleaned up: its host is gone (Omnigent no longer lists it, or it
+    /// has been offline for long), so its worktree can't be reached. Nothing
+    /// asks about it again.
+    SESSION_CLEANUP_HOST_GONE = 5i32,
 }
 impl SessionCleanup {
     ///Idiomatic alias for [`Self::SESSION_CLEANUP_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -583,6 +587,9 @@ impl SessionCleanup {
     ///Idiomatic alias for [`Self::SESSION_CLEANUP_DELETED`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const Deleted: Self = Self::SESSION_CLEANUP_DELETED;
+    ///Idiomatic alias for [`Self::SESSION_CLEANUP_HOST_GONE`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const HostGone: Self = Self::SESSION_CLEANUP_HOST_GONE;
 }
 impl ::core::default::Default for SessionCleanup {
     fn default() -> Self {
@@ -685,6 +692,7 @@ impl ::buffa::Enumeration for SessionCleanup {
             2i32 => ::core::option::Option::Some(Self::SESSION_CLEANUP_ARCHIVED),
             3i32 => ::core::option::Option::Some(Self::SESSION_CLEANUP_KEPT),
             4i32 => ::core::option::Option::Some(Self::SESSION_CLEANUP_DELETED),
+            5i32 => ::core::option::Option::Some(Self::SESSION_CLEANUP_HOST_GONE),
             _ => ::core::option::Option::None,
         }
     }
@@ -698,6 +706,7 @@ impl ::buffa::Enumeration for SessionCleanup {
             Self::SESSION_CLEANUP_ARCHIVED => "SESSION_CLEANUP_ARCHIVED",
             Self::SESSION_CLEANUP_KEPT => "SESSION_CLEANUP_KEPT",
             Self::SESSION_CLEANUP_DELETED => "SESSION_CLEANUP_DELETED",
+            Self::SESSION_CLEANUP_HOST_GONE => "SESSION_CLEANUP_HOST_GONE",
         }
     }
     fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
@@ -717,6 +726,9 @@ impl ::buffa::Enumeration for SessionCleanup {
             "SESSION_CLEANUP_DELETED" => {
                 ::core::option::Option::Some(Self::SESSION_CLEANUP_DELETED)
             }
+            "SESSION_CLEANUP_HOST_GONE" => {
+                ::core::option::Option::Some(Self::SESSION_CLEANUP_HOST_GONE)
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -727,6 +739,7 @@ impl ::buffa::Enumeration for SessionCleanup {
             Self::SESSION_CLEANUP_ARCHIVED,
             Self::SESSION_CLEANUP_KEPT,
             Self::SESSION_CLEANUP_DELETED,
+            Self::SESSION_CLEANUP_HOST_GONE,
         ]
     }
 }
@@ -5793,6 +5806,19 @@ pub struct OmnigentSession {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
     )]
     pub relaunch_resent: bool,
+    /// Since when its host has been seen offline while its worktree waits to
+    /// be cleaned up; unset while it's online. A host offline for long enough
+    /// is taken as gone (`SESSION_CLEANUP_HOST_GONE`).
+    ///
+    /// Field 22: `host_offline_since`
+    #[serde(
+        rename = "hostOfflineSince",
+        alias = "host_offline_since",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub host_offline_since: ::buffa::MessageField<
+        ::buffa_types::google::protobuf::Timestamp,
+    >,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -5821,6 +5847,7 @@ impl ::core::fmt::Debug for OmnigentSession {
             .field("turns_at_follow_up", &self.turns_at_follow_up)
             .field("relaunch_message", &self.relaunch_message)
             .field("relaunch_resent", &self.relaunch_resent)
+            .field("host_offline_since", &self.host_offline_since)
             .finish()
     }
 }
@@ -5945,6 +5972,14 @@ impl ::buffa::Message for OmnigentSession {
         }
         if self.relaunch_resent {
             size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+        }
+        if self.host_offline_since.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.host_offline_since.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 2u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
@@ -6100,6 +6135,15 @@ impl ::buffa::Message for OmnigentSession {
             ::buffa::encoding::Tag::new(21u32, ::buffa::encoding::WireType::Varint)
                 .encode(buf);
             ::buffa::types::encode_bool(self.relaunch_resent, buf);
+        }
+        if self.host_offline_since.is_set() {
+            ::buffa::encoding::Tag::new(
+                    22u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+            self.host_offline_since.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -6340,6 +6384,20 @@ impl ::buffa::Message for OmnigentSession {
                 }
                 self.relaunch_resent = ::buffa::types::decode_bool(buf)?;
             }
+            22u32 => {
+                if tag.wire_type() != ::buffa::encoding::WireType::LengthDelimited {
+                    return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                        field_number: 22u32,
+                        expected: 2u8,
+                        actual: tag.wire_type() as u8,
+                    });
+                }
+                ::buffa::Message::merge_length_delimited(
+                    self.host_offline_since.get_or_insert_default(),
+                    buf,
+                    depth,
+                )?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, depth)?);
@@ -6369,6 +6427,7 @@ impl ::buffa::Message for OmnigentSession {
         self.turns_at_follow_up = 0u32;
         self.relaunch_message.clear();
         self.relaunch_resent = false;
+        self.host_offline_since = ::buffa::MessageField::none();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -28844,6 +28903,14 @@ pub mod __buffa {
             ///
             /// Field 21: `relaunch_resent`
             pub relaunch_resent: bool,
+            /// Since when its host has been seen offline while its worktree waits to
+            /// be cleaned up; unset while it's online. A host offline for long enough
+            /// is taken as gone (`SESSION_CLEANUP_HOST_GONE`).
+            ///
+            /// Field 22: `host_offline_since`
+            pub host_offline_since: ::buffa::MessageFieldView<
+                ::buffa_types::google::protobuf::__buffa::view::TimestampView<'a>,
+            >,
             pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
         }
         impl<'a> OmnigentSessionView<'a> {
@@ -29158,6 +29225,32 @@ pub mod __buffa {
                                 &mut cur,
                             )?;
                         }
+                        22u32 => {
+                            if tag.wire_type()
+                                != ::buffa::encoding::WireType::LengthDelimited
+                            {
+                                return ::core::result::Result::Err(::buffa::DecodeError::WireTypeMismatch {
+                                    field_number: 22u32,
+                                    expected: 2u8,
+                                    actual: tag.wire_type() as u8,
+                                });
+                            }
+                            if depth == 0 {
+                                return Err(::buffa::DecodeError::RecursionLimitExceeded);
+                            }
+                            let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                            match view.host_offline_since.as_mut() {
+                                Some(existing) => existing._merge_into_view(sub, depth - 1)?,
+                                None => {
+                                    view.host_offline_since = ::buffa::MessageFieldView::set(
+                                        ::buffa_types::google::protobuf::__buffa::view::TimestampView::_decode_depth(
+                                            sub,
+                                            depth - 1,
+                                        )?,
+                                    );
+                                }
+                            }
+                        }
                         9u32 => {
                             if tag.wire_type()
                                 != ::buffa::encoding::WireType::LengthDelimited
@@ -29262,6 +29355,14 @@ pub mod __buffa {
                     turns_at_follow_up: self.turns_at_follow_up,
                     relaunch_message: self.relaunch_message.to_string(),
                     relaunch_resent: self.relaunch_resent,
+                    host_offline_since: match self.host_offline_since.as_option() {
+                        Some(v) => {
+                            ::buffa::MessageField::<
+                                ::buffa_types::google::protobuf::Timestamp,
+                            >::some(v.to_owned_from_source(__buffa_src))
+                        }
+                        None => ::buffa::MessageField::none(),
+                    },
                     __buffa_unknown_fields: self
                         .__buffa_unknown_fields
                         .to_owned()
@@ -29389,6 +29490,14 @@ pub mod __buffa {
                 }
                 if self.relaunch_resent {
                     size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+                }
+                if self.host_offline_since.is_set() {
+                    let __slot = __cache.reserve();
+                    let inner_size = self.host_offline_since.compute_size(__cache);
+                    __cache.set(__slot, inner_size);
+                    size
+                        += 2u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                            + inner_size;
                 }
                 size += self.__buffa_unknown_fields.encoded_len() as u32;
                 size
@@ -29576,6 +29685,15 @@ pub mod __buffa {
                         .encode(buf);
                     ::buffa::types::encode_bool(self.relaunch_resent, buf);
                 }
+                if self.host_offline_since.is_set() {
+                    ::buffa::encoding::Tag::new(
+                            22u32,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        )
+                        .encode(buf);
+                    ::buffa::encoding::encode_varint(__cache.consume_next() as u64, buf);
+                    self.host_offline_since.write_to(__cache, buf);
+                }
                 self.__buffa_unknown_fields.write_to(buf);
             }
         }
@@ -29721,6 +29839,14 @@ pub mod __buffa {
                 }
                 if self.relaunch_resent {
                     __map.serialize_entry("relaunchResent", &self.relaunch_resent)?;
+                }
+                {
+                    if let ::core::option::Option::Some(__v) = self
+                        .host_offline_since
+                        .as_option()
+                    {
+                        __map.serialize_entry("hostOfflineSince", __v)?;
+                    }
                 }
                 __map.end()
             }
@@ -29993,6 +30119,19 @@ pub mod __buffa {
             #[must_use]
             pub fn relaunch_resent(&self) -> bool {
                 self.0.reborrow().relaunch_resent
+            }
+            /// Since when its host has been seen offline while its worktree waits to
+            /// be cleaned up; unset while it's online. A host offline for long enough
+            /// is taken as gone (`SESSION_CLEANUP_HOST_GONE`).
+            ///
+            /// Field 22: `host_offline_since`
+            #[must_use]
+            pub fn host_offline_since(
+                &self,
+            ) -> &::buffa::MessageFieldView<
+                ::buffa_types::google::protobuf::__buffa::view::TimestampView<'_>,
+            > {
+                &self.0.reborrow().host_offline_since
             }
         }
         impl ::core::convert::From<::buffa::OwnedView<OmnigentSessionView<'static>>>
