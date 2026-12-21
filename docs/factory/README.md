@@ -91,7 +91,7 @@ laptop, and nothing is ever deployed to the branch (`deploy.toml` has no rule
 for `dev/*`).
 
 ```bash
-eval "$(just factory-branch <name>)"     # create dev/<name> if it's missing, migrate it, export the env
+env="$(just factory-branch <name>)" && eval "$env"   # create dev/<name> if it's missing, migrate it, export the env
 cargo run -p factory-server -- --db "$FACTORY_DB" --registry <your registry.yaml>
 just factory-branch <name> --reset       # empty the work graph
 ```
@@ -107,6 +107,14 @@ see other servers' writes: a `LISTEN` through the pooler never delivers, so
 `--watch notify` refuses one
 ([execution.md](execution.md#watching-across-processes), the
 [server's README](../../crates/factory-server/README.md#watching-other-servers-writes)).
+
+If a Neon call fails (a network or auth error, for instance right after a
+laptop wakes), the recipe stops with Neon's error. It never takes a failed
+lookup for a missing branch or database. Keep the `env=… && eval` form: with a
+bare `eval "$(just factory-branch <name>)"`, the shell can't see the recipe's
+exit status. The recipe prints `false` when it fails, so even a bare `eval`
+fails, but whatever runs next on its own line still starts, on another store
+(#436).
 
 A new branch starts with a copy of staging's graph. `--reset` drops and
 recreates `dev/<name>`'s `workgraph` database, then migrates it again, so the

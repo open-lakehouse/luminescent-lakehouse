@@ -657,7 +657,11 @@ factory-dev: _bun-install
 # migrator holds a session advisory lock). The output is factory-server's env:
 # FACTORY_DB pooled, and FACTORY_WATCH_DB direct, since `--watch notify`
 # refuses a pooler (LISTEN through one never delivers). Only the exports go to
-# stdout, so `eval "$(just factory-branch <name>)"` sets them. The branch
+# stdout, so `env="$(just factory-branch <name>)" && eval "$env"` sets them. A
+# failed Neon call (a network or auth error, say right after a laptop wakes)
+# fails the recipe with Neon's error, never reads as a missing branch or
+# database, and leaves `false` on stdout, so a bare `eval "$(…)"` fails too
+# instead of leaving the next command on another store (#436). The branch
 # starts with staging's graph. `--reset` drops and recreates dev/<name>'s
 # `workgraph` database, which empties it; nothing else is touched.
 #
@@ -679,9 +683,23 @@ factory-branch name *flags:
         echo "error: '$name' isn't a branch name: lowercase letters, digits, '.', '_', '-'" >&2; exit 2
     fi
     branch="dev/$name"
+    # On any failure, stdout gets `false` instead of the exports, so whatever
+    # evals it fails as well.
+    trap 'rc=$?; [ "$rc" -eq 0 ] || echo "false  # just factory-branch failed (exit $rc): see its error"' EXIT
     neon() { bunx neon "$@" --project-id "$project"; }
     say() { echo "→ $*" >&2; }
-    if info=$(neon branches get "$branch" -o json 2>/dev/null); then
+    # A lookup that fails stops here with Neon's error: a branch or database is
+    # missing only when a successful listing lacks it.
+    branches=$(neon branches list -o json) || {
+        echo "error: couldn't list $project's branches (Neon's error above), so $branch wasn't checked" >&2; exit 1; }
+    has_db() {
+        local dbs
+        dbs=$(neon databases list --branch "$branch" -o json) || {
+            echo "error: couldn't list $branch's databases (Neon's error above)" >&2; exit 1; }
+        jq -e --arg db "$db" 'any(.[]; .name == $db)' <<<"$dbs" >/dev/null
+    }
+    info=$(jq -c --arg b "$branch" 'first(.[] | select(.name == $b)) // empty' <<<"$branches")
+    if [ -n "$info" ]; then
         if [ "$(jq -r '.default or .protected' <<<"$info")" != false ]; then
             echo "error: $branch is the project's default or a protected branch" >&2; exit 1
         fi
@@ -690,11 +708,11 @@ factory-branch name *flags:
         say "creating $branch off staging"
         neon branches create --name "$branch" --parent staging --cu 0.25-1 --suspend-timeout 300 -o json >/dev/null
     fi
-    if $reset && neon databases list --branch "$branch" -o json | jq -e --arg db "$db" 'any(.[]; .name == $db)' >/dev/null; then
+    if $reset && has_db; then
         say "dropping $branch's $db database"
         neon databases delete "$db" --branch "$branch" -o json >/dev/null
     fi
-    if ! neon databases list --branch "$branch" -o json | jq -e --arg db "$db" 'any(.[]; .name == $db)' >/dev/null; then
+    if ! has_db; then
         say "creating the $db database"
         neon databases create --name "$db" --owner-name neondb_owner --branch "$branch" -o json >/dev/null
     fi
