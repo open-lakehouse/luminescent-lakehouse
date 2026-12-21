@@ -126,6 +126,11 @@ describe("attention", () => {
     expect(resolutionLabel(item({ resolution: "resume", resolvedBy: "ada" }))).toBe(
       "resumed by ada",
     );
+    expect(resolutionLabel(item({ resolution: "take_over", resolvedBy: "ada" }))).toBe(
+      "taken over by ada",
+    );
+    // Resolved by its run's end: nobody named.
+    expect(resolutionLabel(item({ resolution: "merged" }))).toBe("merged");
   });
 
   test("a pause: who, how and where", () => {

@@ -219,7 +219,7 @@ interface GraphState {
 export interface ResolutionCall {
   ref: string;
   /** The server's name for it: `accept`, `decline`, `retry`, `dismiss`,
-   * `resume` or `cancel`. */
+   * `resume`, `cancel`, `drop` or `take_over`. */
   resolution: string;
   comment: string;
   content?: JsonObject;
@@ -242,6 +242,7 @@ const RESOLUTION_NAME: Partial<Record<Resolution, string>> = {
   [Resolution.RESUME]: "resume",
   [Resolution.CANCEL]: "cancel",
   [Resolution.DROP]: "drop",
+  [Resolution.TAKE_OVER]: "take_over",
 };
 
 const LIVE = [RunState.QUEUED, RunState.WORKING, RunState.INPUT_REQUIRED, RunState.PAUSED];
@@ -740,7 +741,22 @@ export class FakeFactory {
           conds.push(
             create(ConditionSchema, { type: "InReview", status: true, reason: "RunInReview" }),
           );
-        if (run?.stage === "awaiting_merge" || run?.stage === "awaiting_gate")
+        if (run?.stage === "awaiting_merge")
+          conds.push(
+            create(ConditionSchema, {
+              type: "AwaitingMerge",
+              status: true,
+              reason: "RunAwaitingMerge",
+              message: `ready to merge: ${run.artifacts
+                .flatMap((a) =>
+                  a.artifact.case === "pullRequest" && a.artifact.value.state !== "merged"
+                    ? [a.artifact.value.url]
+                    : [],
+                )
+                .join(", ")}`,
+            }),
+          );
+        if (run?.stage === "awaiting_gate")
           conds.push(
             create(ConditionSchema, { type: "AwaitingGate", status: true, reason: "RunAwaiting" }),
           );
@@ -1078,6 +1094,8 @@ export class FakeFactory {
     if (!g || !item) throw new ConnectError(`attention ${ref}`, Code.NotFound);
     if (item.resolved)
       throw new ConnectError(`${ref} is already resolved`, Code.FailedPrecondition);
+    if (name === "take_over" && item.kind !== AttentionKind.REVIEW_ESCALATION)
+      throw new ConnectError("only a review escalation can be taken over", Code.InvalidArgument);
     this.resolutions.push({
       ref,
       resolution: name,
@@ -1094,6 +1112,13 @@ export class FakeFactory {
       resolvedAt: this.now(),
     });
     g.attention = g.attention.map((a) => (a.ref === ref ? next : a));
+    // Taken over, as the reconciler applies it: the escalated run waits on
+    // the person's merge.
+    const run = name === "take_over" ? g.runs.find((r) => r.ref === item.run) : undefined;
+    if (run && LIVE.includes(run.state) && run.stage === "escalated") {
+      this.storeRun(g, create(RunSchema, { ...run, stage: "awaiting_merge" }));
+      g.attention = g.attention.map((a) => (a.ref === ref ? { ...a, applied: true } : a));
+    }
     this.touch(g);
     return next;
   }
@@ -2124,6 +2149,8 @@ export interface InboxSeed {
   proposal: string;
   stalled: string;
   escalation: string;
+  /** A reviewed PR waiting on a person's merge. */
+  merge: string;
   intervention: string;
   /** Resolved items. */
   proposalAdded: string;
@@ -2134,15 +2161,15 @@ export interface InboxSeed {
   askExpired: string;
   amendmentHeld: string;
   /** The runs they're on. */
-  runs: { paused: string; stalled: string; escalated: string };
+  runs: { paused: string; stalled: string; escalated: string; merging: string };
   /** The tasks the resolved proposals added (approved, and not yet). */
   added: { approved: string; waiting: string };
 }
 
 /** An inbox on the demo plan (after `seedDemo`), one item of every kind.
  * The demo's run is paused by a person messaging its reviewer's sub-agent,
- * with that sub-agent asking questions; a second task's run has stalled and a
- * third's review escalated. Resolved: proposals that added a task (approved,
+ * with that sub-agent asking questions; a second task's run has stalled, a
+ * third's review escalated, and a fourth's PR waits on a person's merge. Resolved: proposals that added a task (approved,
  * and waiting on approval) or nothing, an ask answered in Omnigent, and a
  * declined amendment. */
 export function seedInbox(fake: FakeFactory, root: string): InboxSeed {
@@ -2237,8 +2264,41 @@ export function seedInbox(fake: FakeFactory, root: string): InboxSeed {
     updatedAt: secs(-600),
     costUsd: 5.25,
   });
+  // Reviewed and passed: its PR waits on a person's merge.
+  const mergingRun = create(RunSchema, {
+    ref: "mem:run-merging",
+    node: ui,
+    attempt: 1,
+    state: RunState.WORKING,
+    executor: "task.v1",
+    stage: "awaiting_merge",
+    createdAt: secs(-3600),
+    updatedAt: secs(-300),
+    costUsd: 2.4,
+    artifacts: [
+      {
+        step: 0,
+        source: ArtifactSource.OMNIGENT,
+        artifact: {
+          case: "pullRequest",
+          value: {
+            url: `https://github.com/${REPO}/pull/41`,
+            repo: REPO,
+            number: 41,
+            title: "feat(factory): the control room",
+            head: "factory/control-room",
+            base: "main",
+            state: "open",
+            checks: "passing",
+            reviewDecision: "approved",
+          },
+        },
+      },
+    ],
+  });
   fake.putRun(stalledRun);
   fake.putRun(escalatedRun);
+  fake.putRun(mergingRun);
 
   const at = (offset: number) => ({ createdAt: secs(offset) });
   const ask = (
@@ -2379,6 +2439,14 @@ export function seedInbox(fake: FakeFactory, root: string): InboxSeed {
     summary: "Review didn't converge after 3 rounds",
     ...at(-100),
   }).ref;
+  const merge = fake.putAttention({
+    ref: "mem:att-merge",
+    kind: AttentionKind.MERGE,
+    node: ui,
+    run: mergingRun.ref,
+    summary: `ready to merge: https://github.com/${REPO}/pull/41`,
+    ...at(-90),
+  }).ref;
   const intervention = fake.putAttention({
     ref: "mem:att-intervention",
     kind: AttentionKind.INTERVENTION,
@@ -2489,6 +2557,7 @@ export function seedInbox(fake: FakeFactory, root: string): InboxSeed {
     proposal,
     stalled,
     escalation,
+    merge,
     intervention,
     proposalAdded,
     proposalWaiting,
@@ -2496,7 +2565,12 @@ export function seedInbox(fake: FakeFactory, root: string): InboxSeed {
     answeredElsewhere,
     askExpired,
     amendmentHeld,
-    runs: { paused: demo.ref, stalled: stalledRun.ref, escalated: escalatedRun.ref },
+    runs: {
+      paused: demo.ref,
+      stalled: stalledRun.ref,
+      escalated: escalatedRun.ref,
+      merging: mergingRun.ref,
+    },
     added: { approved: ui, waiting: schemaTask },
   };
 }
