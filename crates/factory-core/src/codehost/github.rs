@@ -14,7 +14,6 @@ use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use ring::signature::{RSA_PKCS1_SHA256, RsaKeyPair};
 use serde_json::{Value, json};
-use tokio::time::Instant;
 
 use super::{CodeHost, PrStatus};
 use crate::{Error, Result};
@@ -97,7 +96,16 @@ struct Installation {
     id: u64,
     token: String,
     expires_at: chrono::DateTime<chrono::Utc>,
-    renew_at: Instant,
+}
+
+impl Installation {
+    /// Whether it's still handed out: [`GitHubApp::MARGIN`] before it
+    /// expires, by the wall clock. A monotonic deadline would stop while a
+    /// laptop sleeps (macOS) and hand out an expired token after (#449).
+    fn current(&self) -> bool {
+        let margin = chrono::Duration::from_std(GitHubApp::MARGIN).unwrap_or_default();
+        chrono::Utc::now() < self.expires_at - margin
+    }
 }
 
 /// An installation token, as [`GitHubApp::mint_for_owner`] mints it.
@@ -186,7 +194,7 @@ impl GitHubApp {
         let cached = tokens.get(&owner.to_lowercase()).cloned();
         if let Some(t) = &cached
             && !fresh
-            && Instant::now() < t.renew_at
+            && t.current()
         {
             return Ok(t.token.clone());
         }
@@ -309,14 +317,10 @@ impl GitHubApp {
             .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
             .map(|at| at.with_timezone(&chrono::Utc))
             .unwrap_or_else(chrono::Utc::now);
-        let left = (expires_at - chrono::Utc::now())
-            .to_std()
-            .unwrap_or_default();
         Ok(Installation {
             id,
             token: token.to_owned(),
             expires_at,
-            renew_at: Instant::now() + left.saturating_sub(Self::MARGIN),
         })
     }
 

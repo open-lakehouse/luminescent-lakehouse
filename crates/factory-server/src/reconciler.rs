@@ -267,7 +267,8 @@ pub struct Reconciler {
 }
 
 /// When the reconciler's loop last finished a pass (done, failed or timed
-/// out), for [`Watchdog`].
+/// out), for [`Watchdog`]. It's on the monotonic clock on purpose: that clock
+/// stops while a laptop sleeps, so waking isn't taken for a stalled loop.
 #[derive(Debug)]
 pub struct Heartbeat {
     last: std::sync::Mutex<tokio::time::Instant>,

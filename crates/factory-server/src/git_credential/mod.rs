@@ -53,13 +53,25 @@ pub trait Sink: Send + Sync {
 /// [`spawn`](Self::spawn) runs the rounds: the next one
 /// [`margin`](Self::with_margin) before the written token expires, and after a
 /// failure, again after a backoff that doubles up to a minute.
+///
+/// When a round is due is decided by the wall clock, checked every
+/// [`slice`](Self::with_slice), not by one long sleep. Tokio's timer runs on
+/// the monotonic clock, which stops while a laptop sleeps (macOS), so a single
+/// sleep until the next round would wake as late as the laptop slept, past
+/// the written token's expiry (#449). Checked every minute, a round that
+/// came due during a sleep runs within a minute of waking.
 pub struct GitCredentialRefresher {
     app: Arc<GitHubApp>,
     owner: Option<String>,
     sinks: Vec<Box<dyn Sink>>,
     margin: Duration,
     backoff: (Duration, Duration),
+    slice: Duration,
+    clock: Clock,
 }
+
+/// The wall clock; a test sets its own.
+pub type Clock = Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>;
 
 impl std::fmt::Debug for GitCredentialRefresher {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -75,6 +87,8 @@ impl GitCredentialRefresher {
     pub const MARGIN: Duration = Duration::from_secs(10 * 60);
     /// The first retry's wait after a failed round, and the longest.
     pub const BACKOFF: (Duration, Duration) = (Duration::from_secs(5), Duration::from_secs(60));
+    /// How often the wall clock is checked for the next round.
+    pub const SLICE: Duration = Duration::from_secs(60);
 
     /// Tokens of the App's installation on `owner` (the only one when
     /// `None`), for the sinks [`with_sink`](Self::with_sink) adds.
@@ -85,6 +99,8 @@ impl GitCredentialRefresher {
             sinks: Vec::new(),
             margin: Self::MARGIN,
             backoff: Self::BACKOFF,
+            slice: Self::SLICE,
+            clock: Arc::new(Utc::now),
         }
     }
 
@@ -106,6 +122,20 @@ impl GitCredentialRefresher {
     #[must_use]
     pub fn with_backoff(mut self, first: Duration, max: Duration) -> Self {
         self.backoff = (first, max.max(first));
+        self
+    }
+
+    /// Check the wall clock for the next round every `slice`.
+    #[must_use]
+    pub fn with_slice(mut self, slice: Duration) -> Self {
+        self.slice = slice;
+        self
+    }
+
+    /// Read the time from `clock` instead of the system's.
+    #[must_use]
+    pub fn with_clock(mut self, clock: Clock) -> Self {
+        self.clock = clock;
         self
     }
 
@@ -160,21 +190,18 @@ impl GitCredentialRefresher {
             let sinks = self.sink_names();
             let mut written: Option<DateTime<Utc>> = None;
             let mut wait = self.backoff.0;
+            let span = |d: Duration| chrono::Duration::from_std(d).unwrap_or_default();
             loop {
-                let next = match self.refresh().await {
+                let due = match self.refresh().await {
                     Ok(expires_at) => {
                         tracing::info!(%expires_at, ?sinks, "wrote the GitHub App's token");
                         written = Some(expires_at);
                         wait = self.backoff.0;
-                        let due = expires_at
-                            - chrono::Duration::from_std(self.margin).unwrap_or_default();
-                        (due - Utc::now()).to_std().unwrap_or_default()
+                        expires_at - span(self.margin)
                     }
                     Err(error) => {
-                        let short = written.is_none_or(|at| {
-                            at - Utc::now()
-                                < chrono::Duration::from_std(GitHubApp::MARGIN).unwrap_or_default()
-                        });
+                        let now = (self.clock)();
+                        let short = written.is_none_or(|at| at - now < span(GitHubApp::MARGIN));
                         if short {
                             tracing::error!(%error, ?sinks, expires_at = ?written, retry = ?wait, "refreshing the GitHub App's token: sessions may lose GitHub");
                         } else {
@@ -182,12 +209,26 @@ impl GitCredentialRefresher {
                         }
                         let this = wait;
                         wait = (wait * 2).min(self.backoff.1);
-                        this
+                        now + span(this)
                     }
                 };
-                tokio::time::sleep(next).await;
+                self.until(due).await;
             }
         })
+    }
+
+    /// Wait until the wall clock reaches `due`, in slices: see the
+    /// [type's docs](Self).
+    async fn until(&self, due: DateTime<Utc>) {
+        loop {
+            let Ok(left) = (due - (self.clock)()).to_std() else {
+                return;
+            };
+            if left.is_zero() {
+                return;
+            }
+            tokio::time::sleep(left.min(self.slice)).await;
+        }
     }
 }
 
