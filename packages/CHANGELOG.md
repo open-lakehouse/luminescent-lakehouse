@@ -10,6 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.9](https://github.com/open-lakehouse/luminescent-lakehouse/compare/factory-v0.0.8...factory-v0.0.9) - 2026-12-22
+
+### Added
+
+- *(factory-ui)* the merge card leads to the PR and clears itself ([#457](https://github.com/open-lakehouse/luminescent-lakehouse/pull/457))
+- *(factory)* RefreshPullRequests re-reads a run's PRs from the code host ([#456](https://github.com/open-lakehouse/luminescent-lakehouse/pull/456))
+
 ## [0.0.8](https://github.com/open-lakehouse/luminescent-lakehouse/compare/factory-v0.0.7...factory-v0.0.8) - 2026-12-21
 
 ### Added
