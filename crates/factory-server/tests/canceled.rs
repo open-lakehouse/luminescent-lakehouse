@@ -103,6 +103,12 @@ async fn a_canceled_task_is_dropped_and_its_worktree_asked_about() {
         "{}",
         items[0].summary
     );
+    // No workspace API: it says it couldn't tell, not that there are changes.
+    assert!(
+        items[0].summary.contains("couldn't tell") && !items[0].summary.contains("has changes"),
+        "{}",
+        items[0].summary
+    );
 
     f.resolve_attention(&items[0].r#ref, "accept", "", &who())
         .await
@@ -494,4 +500,88 @@ async fn a_pending_cleanup_stops_waiting_once_its_host_is_gone() {
     assert_eq!(items.len(), 1, "{items:?}");
     assert!(items[0].resolved && items[0].comment.contains("is gone"));
     assert!(branch_deletes(&w).is_empty());
+}
+
+/// A task canceled with no PR, its implementer's branch never pushed: the
+/// host can't compare against `origin/<branch>`, and its worktree reads as
+/// `against_base` against the branch it was cut from (`origin/<base>`).
+async fn canceled_without_a_pr(
+    w: &World,
+    against_base: factory_core::driver::WorktreeState,
+) -> (String, String, Reconciler, String) {
+    let f = &w.factory;
+    let (root, tasks, r) = started(w, &["Build it"], false).await;
+    let run = run_of(f, &root, &tasks[0]).await;
+    let spec = session_of(&run, 0).spec.as_option().cloned().unwrap();
+    assert!(!spec.base_branch.is_empty(), "the session records its base");
+    assert_ne!(spec.base_branch, spec.branch);
+    let base = format!("origin/{}", spec.base_branch);
+    w.driver
+        .worktree_against("sess-1", &format!("origin/{}", spec.branch), None);
+    w.driver
+        .worktree_against("sess-1", &base, Some(against_base));
+    cancel(f, &root, &tasks[0]).await;
+    r.pass().await.unwrap();
+    assert_eq!(plan_phase(f, &root).await, wg::PlanPhase::PLAN_PHASE_DONE);
+    (root, tasks[0].clone(), r, base)
+}
+
+/// #450: a canceled run with no PR whose change was already on its base
+/// (its worktree clean, HEAD in `origin/<base>`) loses nothing when its
+/// worktree goes: it's deleted with its branch, and nobody is asked.
+#[tokio::test]
+async fn a_no_pr_canceled_run_at_its_base_goes_unasked() {
+    let w = World::new().await;
+    let f = &w.factory;
+    let at_base = factory_core::driver::WorktreeState {
+        head: "def456".into(),
+        changed: 0,
+        unpushed: 0,
+    };
+    let (root, task, r, base) = canceled_without_a_pr(&w, at_base).await;
+    let run = run_of(f, &root, &task).await;
+    assert_eq!(
+        session_of(&run, 0).cleanup.as_known(),
+        Some(wg::SessionCleanup::SESSION_CLEANUP_DELETED)
+    );
+    assert_eq!(branch_deletes(&w), ["sess-1"]);
+    let worktree = w.driver.worktree("sess-1").unwrap();
+    assert!(!worktree.present && !worktree.branch_present);
+    assert!(w.driver.calls().contains(&Call::WorktreeState {
+        session: "sess-1".into(),
+        base,
+    }));
+    r.pass().await.unwrap();
+    r.pass().await.unwrap();
+    assert!(attention(f, &root, CLEANUP).await.is_empty());
+}
+
+/// The same run with a commit of its own past its base keeps the
+/// worktree, and the plan's end asks, saying it has changes.
+#[tokio::test]
+async fn a_no_pr_canceled_run_with_a_local_commit_still_asks() {
+    let w = World::new().await;
+    let f = &w.factory;
+    let ahead = factory_core::driver::WorktreeState {
+        head: "abc123".into(),
+        changed: 0,
+        unpushed: 1,
+    };
+    let (root, task, r, _) = canceled_without_a_pr(&w, ahead).await;
+    let run = run_of(f, &root, &task).await;
+    assert_eq!(
+        session_of(&run, 0).cleanup.as_known(),
+        Some(wg::SessionCleanup::SESSION_CLEANUP_KEPT)
+    );
+    assert!(branch_deletes(&w).is_empty());
+    r.pass().await.unwrap();
+    r.pass().await.unwrap();
+    let items = attention(f, &root, CLEANUP).await;
+    assert_eq!(items.len(), 1, "{items:?}");
+    let summary = &items[0].summary;
+    assert!(
+        summary.contains("has changes") && !summary.contains("couldn't tell"),
+        "{summary}"
+    );
+    assert!(w.driver.worktree("sess-1").unwrap().branch_present);
 }

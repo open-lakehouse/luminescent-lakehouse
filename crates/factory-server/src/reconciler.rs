@@ -264,6 +264,20 @@ pub struct Reconciler {
     unknown_prs: Mutex<HashSet<String>>,
     /// When [`spawn`](Self::spawn)'s loop last finished a pass.
     heartbeat: Arc<Heartbeat>,
+    /// The hosts whose server was found without the workspace API's extra:
+    /// warned about once.
+    no_workspace_api: std::sync::Mutex<HashSet<String>>,
+}
+
+/// What a kept worktree's host said of it ([`Reconciler::worktree_verdict`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    /// Nothing uncommitted, and HEAD on the remote: removing it loses nothing.
+    Clean,
+    /// Uncommitted changes, or commits none of the bases has.
+    Changes,
+    /// The host couldn't be asked, or couldn't compare.
+    Unknown,
 }
 
 /// When the reconciler's loop last finished a pass (done, failed or timed
@@ -409,6 +423,7 @@ impl Reconciler {
             cleanup: Mutex::new(HashSet::new()),
             unknown_prs: Mutex::new(HashSet::new()),
             heartbeat: Arc::new(Heartbeat::new()),
+            no_workspace_api: std::sync::Mutex::new(HashSet::new()),
         }
     }
 
@@ -702,7 +717,7 @@ impl Reconciler {
             let before = run.clone();
             let mut run = run;
             let heads = pr_heads(&run);
-            let (mut kept, mut gone) = (Vec::new(), Vec::new());
+            let (mut changes, mut unknown, mut gone) = (Vec::new(), Vec::new(), Vec::new());
             // A deletion waiting on its host: the item stays as it is.
             let mut pending = false;
             let mut changed = false;
@@ -730,14 +745,17 @@ impl Reconciler {
                         gone.push(describe(&s));
                     }
                     // Checked once, before asking: an asked person decides.
-                    HostSeen::Online
-                        if open.is_none()
-                            && self.clean_on_remote(&s, &heads).await
-                            && self.delete_session(&mut s).await =>
-                    {
-                        s.cleanup = wg::SessionCleanup::SESSION_CLEANUP_DELETED.into();
+                    HostSeen::Online if open.is_none() => {
+                        match self.worktree_verdict(&s, &heads).await {
+                            Verdict::Clean if self.delete_session(&mut s).await => {
+                                s.cleanup = wg::SessionCleanup::SESSION_CLEANUP_DELETED.into();
+                            }
+                            Verdict::Changes => changes.push(describe(&s)),
+                            Verdict::Clean | Verdict::Unknown => unknown.push(describe(&s)),
+                        }
                     }
-                    HostSeen::Online | HostSeen::Away => kept.push(describe(&s)),
+                    // Asked already (the item's text is set), or offline.
+                    HostSeen::Online | HostSeen::Away => unknown.push(describe(&s)),
                 }
                 if s != was {
                     step.payload = payload::pack(&s).into();
@@ -747,7 +765,8 @@ impl Reconciler {
             if changed {
                 self.write_back(root, &before, run.clone()).await?;
             }
-            match (kept.is_empty(), open) {
+            let kept = changes.is_empty() && unknown.is_empty();
+            match (kept, open) {
                 (true, Some(_)) if pending => {}
                 (true, Some(item)) => {
                     let comment = if gone.is_empty() {
@@ -762,13 +781,7 @@ impl Reconciler {
                     self.resolve_item(root, item, comment).await?;
                 }
                 (false, None) => {
-                    let summary = format!(
-                        "the plan has ended, and the worktree of {} is kept: it has uncommitted \
-                         changes or commits that aren't on the remote, or the factory couldn't \
-                         tell. Accept to delete the worktree and its branch, or dismiss to keep \
-                         them",
-                        kept.join(", ")
-                    );
+                    let summary = cleanup_summary(&changes, &unknown);
                     self.raise_once(
                         root,
                         &run,
@@ -2876,37 +2889,61 @@ impl Reconciler {
     }
 
     /// Whether `s`'s worktree holds nothing the remote lacks (#437): its tree
-    /// clean, and HEAD in one of `heads` (the run's PRs' head commits) or in
-    /// `origin/<branch>`. Omnigent deletes a branch with `git branch -D`, so
-    /// anything it can't tell (no workspace API, a base the host lacks, its
-    /// host away) is a no.
-    async fn clean_on_remote(&self, s: &wg::OmnigentSession, heads: &[String]) -> bool {
+    /// clean, and HEAD in one of `heads` (the run's PRs' head commits), in
+    /// `origin/<branch>`, or in `origin/<base_branch>`, the branch it was cut
+    /// from (a change already on it, #450). Omnigent deletes a branch with
+    /// `git branch -D`, so only [`Verdict::Clean`] deletes: anything it
+    /// can't tell (no workspace API, no base the host has) is
+    /// [`Verdict::Unknown`].
+    async fn worktree_verdict(&self, s: &wg::OmnigentSession, heads: &[String]) -> Verdict {
         let Some(spec) = s.spec.as_option() else {
-            return false;
+            return Verdict::Unknown;
         };
-        let bases = heads
-            .iter()
-            .cloned()
-            .chain(std::iter::once(format!("origin/{}", spec.branch)));
+        let mut bases: Vec<String> = heads.to_vec();
+        bases.push(format!("origin/{}", spec.branch));
+        if !spec.base_branch.is_empty() && spec.base_branch != spec.branch {
+            bases.push(format!("origin/{}", spec.base_branch));
+        }
+        let mut compared = false;
         for base in bases {
             match self.driver.worktree_state(&s.session_id, &base).await {
                 Ok(Some(state)) if state.clean_on_base() => {
                     tracing::info!(session = %s.session_id, base, head = %state.head, "the worktree is clean and on the remote: deleting it");
-                    return true;
+                    return Verdict::Clean;
                 }
                 // Uncommitted changes: no base has them.
                 Ok(Some(state)) if state.changed > 0 => {
                     tracing::info!(session = %s.session_id, changed = state.changed, "the worktree has uncommitted changes: keeping it");
-                    return false;
+                    return Verdict::Changes;
                 }
-                Ok(_) => {}
+                Ok(Some(_)) => compared = true,
+                Ok(None) => {}
+                Err(Error::FailedPrecondition(why)) => {
+                    let host = host_of(s).to_owned();
+                    let first = self
+                        .no_workspace_api
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(host.clone());
+                    if first {
+                        tracing::warn!(session = %s.session_id, host, "reading the worktree: {why}");
+                    } else {
+                        tracing::debug!(session = %s.session_id, host, "reading the worktree: {why}");
+                    }
+                    return Verdict::Unknown;
+                }
                 Err(e) => {
                     tracing::debug!(session = %s.session_id, "reading the worktree: {e}");
-                    return false;
+                    return Verdict::Unknown;
                 }
             }
         }
-        false
+        if compared {
+            tracing::info!(session = %s.session_id, "the worktree has commits that aren't on the remote: keeping it");
+            Verdict::Changes
+        } else {
+            Verdict::Unknown
+        }
     }
 
     /// Write `run` back after this pass's slow work, on top of the run as
@@ -3009,7 +3046,7 @@ impl Reconciler {
             }
             let before = s.clone();
             // A worktree with nothing the remote lacks goes, open PR or not.
-            if how == Cleanup::Keep && self.clean_on_remote(&s, &heads).await {
+            if how == Cleanup::Keep && self.worktree_verdict(&s, &heads).await == Verdict::Clean {
                 how = Cleanup::Delete;
             }
             let cleaned = match how {
@@ -4325,6 +4362,31 @@ fn host_of(s: &wg::OmnigentSession) -> &str {
 }
 
 /// `s`'s worktree, as a person reads it.
+/// A `cleanup` item's summary: the kept worktrees that have changes, and
+/// those the factory couldn't read.
+fn cleanup_summary(changes: &[String], unknown: &[String]) -> String {
+    let mut why = Vec::new();
+    if !changes.is_empty() {
+        why.push(format!(
+            "{} has changes (uncommitted, or commits that aren't on its PRs, its branch or the \
+             branch it was cut from)",
+            changes.join(", ")
+        ));
+    }
+    if !unknown.is_empty() {
+        why.push(format!(
+            "the factory couldn't tell whether {} has any, as its host is offline or Omnigent's \
+             workspace API can't read it",
+            unknown.join(", ")
+        ));
+    }
+    format!(
+        "the plan has ended, and a worktree is kept: {}. Accept to delete the worktree and its \
+         branch, or dismiss to keep them",
+        why.join("; ")
+    )
+}
+
 fn describe(s: &wg::OmnigentSession) -> String {
     let branch = s.spec.as_option().map_or("", |x| x.branch.as_str());
     format!("`{branch}` on host `{}`", host_of(s))
