@@ -309,3 +309,37 @@ async fn accepting_an_approval_item_needs_approve() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn refreshing_a_runs_prs_is_run_control() {
+    let served = serve(AuthzMode::Enforce).await;
+    let reader = served.client(
+        &served
+            .tokens
+            .mint(Grant::new("reader", ToolPolicy::all()).actions(ActionSet::of([Action::Read]))),
+    );
+    let err = reader
+        .refresh_pull_requests(v1::RefreshPullRequestsRequest {
+            run: "mem:run-1".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::PermissionDenied);
+
+    // An operator gets past the check: the run is unknown.
+    let operator = served.client(
+        &served.tokens.mint(
+            Grant::new("operator@example.com", ToolPolicy::all())
+                .actions(ActionSet::of([Action::Read, Action::Operate])),
+        ),
+    );
+    let err = operator
+        .refresh_pull_requests(v1::RefreshPullRequestsRequest {
+            run: "mem:run-1".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::NotFound, "{err:?}");
+}

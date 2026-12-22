@@ -833,24 +833,8 @@ impl Reconciler {
         if !kept {
             return false;
         }
-        let open: Vec<String> = executor::pull_requests(run)
-            .iter()
-            .filter(|p| p.state != "merged" && p.state != "closed" && host.handles(&p.url))
-            .map(|p| p.url.clone())
-            .collect();
-        let before = run.artifacts.clone();
-        for url in open {
-            match host.pull_request(&url).await {
-                Ok(status) => artifact::merge_prs(
-                    run,
-                    &[artifact::from_status(&status)],
-                    wg::ArtifactSource::ARTIFACT_SOURCE_CODE_HOST,
-                    0,
-                ),
-                Err(e) => tracing::warn!(url, "code host: {e}"),
-            }
-        }
-        run.artifacts != before
+        let read = runs::read_prs(host.as_ref(), run).await;
+        runs::apply_prs(run, &read.found)
     }
 
     /// Keep the error driving a run failed with on the run
@@ -1352,29 +1336,15 @@ impl Reconciler {
         if let Some(host) = &self.code_host
             && pass.is_multiple_of(self.config.poll_every.max(1))
         {
-            let open: Vec<String> = executor::pull_requests(run)
-                .iter()
-                .filter(|p| p.state != "merged" && p.state != "closed" && host.handles(&p.url))
-                .map(|p| p.url.clone())
-                .collect();
-            for url in open {
-                match host.pull_request(&url).await {
-                    Ok(status) => {
-                        self.unknown_prs.lock().await.remove(&url);
-                        artifact::merge_prs(
-                            run,
-                            &[artifact::from_status(&status)],
-                            wg::ArtifactSource::ARTIFACT_SOURCE_CODE_HOST,
-                            0,
-                        );
-                    }
-                    Err(Error::NotFound(e)) => {
-                        tracing::warn!(url, "code host: {e}");
-                        self.unknown_prs.lock().await.insert(url);
-                    }
-                    Err(e) => tracing::warn!(url, "code host: {e}"),
+            let read = runs::read_prs(host.as_ref(), run).await;
+            {
+                let mut unknown = self.unknown_prs.lock().await;
+                for url in &read.answered {
+                    unknown.remove(url);
                 }
+                unknown.extend(read.missing);
             }
+            runs::apply_prs(run, &read.found);
         }
         // A review waits for the heads the code host will report (#434).
         if let Some(host) = &self.code_host {

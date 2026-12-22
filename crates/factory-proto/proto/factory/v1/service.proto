@@ -105,6 +105,12 @@ service FactoryService {
   // A PR, a PR group or a release, reported by an executor through the
   // work-graph MCP.
   rpc ReportArtifact(ReportArtifactRequest) returns (ReportArtifactResponse);
+  // Re-read a run's open PRs from the code host now, as the reconciler's
+  // poll does every few passes. What it finds lands on the run, and the
+  // reconciler pass that write wakes acts on it: a merge completes the run
+  // and resolves its `merge` item (`merged`). Refused when the server has
+  // no code host.
+  rpc RefreshPullRequests(RefreshPullRequestsRequest) returns (RefreshPullRequestsResponse);
 
   // The operator's inbox.
   rpc ListAttention(ListAttentionRequest) returns (ListAttentionResponse);
@@ -595,6 +601,17 @@ message ReportArtifactRequest {
 
 message ReportArtifactResponse {
   factory.workgraph.v1.Run run = 1;
+}
+
+message RefreshPullRequestsRequest {
+  string run = 1;
+}
+
+message RefreshPullRequestsResponse {
+  // The run as stored after the re-read.
+  factory.workgraph.v1.Run run = 1;
+  // Whether the code host said anything the run didn't have.
+  bool changed = 2;
 }
 
 message ListAttentionRequest {

@@ -284,6 +284,16 @@ from one waiting on them (#433). Now:
   run's `merge` and `review_escalation` items (`merged`, with nobody named:
   `Action::ResolveAttention`, which an extension's task hook can emit for
   the items it raises too) and completes the run.
+- **The merge shows when someone asks.** The reconciler polls a run's open
+  PRs on the code host every `poll_every` passes, so a merge used to show 77
+  to 98 s later (R3, #451). `RefreshPullRequests(run)` re-reads them now,
+  through the same read as the poll (`runs::read_prs`), and writes what it
+  finds on the run as stored. That write wakes the reconciler, whose pass
+  completes the run and resolves its `merge` item (`merged`) as above,
+  within a second when the reconciler runs in the server, or at its next
+  change (`--watch`) or tick in another process. It's run control
+  (`operate`), and refused (`FAILED_PRECONDITION`) on a server with no code
+  host: one started without `--omnigent-url`, or with `--github off`.
 - **A review escalation can be taken over.** After K rounds without a pass the
   run is `escalated` and its `review_escalation` item offers retry, cancel,
   or `take_over`: a person takes the PRs over. The reconciler stops the
