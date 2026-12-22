@@ -190,7 +190,7 @@ needs one action:
 | `draft` | `create_plan`, `add_item`, `update_item`, `add_edge`, `annotate`, `propose`; factory.v1's node, edge and phase writes, `Annotate`, `CreatePlan`, `StartPlanning` |
 | `submit` | `submit` |
 | `approve` | `approve_revision`, `return_plan`; `ApproveRevision`, and accepting or declining an `approval` item |
-| `operate` | `report_change`; run control (`StartExecution`, `StartRun`, `CancelRun`, `PauseRun`, `ResumeRun`, `RetryRun`, `ReportArtifact`) and resolving any other inbox item |
+| `operate` | `report_change`; run control (`StartExecution`, `StartRun`, `CancelRun`, `PauseRun`, `ResumeRun`, `RetryRun`, `ReportArtifact`, `RefreshPullRequests`) and resolving any other inbox item |
 | `administer` | nothing yet (abandoning a plan) |
 
 `FACTORY_ROLE_ACTIONS` gives each role its actions, `NAME=ACTIONS` with

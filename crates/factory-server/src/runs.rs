@@ -1,12 +1,13 @@
 //! Run records the RPCs and the reconciler share: an execution's record,
-//! new runs and their next attempts, and the places runs hold in capped
-//! environments.
+//! new runs and their next attempts, the places runs hold in capped
+//! environments, and a run's PRs as the code host reports them.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use buffa_types::google::protobuf::Timestamp;
+use factory_core::codehost::CodeHost;
 use factory_core::executor::{self, stage};
-use factory_core::{Error, Factory, Provenance, Result};
+use factory_core::{Error, Factory, Provenance, Result, artifact};
 use factory_proto::workgraph::v1 as wg;
 
 /// The event kind of an assessed amendment.
@@ -14,6 +15,52 @@ pub const AMENDMENT: &str = "amendment";
 
 /// An execution's record lives with the plan's lifecycle in factory-core.
 pub use factory_core::lifecycle::{EXECUTE, Execution, execution, start_execution};
+
+/// A run's open PRs, as the code host reported them ([`read_prs`]).
+#[derive(Debug, Default)]
+pub struct PrRead {
+    /// The PRs it reported, in the run's vocabulary.
+    pub found: Vec<wg::PullRequest>,
+    /// The URLs it answered for, as asked.
+    pub answered: Vec<String>,
+    /// The PRs it said it doesn't have.
+    pub missing: Vec<String>,
+}
+
+/// Ask `host` about each of `run`'s PRs that isn't merged or closed and
+/// that it handles: the reconciler's poll and `RefreshPullRequests` alike.
+/// A PR the host fails on is logged and left out. [`apply_prs`] folds what
+/// it found into a run.
+pub async fn read_prs(host: &dyn CodeHost, run: &wg::Run) -> PrRead {
+    let open: Vec<String> = executor::pull_requests(run)
+        .iter()
+        .filter(|p| p.state != "merged" && p.state != "closed" && host.handles(&p.url))
+        .map(|p| p.url.clone())
+        .collect();
+    let mut read = PrRead::default();
+    for url in open {
+        match host.pull_request(&url).await {
+            Ok(status) => {
+                read.found.push(artifact::from_status(&status));
+                read.answered.push(url);
+            }
+            Err(Error::NotFound(e)) => {
+                tracing::warn!(url, "code host: {e}");
+                read.missing.push(url);
+            }
+            Err(e) => tracing::warn!(url, "code host: {e}"),
+        }
+    }
+    read
+}
+
+/// Fold the PRs the code host reported ([`read_prs`]) into `run`. Returns
+/// whether its artifacts changed.
+pub fn apply_prs(run: &mut wg::Run, found: &[wg::PullRequest]) -> bool {
+    let before = run.artifacts.clone();
+    artifact::merge_prs(run, found, wg::ArtifactSource::ARTIFACT_SOURCE_CODE_HOST, 0);
+    run.artifacts != before
+}
 
 pub fn is_live(run: &wg::Run) -> bool {
     matches!(

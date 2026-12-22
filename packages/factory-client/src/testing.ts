@@ -226,9 +226,9 @@ export interface ResolutionCall {
 }
 
 /** A run-control request (PauseRun, ResumeRun, CancelRun, RetryRun,
- * StartRun), as the fake received it. */
+ * StartRun, RefreshPullRequests), as the fake received it. */
 export interface RunCall {
-  method: "pauseRun" | "resumeRun" | "cancelRun" | "retryRun" | "startRun";
+  method: "pauseRun" | "resumeRun" | "cancelRun" | "retryRun" | "startRun" | "refreshPullRequests";
   /** The run's ref; for StartRun, the node's. */
   run: string;
   reason?: string;
@@ -346,6 +346,12 @@ export class FakeFactory {
   readonly resolutions: ResolutionCall[] = [];
   /** Every run-control call, in order. */
   readonly runCalls: RunCall[] = [];
+  /** The code host's side of PRs, by URL: what a person did on GitHub
+   * (`mergeOnHost`) that the runs show only after `RefreshPullRequests`. */
+  readonly codeHost = new Map<
+    string,
+    { state?: string; checks?: string; reviewDecision?: string }
+  >();
   /** Every StartExecution, in order. */
   readonly executions: { root: string; revision: string; choice?: PlacementChoice }[] = [];
   /** A method name (`approveRevision`) to the error its next call fails
@@ -1226,6 +1232,77 @@ export class FakeFactory {
     return this.queueRun(g, run.node, run.attempt + 1);
   }
 
+  /** Merge the PR at `url` on the code host. Its run doesn't see it until
+   * `RefreshPullRequests` (or the server's next poll, which the fake has
+   * none of). */
+  mergeOnHost(url: string) {
+    this.codeHost.set(url, { ...this.codeHost.get(url), state: "merged" });
+  }
+
+  /** RefreshPullRequests: the code host's side of the run's open PRs
+   * (`codeHost`) lands on the run. Once every PR of a run waiting on its
+   * merge is merged, the run completes and its `merge` and
+   * `review_escalation` items resolve `merged`, as the reconciler's pass
+   * after it does. */
+  refreshPullRequests(ref: string): { run: Run; changed: boolean } {
+    this.runCalls.push({ method: "refreshPullRequests", run: ref });
+    const { g, run } = this.findRun(ref);
+    let changed = false;
+    const artifacts = run.artifacts.map((a) => {
+      if (a.artifact.case !== "pullRequest") return a;
+      const pr = a.artifact.value;
+      const host = this.codeHost.get(pr.url);
+      if (!host || pr.state === "merged" || pr.state === "closed") return a;
+      const next = { ...pr, ...host };
+      if (
+        next.state === pr.state &&
+        next.checks === pr.checks &&
+        next.reviewDecision === pr.reviewDecision
+      )
+        return a;
+      changed = true;
+      return {
+        ...a,
+        source: ArtifactSource.CODE_HOST,
+        artifact: { case: "pullRequest", value: next },
+      };
+    }) as Run["artifacts"];
+    if (!changed) return { run, changed };
+    const prs = artifacts.flatMap((a) =>
+      a.artifact.case === "pullRequest" ? [a.artifact.value] : [],
+    );
+    const merged =
+      LIVE.includes(run.state) &&
+      run.stage === "awaiting_merge" &&
+      prs.length > 0 &&
+      prs.every((p) => p.state === "merged");
+    if (merged) {
+      g.attention = g.attention.map((a) =>
+        a.run === ref &&
+        !a.resolved &&
+        (a.kind === AttentionKind.MERGE || a.kind === AttentionKind.REVIEW_ESCALATION)
+          ? create(AttentionSchema, {
+              ...a,
+              resolved: true,
+              resolution: "merged",
+              resolvedBy: "",
+              resolvedAt: this.now(),
+              applied: true,
+            })
+          : a,
+      );
+    }
+    const next = this.storeRun(
+      g,
+      create(RunSchema, {
+        ...run,
+        artifacts,
+        ...(merged ? { state: RunState.COMPLETED, stage: "merged" } : {}),
+      }),
+    );
+    return { run: next, changed };
+  }
+
   startRun(node: string, profile: string, environment: string): Run {
     this.runCalls.push({ method: "startRun", run: node });
     const g = this.graphOf(node);
@@ -1597,6 +1674,7 @@ function routes(fake: FakeFactory) {
     }),
     resumeRun: (req: { run: string }) => ({ run: fake.resumeRun(req.run) }),
     retryRun: (req: { run: string }) => ({ run: fake.retryRun(req.run) }),
+    refreshPullRequests: (req: { run: string }) => fake.refreshPullRequests(req.run),
   };
 }
 

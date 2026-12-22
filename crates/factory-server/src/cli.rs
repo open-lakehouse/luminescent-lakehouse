@@ -486,17 +486,20 @@ fn apps_auth() -> Result<Arc<dyn CallerAuth>, Box<dyn std::error::Error>> {
 }
 
 /// Everything the server serves: factory.v1 (behind `apps` in Apps mode),
-/// `/mcp`, and the control room's static files.
+/// `/mcp`, and the control room's static files. `code_host` is the one the
+/// reconciler polls, for `RefreshPullRequests`.
 pub fn routes(
     factory: Arc<Factory>,
     args: &Args,
     apps: Option<Arc<dyn CallerAuth>>,
+    code_host: Option<Arc<dyn factory_core::codehost::CodeHost>>,
 ) -> Result<axum::Router, Box<dyn std::error::Error>> {
+    let api = crate::FactoryApi::new(factory.clone()).with_code_host(code_host);
     let api = match apps.clone() {
-        Some(auth) => crate::router_with(factory.clone(), args.authz).layer(
+        Some(auth) => crate::api_router(api.with_authz(args.authz)).layer(
             axum::middleware::from_fn_with_state(auth, apps::require_caller),
         ),
-        None => crate::router(factory.clone()),
+        None => crate::api_router(api),
     };
     let mut app = api.merge(mcp(factory, args, apps.clone())?);
     if apps.is_none() {
@@ -660,10 +663,14 @@ pub async fn run(
     let oauth = omnigent_oauth(&args)?;
     let app = github_app(&args)?;
     let refresher = git_credential_refresher(&args, app.as_ref(), oauth.as_ref())?;
+    // The code host the reconciler polls, which `RefreshPullRequests`
+    // re-reads from too. Without a reconciler nothing acts on what it says.
+    let mut host = None;
     match &args.omnigent_url {
         Some(url) => {
             let token = omnigent_token(&args, oauth.as_ref());
-            let reconciler = reconciler(&factory, url, &args, token, app.as_ref())?;
+            host = bounded_code_host(&args, app.as_ref())?;
+            let reconciler = reconciler(&factory, url, &args, token, host.clone())?;
             let watchdog =
                 crate::reconciler::Watchdog::logging(watchdog_after(&args)?, args.watchdog_exit);
             reconciler.spawn_watched(watchdog);
@@ -681,7 +688,7 @@ pub async fn run(
     } else {
         None
     };
-    let app = routes(factory, &args, apps)?;
+    let app = routes(factory, &args, apps, host)?;
 
     let addr = apps::listen_addr(
         args.listen,
@@ -708,7 +715,7 @@ fn reconciler(
     url: &url::Url,
     args: &Args,
     omnigent_token: Option<Arc<dyn TokenSource>>,
-    github_app: Option<&Arc<GitHubApp>>,
+    code_host: Option<Arc<dyn factory_core::codehost::CodeHost>>,
 ) -> Result<Arc<crate::reconciler::Reconciler>, Box<dyn std::error::Error>> {
     let mut driver = factory_core::driver::omnigent::OmnigentAdapter::new(url.clone())
         .with_slice_keys(args.omnigent_slice_keys)
@@ -719,10 +726,6 @@ fn reconciler(
     crate::reconciler::check_registry(factory.registry(), &driver)?;
     let http_timeout = Duration::from_secs(args.http_timeout.max(1));
     let driver = crate::bounded::BoundedDriver::new(Arc::new(driver), http_timeout);
-    let code_host = code_host(args, github_app)?.map(|host| {
-        Arc::new(crate::bounded::BoundedCodeHost::new(host, http_timeout))
-            as Arc<dyn factory_core::codehost::CodeHost>
-    });
     let tick = std::time::Duration::from_secs(args.tick.max(1));
     let config = crate::reconciler::Config {
         tick,
@@ -817,6 +820,18 @@ fn github_app(args: &Args) -> Result<Option<Arc<GitHubApp>>, Box<dyn std::error:
         }
     };
     Ok(Some(Arc::new(GitHubApp::new(id, &key)?)))
+}
+
+/// [`code_host`], each call bounded by `--http-timeout`.
+fn bounded_code_host(
+    args: &Args,
+    app: Option<&Arc<GitHubApp>>,
+) -> Result<Option<Arc<dyn factory_core::codehost::CodeHost>>, Box<dyn std::error::Error>> {
+    let http_timeout = Duration::from_secs(args.http_timeout.max(1));
+    Ok(code_host(args, app)?.map(|host| {
+        Arc::new(crate::bounded::BoundedCodeHost::new(host, http_timeout))
+            as Arc<dyn factory_core::codehost::CodeHost>
+    }))
 }
 
 /// The code host `--github` names; `app` is [`github_app`]'s.
@@ -1211,7 +1226,7 @@ mod tests {
         let args =
             Args::try_parse_from(std::iter::once("factory-server").chain(flags.iter().copied()))
                 .unwrap();
-        serve(routes(factory, &args, apps).unwrap()).await
+        serve(routes(factory, &args, apps, None).unwrap()).await
     }
 
     /// The status of a factory.v1 `ListGraphs` and of an MCP `initialize`
@@ -1342,7 +1357,9 @@ mod tests {
         let factory = Arc::new(Factory::new(backend, factory_core::Extensions::builtin()));
         let args = Args::try_parse_from(["factory-server", "--apps-proxy", "--mcp-token", "dev=*"])
             .unwrap();
-        let err = routes(factory, &args, Some(auth.clone())).err().unwrap();
+        let err = routes(factory, &args, Some(auth.clone()), None)
+            .err()
+            .unwrap();
         assert!(err.to_string().contains("--mcp-token"), "{err}");
 
         let preflight = |base: String| async move {

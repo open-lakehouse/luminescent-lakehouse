@@ -51,6 +51,7 @@ use connectrpc::{
     ConnectError, RequestContext, Response, ServiceRequest, ServiceResult, ServiceStream,
 };
 use factory_core::authz::{self, Action, ActionSet, AuthzMode};
+use factory_core::codehost::CodeHost;
 use factory_core::lifecycle::NewPlan;
 use factory_core::tool::Caller;
 use factory_core::{Error, Factory, Provenance};
@@ -78,8 +79,13 @@ pub fn router(factory: Arc<Factory>) -> axum::Router {
 /// host's authentication puts there ([`apps::require_caller`] in Apps
 /// mode). A request without one is the local operator's, with every action.
 pub fn router_with(factory: Arc<Factory>, mode: AuthzMode) -> axum::Router {
-    let connect =
-        Arc::new(FactoryApi::new(factory).with_authz(mode)).register(connectrpc::Router::new());
+    api_router(FactoryApi::new(factory).with_authz(mode))
+}
+
+/// The axum router serving `api`, for a host that sets more than the
+/// authorization mode ([`FactoryApi::with_code_host`]).
+pub fn api_router(api: FactoryApi) -> axum::Router {
+    let connect = Arc::new(api).register(connectrpc::Router::new());
     axum::Router::new().route_service(
         &format!("{SERVICE_PATH}/{{*rest}}"),
         connect.into_axum_service(),
@@ -90,6 +96,7 @@ pub fn router_with(factory: Arc<Factory>, mode: AuthzMode) -> axum::Router {
 pub struct FactoryApi {
     factory: Arc<Factory>,
     authz: AuthzMode,
+    code_host: Option<Arc<dyn CodeHost>>,
 }
 
 impl FactoryApi {
@@ -97,7 +104,16 @@ impl FactoryApi {
         Self {
             factory,
             authz: AuthzMode::Off,
+            code_host: None,
         }
+    }
+
+    /// Re-read runs' PRs from `host` on `RefreshPullRequests`: the code host
+    /// the reconciler polls. Without one, that RPC is refused.
+    #[must_use]
+    pub fn with_code_host(mut self, host: Option<Arc<dyn CodeHost>>) -> Self {
+        self.code_host = host;
+        self
     }
 
     /// Check each call's action in `mode` (see [`router_with`]).
@@ -1136,6 +1152,46 @@ impl FactoryService for FactoryApi {
             .map_err(error)?;
         Response::ok(v1::ReportArtifactResponse {
             run: run.into(),
+            ..Default::default()
+        })
+    }
+
+    async fn refresh_pull_requests(
+        &self,
+        ctx: RequestContext,
+        req: ServiceRequest<'_, v1::RefreshPullRequestsRequest>,
+    ) -> R<v1::RefreshPullRequestsResponse> {
+        self.check(&ctx, Action::Operate, None)?;
+        let req = req.to_owned_message();
+        let (root, run) = self
+            .factory
+            .find_run(required("run", &req.run)?)
+            .await
+            .map_err(error)?;
+        let Some(host) = &self.code_host else {
+            return Err(ConnectError::failed_precondition(
+                "this server has no code host to re-read PRs from",
+            ));
+        };
+        // The same read as the reconciler's poll, applied to the run as
+        // stored when it's written: what another writer changed meanwhile
+        // stands. The write wakes the reconciler, which acts on a merge.
+        let read = runs::read_prs(host.as_ref(), &run).await;
+        let mut changed = false;
+        let run = self
+            .factory
+            .update_run(&root, &run.r#ref, &provenance(&ctx), |stored| {
+                changed = runs::apply_prs(stored, &read.found);
+                if changed {
+                    stored.updated_at = buffa_types::google::protobuf::Timestamp::now().into();
+                }
+                Ok(changed)
+            })
+            .await
+            .map_err(error)?;
+        Response::ok(v1::RefreshPullRequestsResponse {
+            run: run.into(),
+            changed,
             ..Default::default()
         })
     }

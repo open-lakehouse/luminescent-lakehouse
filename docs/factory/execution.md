@@ -766,6 +766,7 @@ gone.
 | `PauseRun`, `ResumeRun` | hold a run without touching its sessions, and let it carry on ([operating.md](operating.md#the-paused-state)) |
 | `GetRun` | one run, with its steps and artifacts |
 | `ReportArtifact` | a PR or PR group from the executor (via the work-graph MCP), or a release |
+| `RefreshPullRequests` | re-read a run's open PRs from the code host now, rather than at the next poll ([operating.md](operating.md#waiting-on-a-merge-and-taking-over)) |
 | `ListAttention`, `ResolveAttention` | the inbox |
 
 `GetRun` takes the graph's root as well as the run ref, as `ListRuns` does.

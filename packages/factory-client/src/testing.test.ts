@@ -183,6 +183,30 @@ describe("the fake's inbox, registries and run control", () => {
     expect(conds.some((c) => c.type === "AwaitingGate")).toBe(false);
   });
 
+  test("a refresh brings a merge on the code host to its run, which completes", async () => {
+    const { client, fake, root, seed } = setup();
+    const url = "https://github.com/open-lakehouse/luminescent-lakehouse/pull/41";
+    const before = await client.refreshPullRequests({ run: seed.runs.merging });
+    expect(before.changed).toBe(false);
+
+    fake.mergeOnHost(url);
+    // Not seen until the refresh.
+    const g = () => fake.graphs.get(root);
+    expect(g()?.attention.find((a) => a.ref === seed.merge)?.resolved).toBe(false);
+    const { run, changed } = await client.refreshPullRequests({ run: seed.runs.merging });
+    expect(changed).toBe(true);
+    expect(run?.state).toBe(RunState.COMPLETED);
+    const pr = run?.artifacts[0]?.artifact;
+    expect(pr?.case === "pullRequest" && pr.value.state).toBe("merged");
+    const item = g()?.attention.find((a) => a.ref === seed.merge);
+    expect(item).toMatchObject({ resolved: true, resolution: "merged", resolvedBy: "" });
+    expect(fake.runCalls.map((c) => c.method)).toEqual([
+      "refreshPullRequests",
+      "refreshPullRequests",
+    ]);
+    await expect(client.refreshPullRequests({ run: "mem:nope" })).rejects.toThrow("no run");
+  });
+
   test("pauses, resumes, retries and cancels runs as the server does", async () => {
     const { client, fake, seed } = setup();
     await expect(client.pauseRun({ run: seed.runs.paused })).resolves.toBeDefined();

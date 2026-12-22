@@ -302,6 +302,14 @@ pub type OwnedReportArtifactRequestView = ::buffa::view::OwnedView<
 pub type OwnedReportArtifactResponseView = ::buffa::view::OwnedView<
     crate::proto::factory::v1::__buffa::view::ReportArtifactResponseView<'static>,
 >;
+///Shorthand for `OwnedView<RefreshPullRequestsRequestView<'static>>`.
+pub type OwnedRefreshPullRequestsRequestView = ::buffa::view::OwnedView<
+    crate::proto::factory::v1::__buffa::view::RefreshPullRequestsRequestView<'static>,
+>;
+///Shorthand for `OwnedView<RefreshPullRequestsResponseView<'static>>`.
+pub type OwnedRefreshPullRequestsResponseView = ::buffa::view::OwnedView<
+    crate::proto::factory::v1::__buffa::view::RefreshPullRequestsResponseView<'static>,
+>;
 ///Shorthand for `OwnedView<ListAttentionRequestView<'static>>`.
 pub type OwnedListAttentionRequestView = ::buffa::view::OwnedView<
     crate::proto::factory::v1::__buffa::view::ListAttentionRequestView<'static>,
@@ -1078,6 +1086,26 @@ for ::buffa::view::OwnedView<
         ::connectrpc::__codegen::encode_view_body(self.reborrow(), codec)
     }
 }
+impl ::connectrpc::Encodable<crate::proto::factory::v1::RefreshPullRequestsResponse>
+for crate::proto::factory::v1::__buffa::view::RefreshPullRequestsResponseView<'_> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self, codec)
+    }
+}
+impl ::connectrpc::Encodable<crate::proto::factory::v1::RefreshPullRequestsResponse>
+for ::buffa::view::OwnedView<
+    crate::proto::factory::v1::__buffa::view::RefreshPullRequestsResponseView<'static>,
+> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self.reborrow(), codec)
+    }
+}
 impl ::connectrpc::Encodable<crate::proto::factory::v1::ListAttentionResponse>
 for crate::proto::factory::v1::__buffa::view::ListAttentionResponseView<'_> {
     fn encode(
@@ -1459,6 +1487,15 @@ pub const FACTORY_SERVICE_RESUME_RUN_SPEC: ::connectrpc::Spec = ::connectrpc::Sp
 /// [`RequestContext::spec`](::connectrpc::RequestContext::spec).
 pub const FACTORY_SERVICE_REPORT_ARTIFACT_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
         "/factory.v1.FactoryService/ReportArtifact",
+        ::connectrpc::StreamType::Unary,
+    )
+    .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
+/// Static [`Spec`](::connectrpc::Spec) for the server-side `RefreshPullRequests` RPC.
+///
+/// The dispatcher surfaces this on
+/// [`RequestContext::spec`](::connectrpc::RequestContext::spec).
+pub const FACTORY_SERVICE_REFRESH_PULL_REQUESTS_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
+        "/factory.v1.FactoryService/RefreshPullRequests",
         ::connectrpc::StreamType::Unary,
     )
     .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
@@ -2427,6 +2464,33 @@ pub trait FactoryService: Send + Sync + 'static {
         Output = ::connectrpc::ServiceResult<
             impl ::connectrpc::Encodable<
                 crate::proto::factory::v1::ReportArtifactResponse,
+            > + Send + use<'a, Self>,
+        >,
+    > + Send;
+    /// Re-read a run's open PRs from the code host now, as the reconciler's
+    /// poll does every few passes. What it finds lands on the run, and the
+    /// reconciler pass that write wakes acts on it: a merge completes the run
+    /// and resolves its `merge` item (`merged`). Refused when the server has
+    /// no code host.
+    ///
+    /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
+    ///
+    /// `request` is borrowed from the request body and is valid for the
+    /// duration of the call; message fields are read directly on it
+    /// (zero-copy). The response cannot borrow from `request` — use
+    /// `.to_owned_message()` (or copy the specific fields) for anything
+    /// returned, stored, or moved into `tokio::spawn`.
+    fn refresh_pull_requests<'a>(
+        &'a self,
+        ctx: ::connectrpc::RequestContext,
+        request: ::connectrpc::ServiceRequest<
+            '_,
+            crate::proto::factory::v1::RefreshPullRequestsRequest,
+        >,
+    ) -> impl ::std::future::Future<
+        Output = ::connectrpc::ServiceResult<
+            impl ::connectrpc::Encodable<
+                crate::proto::factory::v1::RefreshPullRequestsResponse,
             > + Send + use<'a, Self>,
         >,
     > + Send;
@@ -3606,6 +3670,35 @@ impl<S: FactoryService> FactoryServiceExt for S {
             .with_spec(FACTORY_SERVICE_REPORT_ARTIFACT_SPEC)
             .route_view(
                 FACTORY_SERVICE_SERVICE_NAME,
+                "RefreshPullRequests",
+                {
+                    let svc = ::std::sync::Arc::clone(&self);
+                    ::connectrpc::view_handler_fn(move |
+                        ctx,
+                        req: ::buffa::view::OwnedView<
+                            crate::proto::factory::v1::__buffa::view::RefreshPullRequestsRequestView<
+                                'static,
+                            >,
+                        >,
+                        format|
+                    {
+                        let svc = ::std::sync::Arc::clone(&svc);
+                        async move {
+                            let sreq = ::connectrpc::ServiceRequest::<
+                                crate::proto::factory::v1::RefreshPullRequestsRequest,
+                            >::from_parts(req.reborrow(), req.bytes());
+                            svc.refresh_pull_requests(ctx, sreq)
+                                .await?
+                                .encode::<
+                                    crate::proto::factory::v1::RefreshPullRequestsResponse,
+                                >(format)
+                        }
+                    })
+                },
+            )
+            .with_spec(FACTORY_SERVICE_REFRESH_PULL_REQUESTS_SPEC)
+            .route_view(
+                FACTORY_SERVICE_SERVICE_NAME,
                 "ListAttention",
                 {
                     let svc = ::std::sync::Arc::clone(&self);
@@ -3933,6 +4026,12 @@ impl<T: FactoryService> ::connectrpc::Dispatcher for FactoryServiceServer<T> {
                 Some(
                     ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
                         .with_spec(FACTORY_SERVICE_REPORT_ARTIFACT_SPEC),
+                )
+            }
+            "RefreshPullRequests" => {
+                Some(
+                    ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
+                        .with_spec(FACTORY_SERVICE_REFRESH_PULL_REQUESTS_SPEC),
                 )
             }
             "ListAttention" => {
@@ -4684,6 +4783,27 @@ impl<T: FactoryService> ::connectrpc::Dispatcher for FactoryServiceServer<T> {
                         .await?
                         .encode::<
                             crate::proto::factory::v1::ReportArtifactResponse,
+                        >(format)
+                })
+            }
+            "RefreshPullRequests" => {
+                let svc = ::std::sync::Arc::clone(&self.inner);
+                Box::pin(async move {
+                    let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
+                        crate::proto::factory::v1::RefreshPullRequestsRequest,
+                    >(request.encoded()?, format)?;
+                    let req: crate::proto::factory::v1::__buffa::view::RefreshPullRequestsRequestView<
+                        '_,
+                    > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
+                        &body,
+                    )?;
+                    let req = ::connectrpc::ServiceRequest::<
+                        crate::proto::factory::v1::RefreshPullRequestsRequest,
+                    >::from_parts(&req, &body);
+                    svc.refresh_pull_requests(ctx, req)
+                        .await?
+                        .encode::<
+                            crate::proto::factory::v1::RefreshPullRequestsResponse,
                         >(format)
                 })
             }
@@ -6479,6 +6599,51 @@ where
                 &self.config,
                 FACTORY_SERVICE_SERVICE_NAME,
                 "ReportArtifact",
+                request,
+                options,
+            )
+            .await
+    }
+    /// Call the RefreshPullRequests RPC. Sends a request to /factory.v1.FactoryService/RefreshPullRequests.
+    pub async fn refresh_pull_requests(
+        &self,
+        request: crate::proto::factory::v1::RefreshPullRequestsRequest,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::factory::v1::__buffa::view::RefreshPullRequestsResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        self.refresh_pull_requests_with_options(
+                request,
+                ::connectrpc::client::CallOptions::default(),
+            )
+            .await
+    }
+    /// Call the RefreshPullRequests RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
+    pub async fn refresh_pull_requests_with_options(
+        &self,
+        request: crate::proto::factory::v1::RefreshPullRequestsRequest,
+        options: ::connectrpc::client::CallOptions,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::proto::factory::v1::__buffa::view::RefreshPullRequestsResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        ::connectrpc::client::call_unary(
+                &self.transport,
+                &self.config,
+                FACTORY_SERVICE_SERVICE_NAME,
+                "RefreshPullRequests",
                 request,
                 options,
             )
