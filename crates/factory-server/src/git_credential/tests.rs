@@ -294,6 +294,35 @@ async fn writes_a_new_token_before_the_current_one_expires() {
     assert_eq!(fake.tokens()[..2], ["ghs_7_1", "ghs_7_2"]);
 }
 
+/// #449: the next round is due by the wall clock. A laptop that slept past
+/// it (the wall clock jumps, the monotonic timer barely moves) writes the
+/// next token within a slice of waking, not as late as it slept.
+#[tokio::test]
+async fn a_round_due_while_the_laptop_slept_runs_on_waking() {
+    let (fake, refresher) = setup(HOUR).await;
+    let slept = Arc::new(AtomicI64::new(0));
+    let clock = {
+        let slept = slept.clone();
+        Arc::new(move || Utc::now() + chrono::Duration::milliseconds(slept.load(Ordering::SeqCst)))
+    };
+    let task = refresher
+        .with_clock(clock)
+        .with_slice(Duration::from_millis(20))
+        .spawn();
+    eventually("the first write", || fake.writes.lock().unwrap().len() == 1).await;
+    // Awake, the next round is an hour less the margin away.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(fake.writes.lock().unwrap().len(), 1);
+    // The laptop slept for an hour.
+    slept.store(HOUR, Ordering::SeqCst);
+    eventually("a write on waking", || {
+        fake.writes.lock().unwrap().len() >= 2
+    })
+    .await;
+    task.abort();
+    assert_eq!(fake.tokens()[..2], ["ghs_7_1", "ghs_7_2"]);
+}
+
 #[tokio::test]
 async fn a_failed_write_is_retried() {
     let (fake, refresher) = setup(HOUR).await;

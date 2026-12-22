@@ -142,7 +142,9 @@ its own Databricks credential:
 - An installation token lasts an hour. So a background task in the factory
   (`--git-credential-refresh`) mints a new one ten minutes before the old one
   expires and updates the credential (`PATCH /api/2.0/git-credentials/{id}`).
-  It creates the credential if it's missing. The task runs outside the
+  It creates the credential if it's missing. When the next one is due goes by
+  the wall clock, checked every minute, not by one sleep until then: tokio's
+  timer stops while a laptop sleeps (#449). The task runs outside the
   reconciler's pass. A failed refresh is retried and logged, as an error once
   the current token is close to expiring. An attention item for it waits for
   attention that isn't tied to a graph, since every attention item belongs to
@@ -166,7 +168,9 @@ its sessions push with the operator's own `gh` and git credentials. Those
 reach every repo the person can push to, and only push asks bound them. So
 the same task also keeps the token in a file (`--git-credential-file`): the
 token and a newline, mode 0600, replaced by a rename ten minutes before it
-expires. The host reads it through a git config and a `gh` config directory
+expires. On a laptop that slept through that, the file is replaced within a
+minute of waking: until then, a token that expired during the sleep is the
+one on disk, and a session's `gh` gets 401 (#449). The host reads it through a git config and a `gh` config directory
 of its own, which an Omnigent session only sees through
 `OMNIGENT_RUNNER_ENV_PASSTHROUGH` and `GH_CONFIG_DIR`
 ([factory-server's README](../../crates/factory-server/README.md#running-as-a-databricks-app)
