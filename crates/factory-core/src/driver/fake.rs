@@ -110,6 +110,9 @@ pub struct FakeWorktree {
     /// What its host tells of it, against any base: unknown (a server
     /// without the workspace API) until [`FakeDriver::worktree_is`] says.
     pub state: Option<WorktreeState>,
+    /// What it tells against a given base instead
+    /// ([`FakeDriver::worktree_against`]).
+    pub against: BTreeMap<String, Option<WorktreeState>>,
 }
 
 /// A session call, with the slice key it carried ([`super::SLICE_KEY_HEADER`]).
@@ -759,6 +762,19 @@ impl FakeDriver {
         });
     }
 
+    /// Against `base`, the session's worktree reads as `state` (`None`: a
+    /// base its host lacks), whatever [`worktree_is`](Self::worktree_is)
+    /// says for the others.
+    pub fn worktree_against(&self, id: &str, base: &str, state: Option<WorktreeState>) {
+        self.with(|s| {
+            s.worktrees
+                .get_mut(id)
+                .expect("no worktree for the session")
+                .against
+                .insert(base.into(), state);
+        });
+    }
+
     /// Omnigent forgets a host: it's no longer listed.
     pub fn forget_host(&self, host: &str) {
         self.with(|s| s.hosts.retain(|h| h.id != host));
@@ -870,6 +886,7 @@ impl FakeDriver {
                         present: true,
                         branch_present: true,
                         state: None,
+                        against: BTreeMap::new(),
                     },
                 );
             }
@@ -1168,7 +1185,10 @@ impl OmnigentDriver for FakeDriver {
                     "omnigent: HTTP 409: the session's host is offline",
                 ));
             }
-            Ok(w.state.clone())
+            Ok(w.against
+                .get(base)
+                .cloned()
+                .unwrap_or_else(|| w.state.clone()))
         })
     }
 

@@ -348,6 +348,18 @@ impl Connection {
 /// The error code hosted Omnigent answers a call keyed for the wrong replica.
 const WRONG_REPLICA: &str = "wrong_replica";
 
+/// A workspace API read, with a 501 (the server without the API's extra)
+/// turned into the error that names it.
+fn missing_extra<T>(r: omnigent_client::Result<T>) -> omnigent_client::Result<Result<T>> {
+    match r {
+        Err(e) if e.status() == Some(501) => Ok(Err(Error::precondition(format!(
+            "{}: {e}",
+            super::WORKSPACE_API_MISSING
+        )))),
+        r => r.map(Ok),
+    }
+}
+
 fn map_err(e: omnigent_client::Error) -> Error {
     if e.is_not_found() {
         Error::NotFound(e.to_string())
@@ -829,14 +841,16 @@ impl OmnigentDriver for OmnigentAdapter {
     /// session's host: the working copy against HEAD, and the commits HEAD
     /// has past `base`. A server without it (404, the
     /// `workspace_api_server_access` feature off) or a comparison the host
-    /// can't make (`base` missing there) tells nothing.
+    /// can't make (`base` missing there) tells nothing. A server installed
+    /// without the API's extra answers 501, an error that names the extra
+    /// ([`WORKSPACE_API_MISSING`](super::WORKSPACE_API_MISSING)).
     async fn worktree_state(&self, session: &str, base: &str) -> Result<Option<WorktreeState>> {
         let changes = match self
-            .on_session(
-                session,
-                |c| async move { c.working_copy_changes(session).await },
-            )
+            .on_session(session, |c| async move {
+                missing_extra(c.working_copy_changes(session).await)
+            })
             .await
+            .and_then(|r| r)
         {
             Ok(changes) => changes,
             Err(Error::NotFound(e)) => {
@@ -851,9 +865,10 @@ impl OmnigentDriver for OmnigentAdapter {
         }
         let commits = match self
             .on_session(session, |c| async move {
-                c.branch_commits(session, base, "HEAD").await
+                missing_extra(c.branch_commits(session, base, "HEAD").await)
             })
             .await
+            .and_then(|r| r)
         {
             Ok(commits) => commits,
             Err(Error::NotFound(_)) => return Ok(None),
@@ -1350,6 +1365,10 @@ mod tests {
                         let detail = json!({"detail": "The workspace API is disabled"});
                         return (StatusCode::NOT_FOUND, Json(detail));
                     }
+                    if id == "noextra" {
+                        let detail = json!({"detail": "Not Implemented"});
+                        return (StatusCode::NOT_IMPLEMENTED, Json(detail));
+                    }
                     let base = json!({"head": "abc123", "base": "def456"});
                     let answer = match method.as_str() {
                         "ListWorkingCopyChanges" => {
@@ -1400,6 +1419,13 @@ mod tests {
         assert!(!ahead.clean_on_base());
         assert_eq!(state("nobase").await, None, "a base the host lacks");
         assert_eq!(state("off").await, None, "no workspace API");
+        // #450: a server without the extra says which one it lacks.
+        match adapter.worktree_state("noextra", "def456").await {
+            Err(Error::FailedPrecondition(why)) => {
+                assert!(why.contains("omnigent[workspace-api]"), "{why}");
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[tokio::test]

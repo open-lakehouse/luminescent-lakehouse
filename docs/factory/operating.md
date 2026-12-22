@@ -198,11 +198,11 @@ Archiving keeps both. So a run's end treats each session by where it worked
 |---|---|
 | on a managed sandbox, or with no branch (it worked in the repo's checkout) | archives it and its sub-agents (`ARCHIVED`) |
 | in its own worktree, every PR of the run merged or closed, or a review's on its scratch branch | deletes its sub-agents, then it with its worktree and branch (`DELETED`) |
-| in its own worktree, a PR still open, or no PR, its tree clean and its HEAD on the remote | deletes it as above: removing it can't lose work (#437) |
+| in its own worktree, a PR still open, or no PR, its tree clean and its HEAD on the remote | deletes it as above: removing it can't lose work (#437). That includes a run with no PR whose HEAD is on the branch it was cut from (its change was already there, #450) |
 | in its own worktree, a PR still open, or no PR, otherwise | archives it and keeps the worktree and branch (`KEPT`): it has uncommitted changes or commits that aren't on the remote, or the factory can't tell |
 | `KEPT`, once a run of the same node completes | deletes it as above: every PR the node had is merged by then, a failed attempt's carried ones too |
 | `KEPT`, once every PR of its run is merged or closed | deletes it as above. The reconciler keeps polling a kept run's open PRs on the code host after the run ended (every `poll_every` passes), so a canceled or failed attempt's branch goes once its PR does |
-| `KEPT` when the plan is done or abandoned | checks the worktree again, and deletes it as above if it's clean and on the remote now. Otherwise it raises one `cleanup` item for the run, naming its branches and hosts. Accepting it deletes them as above (an offline host's wait, the item applied once all are gone); dismissing it keeps them, and it isn't raised again |
+| `KEPT` when the plan is done or abandoned | checks the worktree again, and deletes it as above if it's clean and on the remote now. Otherwise it raises one `cleanup` item for the run, naming its branches and hosts, and saying of each whether it has changes or the factory couldn't tell. Accepting it deletes them as above (an offline host's wait, the item applied once all are gone); dismissing it keeps them, and it isn't raised again |
 | `KEPT` or `PENDING`, its host gone | leaves it (`HOST_GONE`), and resolves the run's open `cleanup` item, with the reason as its comment (#438) |
 
 - The sub-agents go first because Omnigent keeps a worktree that any other
@@ -215,11 +215,21 @@ Archiving keeps both. So a run's end treats each session by where it worked
   on the session's host, with no runner (`OmnigentDriver::worktree_state`):
   `ListWorkingCopyChanges` against HEAD (tracked changes, and untracked files
   Git doesn't ignore), and `ListBranchCommits` from a base to HEAD. The bases
-  are the head commits of the run's PRs, then `origin/<branch>`: HEAD is on
-  the remote when one of them contains it. The server serves the API only
-  with its `workspace_api_server_access` feature on. Without it, or when the
-  host can't compare (it lacks the base, it's offline), the factory can't
-  tell, and keeps the worktree as before.
+  are the head commits of the run's PRs, then `origin/<branch>`, then
+  `origin/<base_branch>`, the branch the worktree was cut from (the task's
+  `base_branch`, else the repo's default, as the session recorded it): HEAD
+  is on the remote when one of them contains it. The last one covers a run
+  with no PR and no pushed branch whose change was already on its base
+  (#450). The server serves the API only with its
+  `workspace_api_server_access` feature on. Without it, or when the host
+  can't compare (it lacks every base, it's offline), the factory can't tell,
+  and keeps the worktree as before. The `cleanup` item tells the two apart:
+  a worktree that has changes (uncommitted, or commits past every base),
+  and one the factory couldn't tell about.
+- A server installed without the API's extra answers it with 501. The
+  factory logs that at `warn`, once per host, naming the missing extra
+  (`omnigent[workspace-api]`); a server with the feature off (404) stays at
+  `debug`.
 - A host Omnigent no longer lists (registered again under another id, say),
   or one offline for `HOST_GONE_AFTER` (7 days, counted from when the
   cleanup first found it offline, `host_offline_since`), is gone: its

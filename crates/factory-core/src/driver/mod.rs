@@ -590,6 +590,11 @@ pub struct Created {
     pub created: bool,
 }
 
+/// The start of the error a server without Omnigent's workspace API extra
+/// answers [`OmnigentDriver::worktree_state`] with (HTTP 501).
+pub const WORKSPACE_API_MISSING: &str =
+    "the Omnigent server answered 501 to the workspace API: it needs omnigent[workspace-api]";
+
 /// A session's worktree as its host reads it: whether removing it, with its
 /// branch, can lose work ([`OmnigentDriver::worktree_state`]).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -648,7 +653,9 @@ pub trait OmnigentDriver: Send + Sync + 'static {
     /// has (the PR's head, `origin/<branch>`), read on its host with no
     /// runner. `None` when it can't be told: the server doesn't serve
     /// Omnigent's workspace API, the host doesn't have `base`, or a driver
-    /// that can't read worktrees (the default). A deletion goes ahead on
+    /// that can't read worktrees (the default). A server that lacks the
+    /// API's extra fails with [`Error::FailedPrecondition`], naming it
+    /// ([`WORKSPACE_API_MISSING`]). A deletion goes ahead on
     /// [`WorktreeState::clean_on_base`] only.
     async fn worktree_state(&self, session: &str, base: &str) -> Result<Option<WorktreeState>> {
         let _ = (session, base);
