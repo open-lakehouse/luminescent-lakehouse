@@ -9,7 +9,7 @@ import {
   type ProposalDetail,
   Resolution,
 } from "@open-lakehouse/factory-client";
-import { Input, Label, Textarea } from "@open-lakehouse/ui-kit";
+import { Button, Input, Label, Textarea } from "@open-lakehouse/ui-kit";
 import { useMemo, useState } from "react";
 import { PlanDiffView } from "../diff/PlanDiffView.js";
 import { prLabel, pullRequests, shortHash, stageLabel, submittedRevision } from "../model.js";
@@ -35,7 +35,14 @@ import {
   questionsAnswered,
   runStateLabel,
 } from "../operate.js";
-import { type InboxItem, useGraph, usePlanState, useRepos, useRun } from "../queries.js";
+import {
+  type InboxItem,
+  useGraph,
+  usePlanState,
+  useRefreshOnFocus,
+  useRepos,
+  useRun,
+} from "../queries.js";
 import { type ItemAction, ItemCard, type ItemLinks } from "./ItemCard.js";
 
 const selectClass =
@@ -612,38 +619,71 @@ function RunTroubleCard({ entry, links }: { entry: InboxItem; links: ItemLinks }
 
 // --- merge -------------------------------------------------------------------
 
-/** A reviewed run's PRs waiting on a person's merge: a link to each one not
- * merged yet. Merging resolves it; dismissing it only hides it. */
+/** A reviewed run's PRs waiting on a person's merge. Each PR not merged
+ * yet is the card's primary action: review and merge it on the code host.
+ * The merge resolves the item (`merged`), so the card goes by itself. After
+ * a PR was opened from here, coming back to the window re-reads the run's
+ * PRs (RefreshPullRequests), so it goes within seconds rather than at the
+ * factory's next poll. "Hide" only dismisses the card: the run still ends
+ * the item, merged or not. */
 function MergeCard({ entry, links }: { entry: InboxItem; links: ItemLinks }) {
   const { root, item } = entry;
   const run = useRun(root, item.run || undefined).data;
   const prs = pullRequests(run).filter((p) => p.state !== "merged");
+  const [opened, setOpened] = useState(false);
+  useRefreshOnFocus(root, item.run || undefined, opened && !item.resolved);
   return (
     <ItemCard
       entry={entry}
       links={links}
-      actions={[{ label: "Dismiss", resolution: Resolution.DISMISS }]}
+      actions={[{ label: "Hide", resolution: Resolution.DISMISS, variant: "ghost" }]}
     >
       {prs.length > 0 ? (
-        <p className="flex flex-wrap gap-x-2 text-xs" data-testid="merge-prs">
-          <span className="text-muted-foreground">Ready to merge:</span>
+        <ul className="flex flex-col gap-2" data-testid="merge-prs">
           {prs.map((pr) => (
-            <a
-              key={pr.url}
-              href={pr.url}
-              target="_blank"
-              rel="noreferrer"
-              className="underline"
-              title={pr.title}
-            >
-              {pr.repo}
-              {prLabel(pr)}
-            </a>
+            <li key={pr.url} className="flex flex-col items-start gap-1">
+              <Button asChild size="sm" variant="default">
+                <a
+                  href={pr.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label={`Review and merge ${pr.repo}${prLabel(pr)} on GitHub`}
+                  onClick={() => setOpened(true)}
+                >
+                  Review and merge on GitHub
+                </a>
+              </Button>
+              <span className="text-xs" data-testid="merge-pr">
+                <span className="font-mono">
+                  {pr.repo}
+                  {prLabel(pr)}
+                </span>
+                {pr.title ? ` ${pr.title}` : ""}
+              </span>
+              {prFacts(pr) ? (
+                <span className="text-xs text-muted-foreground">{prFacts(pr)}</span>
+              ) : null}
+            </li>
           ))}
+        </ul>
+      ) : null}
+      {!item.resolved ? (
+        <p className="text-xs text-muted-foreground" data-testid="merge-next">
+          This clears itself once the factory sees the merge.
         </p>
       ) : null}
     </ItemCard>
   );
+}
+
+/** What the code host last said of a PR's checks and review, if anything. */
+function prFacts(pr: { checks: string; reviewDecision: string; draft: boolean }): string {
+  const facts = [
+    pr.draft ? "draft" : "",
+    pr.checks ? `checks ${pr.checks}` : "",
+    pr.reviewDecision ? pr.reviewDecision.replaceAll("_", " ") : "",
+  ];
+  return facts.filter(Boolean).join(" · ");
 }
 
 // --- intervention ------------------------------------------------------------

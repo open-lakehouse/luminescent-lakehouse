@@ -24,7 +24,7 @@ export interface ItemAction {
   /** The action needs a comment (a return's notes). */
   needsComment?: boolean;
   disabled?: boolean;
-  variant?: "default" | "outline" | "destructive" | "secondary";
+  variant?: "default" | "outline" | "destructive" | "secondary" | "ghost";
 }
 
 export interface ItemLinks {
