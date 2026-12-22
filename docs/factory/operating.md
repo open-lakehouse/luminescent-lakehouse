@@ -294,6 +294,15 @@ from one waiting on them (#433). Now:
   change (`--watch`) or tick in another process. It's run control
   (`operate`), and refused (`FAILED_PRECONDITION`) on a server with no code
   host: one started without `--omnigent-url`, or with `--github off`.
+- **The card leads to the merge.** In R3 the card's one button was Dismiss,
+  and the operator used it after merging, which cost a touch and recorded
+  `dismiss` (#451, #452). Now each unmerged PR is the card's primary action
+  (**Review and merge on GitHub**), and the card says it clears itself.
+  Coming back to the control room after opening a PR from the card calls
+  `RefreshPullRequests`, so the card goes within seconds, resolved `merged`.
+  Dismiss is now a quiet **Hide**. It's kept for a merge held back on
+  purpose (a release window) and still resolves `dismiss`. Merging from the
+  card itself waits on who should merge: the factory's App or the person.
 - **A review escalation can be taken over.** After K rounds without a pass the
   run is `escalated` and its `review_escalation` item offers retry, cancel,
   or `take_over`: a person takes the PRs over. The reconciler stops the

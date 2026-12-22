@@ -246,24 +246,60 @@ describe("Inbox", () => {
     });
   });
 
-  test("a merge item links the PRs ready to merge, and can only be dismissed", async () => {
+  test("a merge item's primary action is its PR on GitHub; Hide only dismisses", async () => {
     const r = setup();
     const card = await r.card(r.seed.merge);
     const prs = await waitFor(() => within(card).getByTestId("merge-prs"));
-    expect(prs.textContent).toContain("Ready to merge:");
     const link = within(prs).getByRole("link");
     expect(link.getAttribute("href")).toBe(
       "https://github.com/open-lakehouse/luminescent-lakehouse/pull/41",
     );
-    expect(link.textContent).toBe("open-lakehouse/luminescent-lakehouse#41");
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.textContent).toBe("Review and merge on GitHub");
+    expect(within(prs).getByTestId("merge-pr").textContent).toBe(
+      "open-lakehouse/luminescent-lakehouse#41 feat(factory): the control room",
+    );
+    expect(prs.textContent).toContain("checks passing · approved");
+    expect(within(card).getByTestId("merge-next").textContent).toBe(
+      "This clears itself once the factory sees the merge.",
+    );
     expect(
       within(card)
         .getAllByRole("button")
         .map((b) => b.textContent),
-    ).toEqual(["Dismiss"]);
-    r.click(card, "Dismiss");
+    ).toEqual(["Hide"]);
+    r.click(card, "Hide");
     await waitFor(() => expect(r.fake.resolutions).toHaveLength(1));
     expect(r.fake.resolutions[0]).toMatchObject({ ref: r.seed.merge, resolution: "dismiss" });
+  });
+
+  test("back from the PR, the merge card re-reads it and goes once merged", async () => {
+    const r = setup();
+    const card = await r.card(r.seed.merge);
+    const refreshes = () => r.fake.runCalls.filter((c) => c.method === "refreshPullRequests");
+    // Focus before the PR was opened from the card asks nothing.
+    fireEvent.focus(window);
+    expect(refreshes()).toHaveLength(0);
+
+    const link = await waitFor(() => within(card).getByRole("link"));
+    // The test's DOM would follow the link to GitHub; the card's own click
+    // handler still runs.
+    const stay = (e: Event) => e.preventDefault();
+    document.addEventListener("click", stay);
+    fireEvent.click(link);
+    document.removeEventListener("click", stay);
+    // Merged on GitHub; the factory hasn't seen it yet.
+    r.fake.mergeOnHost("https://github.com/open-lakehouse/luminescent-lakehouse/pull/41");
+    fireEvent.focus(window);
+    // Coming back to the tab fires both; it refreshes once.
+    fireEvent(document, new Event("visibilitychange"));
+    await waitFor(() =>
+      expect(refreshes()).toEqual([{ method: "refreshPullRequests", run: r.seed.runs.merging }]),
+    );
+    await waitFor(() => expect(r.queryByTestId(`attention-${r.seed.merge}`)).toBeNull());
+    const item = r.fake.graphs.get(r.root)?.attention.find((a) => a.ref === r.seed.merge);
+    expect(item).toMatchObject({ resolved: true, resolution: "merged", resolvedBy: "" });
+    expect(r.fake.resolutions).toHaveLength(0);
   });
 
   test("a review escalation can be taken over: the run waits on the merge", async () => {

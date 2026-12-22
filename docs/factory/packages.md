@@ -181,6 +181,19 @@ knows its root, which the approval diff and the links need. It refetches every
 15 seconds (`pollMs`) and when the window regains focus. `RunView` watches its
 run's graph, like the control room.
 
+A `merge` card's primary action is each PR not merged yet: **Review and merge
+on GitHub** opens it in a new tab. The card names the PR (`repo#number` and
+its title, with its checks and review when known) and says it clears itself
+once the factory sees the merge. Once a PR has been opened from the card,
+each time the window regains focus the card calls `RefreshPullRequests` for
+its run (`useRefreshOnFocus`). It then reads the graph again at once and 1.5 s
+later, so the card goes a few seconds after the merge instead of at the
+factory's next poll. A refresh the server refuses (no code host) is ignored,
+and the inbox's own refetch still catches up. **Hide** (`dismiss`) only takes
+the card out of the inbox, for a merge someone holds back on purpose; the run
+still resolves the item when it ends (`merged`, or `dismiss` if it ends
+otherwise).
+
 `SubmitTask` makes its calls in order: `CreateNode` for the plan, with the
 repo and budget, then for the task. The review screen shows
 `ResolvePlacements` on the new plan, since placements need the graph to exist.

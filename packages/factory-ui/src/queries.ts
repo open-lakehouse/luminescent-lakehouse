@@ -20,7 +20,7 @@ import {
   schemaRegistry,
 } from "@open-lakehouse/factory-client";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useFactoryClient } from "./context.js";
 
 export const keys = {
@@ -479,6 +479,63 @@ export function useRunMutations(root: string | undefined) {
     onSettled,
   });
   return { pause, resume, retry, cancel };
+}
+
+/** How long after a refresh the inbox is read once more: the reconciler's
+ * pass that the refresh woke completes the run and resolves its items. */
+export const REFRESH_SETTLE_MS = 1_500;
+
+/** Re-read a run's PRs from the code host (RefreshPullRequests), then the
+ * graph `root` (its runs and inbox items) at once and again
+ * `REFRESH_SETTLE_MS` later. */
+export function useRefreshPullRequests(root: string | undefined) {
+  const client = useFactoryClient();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (run: string) => client.refreshPullRequests({ run }),
+    onSettled: async () => {
+      if (!root) return;
+      await qc.invalidateQueries({ queryKey: keys.graph(root) });
+      setTimeout(
+        () => void qc.invalidateQueries({ queryKey: keys.graph(root) }),
+        REFRESH_SETTLE_MS,
+      );
+    },
+  });
+}
+
+/** While `armed`, re-read `run`'s PRs each time the window regains focus
+ * (or the page becomes visible again): a person who left for the code host
+ * to merge comes back to a card that's gone. A failed refresh (no code host
+ * on the server) is left alone; the inbox's own poll still catches up. */
+export function useRefreshOnFocus(
+  root: string | undefined,
+  run: string | undefined,
+  armed: boolean,
+) {
+  const refresh = useRefreshPullRequests(root);
+  const { mutate } = refresh;
+  // Coming back fires both events; one refresh at a time.
+  const busy = useRef(false);
+  useEffect(() => {
+    if (!armed || !run) return;
+    const onFocus = () => {
+      if (document.visibilityState === "hidden" || busy.current) return;
+      busy.current = true;
+      mutate(run, {
+        onSettled: () => {
+          busy.current = false;
+        },
+      });
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
+  }, [armed, run, mutate]);
+  return refresh;
 }
 
 /** The repos plans may target (ListRepos). */
