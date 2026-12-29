@@ -126,6 +126,7 @@ stays there.
 
 ```bash
 just factory-dev         # the reference server with the demo plan + the app on http://localhost:4330
+just factory-ui-dev      # the app on an in-memory fake with a full inbox; no server
 just factory-serve-app   # the built app served by the reference server on :7410
 just factory-storybook   # the components on an in-memory fake
 ```
