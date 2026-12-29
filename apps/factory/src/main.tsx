@@ -8,10 +8,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
-import { createWebHost } from "./web-host";
+import { createWebHost, fakeFetch, serverFetch } from "./web-host";
 import "./globals.css";
 
-const host = createWebHost(import.meta.env.VITE_FACTORY_API ?? "");
+const host = createWebHost(
+  import.meta.env.MODE === "fake"
+    ? await fakeFetch()
+    : serverFetch(import.meta.env.VITE_FACTORY_API),
+);
 registerHost(host);
 
 const queryClient = new QueryClient({

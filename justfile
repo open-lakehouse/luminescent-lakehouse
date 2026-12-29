@@ -369,6 +369,10 @@ vending-e2e branch:
 desktop-dev features="": _bun-install
     bun run --cwd apps/desktop tauri dev {{ if features == "" { "" } else { "--features " + quote(features) } }}
 
+# run the desktop shell's UI in a browser on http://localhost:4323, on the e2e tests' mocked IPC (no Tauri build)
+desktop-ui: _bun-install
+    bun run --cwd apps/desktop dev --mode e2e
+
 # Ad-hoc signed (no Developer ID yet). macOS:
 # target/release/bundle/macos/*.app; Linux: the bare binary
 # (`desktop-bundle` builds the packages).
@@ -648,6 +652,10 @@ factory-dev: _bun-install
     target/debug/factory-server --seed demo --registry crates/factory-core/registry.example.yaml & server=$!
     trap 'kill $server' EXIT
     bun run --cwd apps/factory dev
+
+# run the control room on http://localhost:4330 against an in-memory factory with sample plans and a full inbox (no server; reload resets it)
+factory-ui-dev: _bun-install
+    bun run --cwd apps/factory dev --mode fake
 
 # A personal Neon branch for the work graph (docs/factory/README.md, "A
 # personal branch"): `dev/<name>`, a child of staging in `neon_project`,

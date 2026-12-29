@@ -167,6 +167,7 @@ or https://neon.com/prompts/agent-setup.md.
 | `just cli-archive-dev <version>` | The same tarball for this host from a debug build (CI's deploy, `just deploy`) |
 | `just tooling-test` | `bun test` of the deploy tooling: `release.ts` (Neon Auth settings, vending, `deployment`), `deploy.toml` against it, the release manifest (`steps`, `requires`, `callers`, the schema owners), both against trestle's published JSON Schemas, and the trestle pin the same everywhere (`scripts/trestle.ts`) |
 | `just desktop-dev [query]` | The desktop shell against its Vite dev server (`localhost:4323`); `query` builds in the query engine |
+| `just desktop-ui` | The desktop shell's UI in a browser on `localhost:4323`, on the e2e tests' mocked IPC: UI work without a Tauri build |
 | `just desktop-check` | `apps/desktop`: Biome, typecheck, `bun test`, fmt, clippy, `cargo test`, bindings current |
 | `just desktop-build` | The release build: an ad-hoc signed `.app` on macOS, the binary on Linux |
 | `just desktop-bundle [target] [version]` | A desktop release's packages for one target (`.dmg`; AppImage + `.deb`) in `target/desktop-assets/` |
@@ -179,6 +180,8 @@ or https://neon.com/prompts/agent-setup.md.
 | `just factory-app-build` | factory-server for a Databricks App: a static `x86_64-unknown-linux-musl` zigbuild (`--profile release-app`), gzipped, failing over the Apps upload's 10 MiB file limit ([its README](crates/factory-server/README.md#running-as-a-databricks-app)) |
 | `just factory-branch <name> [--reset]` | Your `dev/<name>` Neon branch for factory-server (off staging, never deployed to): create it if it's missing, migrate its `workgraph` database, print `FACTORY_DB` (pooled) and `FACTORY_WATCH_DB` (direct) as exports; `--reset` empties the graph ([docs/factory/README.md](docs/factory/README.md#a-personal-branch)) |
 | `just factory-server [db]` / `just factory-dev` | The reference factory-server with the demo plan on `:7410`; `factory-dev` adds the control room on `localhost:4330` |
+| `just factory-ui-dev` | The control room on `localhost:4330` against factory-client's in-memory fake, with an inbox item of every kind: UI work without a server |
+| `just factory-storybook` | `factory-ui`'s components in Storybook on `localhost:6010`, one story per state |
 | `just omnigent-codegen` | Regenerate `crates/omnigent-client/src/gen/` from its protos (buf + trestle) |
 | `just omnigent-contract [tag]` | omnigent-client's contract test against another Omnigent release (default: the newest), as the daily `omnigent-drift` workflow runs it |
 | `just omnigent-openapi [tag]` | Refresh the Omnigent fixtures (OpenAPI document, source models) its contract test diffs the protos against |
