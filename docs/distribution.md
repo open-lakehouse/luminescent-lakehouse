@@ -77,13 +77,21 @@ In December 2026 NIST [deprecated curves under 384 bits](https://csrc.nist.gov/N
 | Vault format | – | Versioned suite ID, authenticated with the data. Clients accept a fixed list, so a server can't downgrade them |
 | Team vaults (later) | Sharing needs public keys, so this is where post-quantum matters | ML-KEM from the first version, never a classical-only one. Leaning towards `MLKEM1024-P384` from the [HPKE draft](https://datatracker.ietf.org/doc/html/draft-ietf-hpke-pq-05), since its classical half isn't a deprecated curve. The draft isn't final and no audit was found of RustCrypto's `ml-kem`; both are gates |
 | Connections | Tested 2026-12-31 with `X25519MLKEM768`: Neon Auth, Neon Functions and `openlakehouse.io` accept it; `luminescent-lakehouse.vercel.app` **refused** it | Fine for the first iteration: `vercel.app` serves only public static files, while sessions, workspaces and vault data go straight to Neon. The custom domain fixes it. Build CLI and desktop hub clients on rustls with `aws-lc-rs`, not `ring` |
-| **Sign-in tokens** | Neon Auth signs with Ed25519 only, and `olai-auth` accepts only Ed25519. A forged token could read or change a user's workspaces, though not decrypt their vault | See below |
+| **Sign-in tokens** | Neon Auth signs with Ed25519 only, and `olai-auth` accepts only Ed25519. A forged token could otherwise read or change a user's workspaces, though not decrypt their vault | The hub takes unsigned, opaque tokens instead (below) |
 | **Desktop updater** | Tauri's updater verifies Ed25519 signatures against a key fixed in each installed app | Don't ship the updater until it can verify a post-quantum signature. Homebrew upgrades (SHA-256) cover the gap |
 
-**Sign-in tokens.** We can't change Neon's algorithm, so the hub shouldn't rely on the signature alone:
-- Exchange the Neon token once for a random hub token, stored hashed, short-lived and revocable. No signature is involved after that.
-- At the exchange, also require the token's session to be live in `neon_auth`. A forger would then need a real session ID too. Phase 0 checks that both token types allow this.
-- Make `olai-auth` handle several algorithms, so ML-DSA is a configuration change once Neon offers it. Ask Neon for their timeline.
+**Sign-in tokens.** The hub doesn't accept signed tokens at all. Neon Auth's OAuth
+server issues an *opaque* access token when a client asks for no `resource`: a
+random string, of which `neon_auth."oauthAccessToken"` keeps only the SHA-256.
+Checked on a preview branch on 2026-12-31.
+- Website, CLI and desktop each sign in as a public OAuth client of the hub's
+  Neon Auth (PKCE) without `resource`.
+- The hub hashes the token and looks it up. It must belong to one of the hub's
+  own clients (opaque tokens carry no audience), be unexpired and not revoked,
+  and its session must still be in `neon_auth.session`. Signing out deletes that
+  row, so it takes effect at once.
+- This reads tables Neon owns, as `olai-auth` already does for user status. A
+  test on each preview catches a change in their shape.
 
 The already deployed functions (`unitycatalog`, `headwaters`, `workgraph`) have the same Ed25519 dependency. That is tracked separately.
 
@@ -99,10 +107,11 @@ A `module.yaml` carries a full Compose fragment, so it can run any image or moun
 Each item is roughly one PR. **T** = trestle, **L** = luminescent-lakehouse.
 
 ### Phase 0: settle the unknowns
-- **Auth cookies.** Our pages use a third-party session cookie ([web.md](web.md)), tested only in Chromium. Test Safari and Firefox. If it fails, proxy Neon Auth through the website's own origin with a Vercel rewrite and check that issuer and GitHub callback still work. That would send sessions through `vercel.app`, so in that case the custom domain has to come before public sign-up.
+- **Auth cookies (nearly settled).** Neon Auth's session cookie is `Partitioned`, so it isn't shared between sites and browsers that block third-party cookies can keep it. Sign-in and a reload worked in Chromium, in Chromium with third-party cookies blocked, and in Playwright's WebKit. Still to check: Safari itself, since Playwright's WebKit doesn't apply its cookie blocking, and Firefox. Background: our pages use a third-party session cookie ([web.md](web.md)). If either fails, proxy Neon Auth through the website's own origin with a Vercel rewrite and check that issuer and GitHub callback still work. That would send sessions through `vercel.app`, so in that case the custom domain has to come before public sign-up.
 - **Function size.** Build a hub skeleton and measure it against the 10 MiB limit (`workgraph` is 7.4 MB).
 - **Vault format.** Write it up, suite IDs included, and get it reviewed before any code stores data.
-- **Token exchange.** Check that Neon's OAuth and session tokens can both be tied to a live session row. If one can't, choose another second check before building the hub's sign-in.
+- **Sign-in tokens (settled).** Opaque tokens, looked up in the database ([Post-quantum](#post-quantum)).
+- **Loopback sign-in (blocked on Neon).** Since the end of December 2026 Neon Auth refuses `http://127.0.0.1` redirects for clients created through its API, because it records them as `web` and not `native`. The CLI and desktop can't sign in until that is fixed; the website isn't affected.
 
 ### Phase 1: public planner, no accounts
 1. **T** Publish the wasm build in `@open-lakehouse/stack-wasm` (`publish-npm.yml`, `node/stack-wasm/package.json`).
@@ -112,10 +121,9 @@ Each item is roughly one PR. **T** = trestle, **L** = luminescent-lakehouse.
 *Result: anyone can design an environment, download it and run it.*
 
 ### Phase 2: accounts, saving, sharing
-0. **T** `olai-auth`: algorithm-agile key handling (today `jwk.rs` keeps only Ed25519 keys) and the live-session check.
 1. **T** `olai.hub.v1` proto and `crates/stack-hub` (`olai-stack-hub`): axum router, Postgres store, own migrations.
-   - Tables: workspace (owner), member (viewer/editor), environment, immutable revision, share link, invite, vault, hub token.
-   - Reuses `olai-stack-state`'s draft, revision and digest types, and `olai-auth`.
+   - Tables: workspace (owner), member (viewer/editor), environment, immutable revision, share link, invite, vault.
+   - Reuses `olai-stack-state`'s draft, revision and digest types. Callers are authenticated by the opaque-token lookup above.
    - Change counters are per workspace, quotas per user, and account deletion and export are included.
    - Unauthorized reads return "not found". Links and invites are random tokens stored hashed, revocable and expiring; invites are links, so no mailer is needed.
 2. **T** `node/hub-client`: generated TypeScript client and `createHubWorkspaceStore()`.
@@ -161,5 +169,5 @@ Each item is roughly one PR. **T** = trestle, **L** = luminescent-lakehouse.
 - **Phase 2:** hub tests on real Postgres run every operation as owner, editor, viewer, stranger and link holder. `just test hub`, `just test-arm64 hub`, then a preview e2e with two users: save, share, fork, invite, conflicting edit, revoke. Sign-in checked in Chromium, WebKit and Firefox.
 - **Phase 3:** existing `olai-stack-state` tests run against all three backends. End to end: design on the website, `trestle login`, `trestle --state hub up`, see the instance in the desktop, restart it offline. An unapproved revision doesn't start.
 - **Phase 4:** native and wasm agree on the test vectors. A test stores a known secret, then searches the whole database and function logs for it. Recovery and passphrase change are covered.
-- **Post-quantum:** a correctly signed token without a live session is refused; a vault item with an unknown or altered suite ID is refused; CI checks that Auth and the hub (and the site, once on its own domain) negotiate `X25519MLKEM768`, and that the CLI and desktop clients offer it.
+- **Post-quantum:** the hub refuses signed tokens, tokens of other clients, and tokens whose session has ended; a vault item with an unknown or altered suite ID is refused; CI checks that Auth and the hub (and the site, once on its own domain) negotiate `X25519MLKEM768`, and that the CLI and desktop clients offer it.
 - **Cask:** `brew audit` and `brew install --cask` on clean Apple Silicon and Intel Macs, then the app's `--smoke`.
