@@ -5,6 +5,8 @@ server's login and consent pages, and a page that signs in with GitHub and
 shows who you are. It is a static Vite + React SPA (shadcn components, Tailwind 4, the docs-factory
 theme), tracked in
 [#33](https://github.com/open-lakehouse/luminescent-lakehouse/issues/33).
+The hosted planner ([distribution.md](distribution.md)) will be an app of its
+own, and use these pages to sign in the CLI and the desktop.
 
 ## One deployment for every branch
 

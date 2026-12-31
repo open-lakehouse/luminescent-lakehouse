@@ -68,6 +68,9 @@ this repository holds the Neon hosts and the shared harness:
   publish attaches them; the app's version, and the release it plans Neon
   environments from, is the root placeholder's) and the plan for the rest
   (updater, Homebrew cask), which waits on the app's name.
+  [docs/distribution.md](docs/distribution.md) is the (not yet built) design for
+  the hosted planner, accounts shared by website, CLI and desktop, and the
+  secret vault.
   [docs/ai-gateway.md](docs/ai-gateway.md) is the (not yet built) design for
   an environment's models: MLflow's AI Gateway (or Omnigent directly) backed
   by a Databricks CLI profile or a Neon branch's AI Gateway.
