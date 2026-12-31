@@ -10,7 +10,9 @@ can be verified. [desktop.md](desktop.md) covers the app itself.
 ship under the current name, "Luminescent Lakehouse" (`luminescent-desktop`).
 **Not yet:** the updater (section 2) and the Homebrew cask (section 5). Both
 wait on the app's name, because the name ends up in places that can't change
-once they ship (section 1). Windows comes later.
+once they ship (section 1). The updater also waits for a post-quantum
+signature. Windows comes later. [distribution.md](distribution.md) is the wider
+plan these belong to.
 
 ## 1. Pick the name first
 
@@ -51,6 +53,15 @@ its own `refactor(desktop)` change before the updater or the cask, together
 with the asset names in `just desktop-bundle` and `desktop-release.yml`.
 
 ## 2. Updater
+
+**On hold.** Tauri's updater verifies Ed25519 signatures (minisign) against a
+key fixed in every installed app. NIST deprecated Ed25519 in December 2026 and
+disallows it for new signatures after 2027
+([distribution.md](distribution.md#post-quantum)), so an app shipped with such a
+key would trust it for as long as it's installed. The updater ships once it can
+verify a post-quantum signature. Until then `brew upgrade` updates the app. The
+rest of this section is the design for that day; its signing key and format
+change with the algorithm.
 
 `tauri-plugin-updater`, with the app's current security posture kept:
 
@@ -222,7 +233,8 @@ same way: never hand-edited.
   the release's `SHA256SUMS`, in the style of trestle's `gen-homebrew-formula.sh`
   (a generated-file header and no `livecheck`). The cask sets `version`,
   `sha256 arm: …, intel: …`, a `url` with `#{arch}`, `app "<Name>.app"`,
-  `auto_updates true` (the app updates itself, and `brew upgrade` leaves it alone),
+  no `auto_updates` while there's no updater (section 2), so `brew upgrade`
+  updates the app,
   `depends_on macos:` matching `minimumSystemVersion`, and a `zap` for the app's
   Application Support, Caches and Preferences under
   `org.openlakehouse.luminescent`.
@@ -243,6 +255,9 @@ release assets; later an updater endpoint on a URL the project owns, which a
 future release can switch to; and possibly a Linux `install.sh`. This is
 deferred, and to be written up in `open-lakehouse/docs-factory`, which holds
 the website's design docs.
+
+The hosted planner is a separate site, planned in
+[distribution.md](distribution.md).
 
 ## Follow-ups
 
